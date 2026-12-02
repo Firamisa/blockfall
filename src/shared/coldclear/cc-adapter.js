@@ -1,11 +1,11 @@
 /* 自动生成：node tools/gen-cc-wasm.mjs —— 不要手改这个文件。
  * 产物：src/shared/coldclear/cc-adapter.js（玩家页 / 实验室页共用）
- * 内容 = _debug/cc/cc-core.js（共享转换 + wasm 运行器）
- *      + _debug/cc/cc-browser.js（懒加载/缓存/回退，挂 window.CCCBot）
+ * 内容 = tools/sim/cc/cc-core.js（共享转换 + wasm 运行器）
+ *      + tools/sim/cc/cc-browser.js（懒加载/缓存/回退，挂 window.CCCBot）
  * 改完那两个源文件后重新跑：node tools/gen-cc-wasm.mjs
  * ---------------------------------------------------------------------
  * Cold Clear 浏览器适配器（经典 script）。许可证：Cold Clear 本体 MPL-2.0，
- * © MinusKelvin；源码 + 构建补丁：_debug/cc/cold-clear-src/、_debug/cc/PATCHES.md。
+ * © MinusKelvin；源码 + 构建补丁：_debug/archive/history-20261202.zip 的 _stage/cc/cold-clear-src/。
  */
 /**
  * cc-core.js -- Cold Clear 接入「共享核心」（经典 script，无 import/export）
@@ -738,7 +738,7 @@
     }
   }
 
-  /* 页面全局依赖：botReachSet / BOT_CELLS 来自 engine.js + src/shared/bot/ 规划器（经典 script
+  /* 页面全局依赖：botReachSet / BOT_CELLS 来自 engine.js + bot-planner.js（经典 script
      的顶层声明，后续 script 可见）；kickTable 用于影子推演。全部延迟到调用时取，
      避免脚本加载顺序问题。 */
   function pageEnv() {
