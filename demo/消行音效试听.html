@@ -1,0 +1,1200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>消行音效试听 · 方块狂潮</title>
+<style>
+/* SECTION: tokens */
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --bg:#070913; --bg2:#0d1024; --panel:#12172e; --line:#242c4d;
+  --ink:#e8ecff; --dim:#8f9ac4; --accent:#2ee6f6; --accent2:#c05cff;
+  --warn:#ffd93d; --radius:16px;
+}
+html{height:100%}
+body{
+  margin:0;min-height:100vh;color:var(--ink);
+  background:
+    radial-gradient(1100px 600px at 8% -8%,#1b2450 0%,transparent 62%),
+    radial-gradient(900px 560px at 104% 10%,#2a1350 0%,transparent 58%),
+    var(--bg);
+  font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+button{font:inherit;color:inherit}
+a{color:inherit}
+
+/* SECTION: topbar */
+.topbar{
+  position:sticky;top:0;z-index:20;
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:calc(12px + env(safe-area-inset-top,0px)) 20px 12px;
+  border-bottom:1px solid var(--line);
+  background:rgba(7,9,19,.82);backdrop-filter:blur(10px);
+}
+.brand{display:flex;align-items:baseline;gap:10px;min-width:0}
+.brand b{
+  font-size:19px;letter-spacing:1.5px;
+  background:linear-gradient(90deg,var(--accent),var(--accent2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;white-space:nowrap;
+}
+.brand span{font-size:10px;letter-spacing:3px;color:var(--dim);text-transform:uppercase;white-space:nowrap}
+.spacer{flex:1 1 auto}
+.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.volume{
+  display:flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid var(--line);
+  border-radius:10px;background:var(--bg2);color:var(--dim);font-size:12px;
+}
+.volume input{width:110px;accent-color:var(--accent)}
+.volume output{min-width:34px;text-align:right;color:var(--accent);font-variant-numeric:tabular-nums}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:7px 13px;
+  border-radius:10px;border:1px solid var(--line);background:linear-gradient(180deg,#1b2245,#141936);
+  cursor:pointer;font-size:13px;letter-spacing:.5px;text-decoration:none;transition:.15s;
+}
+.btn:hover{border-color:var(--accent);transform:translateY(-1px)}
+.btn.primary{background:linear-gradient(180deg,#2ee6f6,#1b9ecb);color:#04121b;border-color:transparent;font-weight:700}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.45;cursor:default;transform:none}
+
+/* SECTION: layout */
+.wrap{max-width:1200px;margin:0 auto;padding:24px 20px 64px}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:22px;margin:2px 0 22px;flex-wrap:wrap}
+.hero h1{
+  margin:0 0 9px;font-size:clamp(22px,3vw,30px);letter-spacing:1px;
+  background:linear-gradient(90deg,#e8ecff 20%,var(--accent) 65%,var(--accent2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.hero p{margin:0;max-width:80ch;color:var(--dim);font-size:13.5px;line-height:1.85}
+.hero p b{color:var(--ink);font-weight:600}
+.legend{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:440px}
+.pill{
+  display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+  border:1px solid var(--line);background:#0b1024;font-size:11px;color:var(--dim);white-space:nowrap;
+}
+.pill.normal::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.pill.b2b{color:var(--warn);border-color:rgba(255,217,61,.35)}
+.pill.b2b::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.pill.info::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.status{
+  margin-top:12px;font-size:12px;color:var(--dim);min-height:18px;
+  font-variant-numeric:tabular-nums;
+}
+.status b{color:var(--accent);font-weight:600}
+.status.warn{color:var(--warn)}
+
+/* SECTION: grid */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}
+.card{
+  position:relative;overflow:hidden;padding:15px 15px 13px;
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(19,26,54,.96),rgba(15,20,44,.96));
+  transition:border-color .18s,box-shadow .18s,transform .18s;
+  --accent:var(--dim);
+}
+.card::before{
+  content:"";position:absolute;inset:9px auto 9px 0;width:3px;border-radius:0 3px 3px 0;
+  background:var(--accent);opacity:.85;
+}
+.card::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(360px 180px at 18% 0%,rgba(46,230,246,.08),transparent 70%);
+  opacity:.55;
+}
+.card.playing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 16px 42px rgba(0,0,0,.45)}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-height:38px;margin:5px 0 0}
+.badge{
+  flex:0 0 auto;margin-top:1px;
+  display:inline-block;padding:3px 7px;border-radius:999px;font-size:9.5px;letter-spacing:.5px;
+  border:1px solid var(--line);color:var(--dim);background:#0b1024;white-space:nowrap;
+}
+.badge.b2b{color:var(--warn);border-color:rgba(255,217,61,.32);background:rgba(255,217,61,.06)}
+.badge.sp{color:var(--accent);border-color:rgba(46,230,246,.32);background:rgba(46,230,246,.06)}
+.card h2{margin:0;min-width:0;font-size:15.5px;letter-spacing:.2px;line-height:1.3}
+.card h2 small{display:block;margin-top:3px;font-size:9.5px;letter-spacing:1.4px;color:var(--dim);text-transform:uppercase}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0 11px}
+.metrics div{padding:6px 7px;border:1px solid var(--line);border-radius:9px;background:#0b1024;min-width:0}
+.metrics i{display:block;font-style:normal;font-size:9px;letter-spacing:.8px;color:var(--dim);margin-bottom:2px;white-space:nowrap}
+.metrics b{display:block;font-size:10.5px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card.playing .metrics b{color:var(--accent)}
+.btns{display:flex;gap:7px}
+.play{
+  flex:1 1 0;min-height:34px;padding:6px 8px;border-radius:9px;border:1px solid var(--line);
+  background:linear-gradient(180deg,#19203f,#121732);cursor:pointer;font-size:12px;transition:.15s;
+}
+.play:hover{border-color:var(--accent);background:#1b2447}
+.play.primary{background:linear-gradient(180deg,var(--accent),#1590b4);border-color:transparent;color:#04121b;font-weight:700}
+.play.b2b{border-color:rgba(255,217,61,.35);color:var(--warn)}
+.play.b2b:hover{border-color:var(--warn);background:rgba(255,217,61,.08)}
+.meter{height:3px;margin-top:11px;border-radius:999px;background:#1a2140;overflow:hidden}
+.meter i{display:block;width:0;height:100%;border-radius:999px;background:var(--accent)}
+.card.playing .meter i{animation:meter var(--dur,300ms) linear forwards}
+@keyframes meter{from{width:0}to{width:100%}}
+
+/* SECTION: special layers */
+.special{
+  margin-top:16px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(19,26,54,.9),rgba(13,16,36,.9));
+}
+.special-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:11px}
+.special-head h2{margin:0;font-size:14px;letter-spacing:1.4px}
+.special-head p{margin:4px 0 0;color:var(--dim);font-size:11.5px;line-height:1.7}
+.special-grid{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.7fr);gap:10px}
+.special-card{padding:12px;border:1px solid var(--line);border-radius:12px;background:#0b1024}
+.special-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.special-title b{font-size:12.5px;letter-spacing:1px}
+.special-title span{font-size:9px;letter-spacing:1.2px;color:var(--dim);text-transform:uppercase}
+.special-card p{margin:7px 0 10px;color:var(--dim);font-size:11px;line-height:1.65}
+.combo-table{margin:4px 0 8px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:#0b1024;color:var(--dim);font-size:10px;line-height:1.55}
+.combo-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;margin:4px 0 8px}
+.combo-btn{
+  min-height:25px;padding:2px 0;border:1px solid var(--line);border-radius:6px;
+  background:#11162d;color:var(--dim);cursor:pointer;font-size:10px;font-variant-numeric:tabular-nums;transition:.12s;
+}
+.combo-btn:hover,.combo-btn.on{border-color:var(--accent);color:var(--accent);background:rgba(46,230,246,.08)}
+.combo-custom{display:flex;gap:6px;align-items:center}
+.combo-custom input{
+  width:92px;min-height:30px;padding:4px 7px;border:1px solid var(--line);border-radius:8px;
+  background:#0b1024;color:var(--ink);font:inherit;font-size:12px;font-variant-numeric:tabular-nums;
+}
+.combo-custom .play{flex:1 1 auto;min-height:30px;font-size:11px}
+.combo-meta{margin-top:7px;font-size:10.5px;color:var(--dim);min-height:15px}
+.special-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px}
+.overlay-select{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:9px;background:#0b1024;color:var(--dim);font-size:11px}
+.overlay-select select{border:1px solid var(--line);border-radius:6px;background:#11162d;color:var(--ink);font:inherit;font-size:11px;padding:3px 5px}
+.special-status{margin-left:auto;font-size:10.5px;color:var(--accent);font-variant-numeric:tabular-nums}
+#btnComboSeq{min-height:30px;padding:4px 9px;font-size:11px}
+#btnPcCombo{min-height:30px;padding:4px 9px;font-size:11px}
+#btnPc{width:100%;min-height:32px;font-size:12px}
+@media (max-width:760px){
+  .special{padding:12px}
+  .special-grid{grid-template-columns:1fr}
+  .combo-grid{grid-template-columns:repeat(10,minmax(0,1fr))}
+  .special-status{margin-left:0;width:100%}
+}
+
+/* SECTION: panel */
+.panel{
+  margin-top:22px;padding:18px 18px 16px;border:1px solid var(--line);border-radius:var(--radius);
+  background:rgba(13,16,36,.82);
+}
+.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.panel h2{margin:0;font-size:14px;letter-spacing:1.5px;color:var(--ink)}
+.panel-head span{font-size:11px;color:var(--dim)}
+.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:11px}
+table{width:100%;border-collapse:collapse;font-size:11.5px;min-width:680px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{background:#0b1024;color:var(--dim);font-weight:600;letter-spacing:.6px;font-size:10px}
+tr:last-child td{border-bottom:0}
+td b{color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.dim{color:var(--dim)}
+td.dim{color:var(--dim)}
+.hint{margin:11px 0 0;color:var(--dim);font-size:11.5px;line-height:1.85}
+.hint b{color:var(--ink);font-weight:600}
+.footer{margin-top:20px;color:var(--dim);font-size:11px;line-height:1.8;text-align:center}
+.toast{
+  position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);
+  max-width:94vw;padding:8px 14px;border:1px solid var(--line);border-radius:999px;
+  background:rgba(9,12,26,.94);color:var(--ink);font-size:12px;opacity:0;pointer-events:none;
+  transition:opacity .18s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:50;
+}
+.toast.show{opacity:1}
+
+@media (max-width:760px){
+  .topbar{padding:8px 12px;gap:8px}
+  .brand b{font-size:16px}
+  .brand span{display:none}
+  .volume{flex:1 1 auto;justify-content:space-between}
+  .volume input{flex:1 1 auto;width:auto;min-width:80px}
+  .controls{width:100%;justify-content:flex-start}
+  .btn{min-height:34px;padding:6px 10px;font-size:12px}
+  .wrap{padding:18px 12px 52px}
+  .hero{margin-bottom:16px}
+  .hero p{font-size:12.5px}
+  .legend{justify-content:flex-start}
+  .grid{grid-template-columns:1fr 1fr;gap:9px}
+  .card{padding:12px 12px 11px;border-radius:13px}
+  .card h2{font-size:14px}
+  .metrics{grid-template-columns:1fr 1fr;gap:5px}
+  .metrics div:nth-child(3){grid-column:1/-1}
+  .play{min-height:32px;font-size:11px}
+}
+@media (max-width:430px){
+  .grid{grid-template-columns:1fr}
+  .metrics{grid-template-columns:repeat(3,1fr)}
+  .metrics div:nth-child(3){grid-column:auto}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><b>消行音效试听</b><span>BLOCKFALL SFX LAB</span></div>
+  <div class="spacer"></div>
+  <div class="controls">
+    <label class="volume">音量
+      <input id="vol" type="range" min="0" max="100" step="1" value="80">
+      <output id="volOut">80%</output>
+    </label>
+    <button class="btn" id="btnSeq" type="button">顺序试听</button>
+    <button class="btn primary" id="btnDemo" type="button">B2B 连击演示</button>
+    <a class="btn ghost" href="方块狂潮.html">返回游戏</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>九种消行，两次空转</h1>
+      <p>普通消一 / 消二 / 消三不可续 <b>B2B</b>，音效保持单音短促；Quad（四行）与全部 T-Spin 消行可以续 B2B，起手音按攻击行数递增。所有攻击 0 行的音效（单行消行、Mini T-Spin Single、两种空转）统一用更低的 F3，其余起手音都在 C 大调音阶上。B2B 接续把起手音换到 C 大调音阶的下一级（半音或全音，攻击 0 行是 F3→G4），整段按同一比例移动，音程关系和普通版完全一致，也不添加尾音。</p>
+      <div class="status" id="status">点击任意播放键启用音频。建议先调低音量，再戴耳机试听。</div>
+    </div>
+    <div class="legend">
+      <span class="pill normal">普通 · 单音短版</span>
+      <span class="pill b2b">可续 B2B · 升到下一级</span>
+      <span class="pill info">Web Audio 实时合成</span>
+    </div>
+  </section>
+
+  <section class="grid" id="grid" aria-label="消行音效列表"></section>
+
+  <section class="special" aria-label="全消和连击音效">
+    <div class="special-head">
+      <div>
+        <h2>特殊层 · 全消 / 连击</h2>
+        <p>全消固定 F 主音、声像居中；连击是 C 大调单音低音，从 C3（Combo 1）逐级上行、时值拉长。附加攻击不再加层次，而是把所选消行（底音）的起手音级往上推 0–3 级。底音可选任意一种消行，逐一听叠加效果。</p>
+      </div>
+      <span class="badge sp">分层 · 可叠加</span>
+    </div>
+    <div class="special-grid">
+      <article class="special-card">
+        <div class="special-title"><b>PERFECT CLEAR</b><span>全消</span></div>
+        <p>固定 F 主音：根音 F4、五音 C5、八度 F5 同时发声，时值 0.75s，三角波 + 打开的低通 + 音头高频颗粒让音色更清脆；与消行同时进入，声像保持居中，不随底音移调。全消也属于困难线，可以开启 / 延续 B2B，B2B 成立时会额外响一记镲。</p>
+        <button class="play primary" id="btnPc" type="button">播放全消</button>
+      </article>
+      <article class="special-card">
+        <div class="special-title"><b>COMBO</b><span>连击</span></div>
+        <p>C 大调音阶从 C3 起：Combo 1 = C3，每多一连击升一度，20 以上继续复用 Combo 20。同一个音高上叠五层——短促冲击音头、低八度的主体三角波、补基频重量的正弦、带谐振的方波咬字、以及更暗的低八度垫音（负责稳定感），时值 0.46s。附加攻击采用 Zone Battle 式连击表，0–3 行不再叠加低音层，而是加到所选消除类型的音级上。</p>
+        <div class="combo-table">附加攻击：1→+0 · 2–3→+1 · 4–11→+2 · 12+→+3 级</div>
+        <div class="combo-grid" id="comboGrid" aria-label="Combo 1 到 20"></div>
+        <div class="combo-custom">
+          <input id="comboInput" type="number" min="1" step="1" value="21" inputmode="numeric" aria-label="自定义 Combo 数">
+          <button class="play" id="btnComboCustom" type="button">播放自定义 Combo</button>
+        </div>
+        <div class="combo-meta" id="comboMeta">点击 1–20，或在右侧输入任意正整数。</div>
+      </article>
+    </div>
+    <div class="special-actions">
+      <label class="overlay-select">叠加底音
+        <select id="layerBase">
+          <option value="none">不加消行</option>
+        </select>
+      </label>
+      <button class="btn" id="btnComboSeq" type="button">Combo 1–20 连播</button>
+      <button class="btn" id="btnPcCombo" type="button">全消 + Combo 10</button>
+      <span class="special-status" id="specialStatus"></span>
+    </div>
+  </section>
+
+  <section class="special" aria-label="手感音效">
+    <div class="special-head">
+      <div>
+        <h2>手感层 · 硬降 / 锁定 / 软降</h2>
+        <p>当前采用历史试听里选定的组合：<b>硬降 H7</b>（215→55Hz 底鼓 + 3kHz 击打点 + 850→380Hz 实体 + 150Hz 厚度）、<b>锁定 L7</b>（180→66Hz 底鼓 + 2.4kHz 击打点 + 700→340Hz 实体）、<b>软降 S6</b>（2.6→2.0kHz 噪声 9ms + 800Hz 三角波 12ms）。三个音效都按“底鼓 / 单击”的思路做，互相之间只差起音高低、衰减长短与击打点亮度。</p>
+      </div>
+      <span class="badge sp">单击 · 无音高</span>
+    </div>
+    <div class="special-actions">
+      <button class="btn primary" id="btnHardDrop" type="button">硬降</button>
+      <button class="btn" id="btnLockSfx" type="button">锁定</button>
+      <button class="btn" id="btnSoftSfx" type="button">软降 ×3</button>
+      <span class="special-status" id="feelStatus">与游戏内 sfxClick / sfxHardDrop / sfxLock / moveSfx("v") 同一套参数。</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>攻击行数与音效参数</h2>
+      <span>攻击表按现代对战规则；起手音取 C 大调音阶，B2B 续行 +1 行、起手音升到下一级（半音或全音），整段等比例移动、音程不变</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>消行</th><th>攻击行数</th><th>起手音（普通 / B2B）</th><th>时长</th><th>可续 B2B</th></tr>
+        </thead>
+        <tbody id="paramRows"></tbody>
+      </table>
+    </div>
+    <p class="hint">
+      <b>消一 / 消二 / 消三</b>：攻击 0 / 1 / 2 行，属于普通消行，不能开启或延续 B2B，所以只有单音短版。
+      <b>T-Spin（空转）/ Mini T-Spin（空转）</b>：空转无攻击，与单行消行、Mini T-Spin Single 同属攻击 0 行，起手音统一为 F3；两种空转共用同一个音效（T-Spin Single 的三角波 + 八度泛音 + 气声 + 混响），均无 B2B 版本。
+      <b>Quad（四行）</b>：4 行，可续 B2B；<b>T-Spin Single / Double / Triple</b>：2 / 4 / 6 行；<b>Mini T-Spin Single / Double</b>：0 / 1 行（部分规则按 1 / 2 行计）。<br>
+      <b>B2B：</b>攻击 +1 行；起手音换成 C 大调音阶的下一级（半音或全音），整段按同一比例移动，各音之间的音程大小与普通版完全一致，不添加尾音，普通版与 B2B 版时长相同。全消（Perfect Clear）同样算困难线，可以开启 / 延续 B2B，B2B 成立时额外叠一记镲声。<br>
+      <b>起手音算法：</b>先算攻击行数（普通取基础值），攻击 0 行统一用 F3，其余按 C 大调音阶取第 N 级：
+      1=G4、2=A4、3=B4、4=C5、5=D5、6=E5、7=F5（单行消行、Mini T-Spin Single 与两种空转都是 F3）。<br>
+      <b>音色：</b>普通消行与 Mini T-Spin 交换了音色：普通消行改用原 Mini 的暗色三角波 + 1.2→0.6kHz 低通；Mini T-Spin 改用原普通消行的 1.8→0.8kHz 低通 + 4.2kHz 高频点击。T-Spin 全家族（含 T-Spin 空转与 Mini T-Spin 空转）统一使用初版 T-Spin Single 的三角波 + 8.5→7kHz 低通 + 轻八度泛音。Quad 改为 C5 → G5 → C6 先后播放根音、五度、八度，并使用 T-Spin 音色。<br>
+      <b>和声：</b>消行的旋律音之间不重叠；需要同时发声时只叠同度、五度或八度，避免不协和音程。<br>
+      <b>全消：</b>根音 F4 + 五音 C5 + 八度 F5 同时发声，时值 0.75s（三层 0.75 / 0.73 / 0.71），三角波 + 6–9kHz 起始低通 + 5.2→7.6kHz 音头颗粒；声像居中，随消行同刻进入。全消属于困难线，可开启 / 延续 B2B，B2B 成立时额外叠一记镲声。<br>
+      <b>连击低音：</b>C 大调单音，Combo 1 = C3，每多一连击升一度，Combo 20 = A5；同一个音高叠五层：① 0.13s 音头冲击（三角波 + 1.5→0.38kHz、Q2.4 的谐振低通，负责“咚”的力度）；② 0.46s 低八度主体（f/2 三角波，低通 0.48→0.18kHz，负责体量）；③ 0.46s 正弦垫底（f 上补基频重量）；④ 0.42s 方波咬字（低通 0.9→0.38kHz、Q1.8，小喇叭上也听得清）；⑤ 0.46s 低八度垫音（再一层更暗的 f/2 三角波，低通 0.32→0.16kHz，把地基压实——基频会被 140Hz 高通削掉一部分，但它的三次谐波 1.5×f 能穿过去）。声像居中。附加攻击 0–3 行不再加层次，改为把消除类型的音级上推同样级数，所以连击越长，同一个消除的起手音越高。<br>
+      <b>B2B 镲声：</b>B2B 成立时单独叠一记噪声合成的镲片，不依附具体消除类型：8.2→6kHz 带通做主体（0.42s）、5.6kHz 高通做亮边（0.30s）、2.6kHz 带通补钢片厚度（0.16s）、9.2kHz 高通给一个 45ms 的咔哒，主体走混响拉尾音。试听页按任意 B2B 版本即可听到。<br>
+      <b>音效控制：</b>与游戏一致：振荡器源增益 6×、主音量默认 80%、压缩器与 −2dB 限幅器串联；固定 AIR 链包含 140Hz 高切、8.5kHz +3dB 高架、2.5kHz 以上约 3.5% 的软饱和激励和 18ms 混响预延迟。页面不再单独提供 AIR 开关。
+    </p>
+  </section>
+
+  <p class="footer">全部音效由 Web Audio 振荡器、噪声与包络实时合成，不加载任何外部音频文件。</p>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* SECTION: sound type definitions */
+const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","Bb","B"];
+/* 十二平均律：A4 = 440Hz，所有音高由 MIDI 号算出：f = 440 × 2^((m−69)/12)。
+   避免手写频率的四舍五入误差与“纯律比例”混进来。 */
+const A4_HZ = 440;
+function etFreq(midi){ return A4_HZ * Math.pow(2, (midi - 69) / 12); }
+const ET_P5 = Math.pow(2, 7 / 12);   // 十二平均律的纯五度（700 音分）
+/* C 大调音阶（F G A B C D E F）F4–F6；攻击 1→7 行的起手根音是第 1→7 号音，攻击 0 行用 F3 */
+const SCALE = [65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84, 86, 88, 89].map(etFreq);
+const SCALE_NAMES = ["F4","G4","A4","B4","C5","D5","E5","F5","G5","A5","B5","C6","D6","E6","F6"];
+/* Combo 低音：C 大调 C3→A5，Combo 1 = C3，每多一连击上升一度 */
+const C_MAJOR = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81].map(etFreq);
+const C_MAJOR_NAMES = [
+  "C3","D3","E3","F3","G3","A3","B3",
+  "C4","D4","E4","F4","G4","A4","B4",
+  "C5","D5","E5","F5","G5","A5"
+];
+/* Zone Battle 式连击表（Combo 0–13+）：
+   1→0，2–3→1，4–11→2，12+→3 行。超过 20 仍按 Combo 20 的 3 行。 */
+function tecComboAttack(combo){
+  const c = Math.max(1, Math.min(20, Math.floor(Number(combo) || 1)));
+  if(c <= 1) return 0;
+  if(c <= 3) return 1;
+  if(c <= 11) return 2;
+  return 3;
+}
+
+/* 布局顺序：普通 → Quad → T-Spin（空转/Single/Double/Triple）→ Mini T-Spin（空转/Single/Double） */
+const TYPES = [
+  { id:"s1",   name:"消 1",              en:"Single",  family:"normal", n:1, attack:0, b2b:false, color:"#8f9ac4" },
+  { id:"s2",   name:"消 2",              en:"Double",  family:"normal", n:2, attack:1, b2b:false, color:"#3ddc84" },
+  { id:"s3",   name:"消 3",              en:"Triple",  family:"normal", n:3, attack:2, b2b:false, color:"#ffab3d" },
+  { id:"s4",   name:"消 4 · Quad",       en:"Quad",    family:"quad",   n:4, attack:4, b2b:true,  color:"#2ee6f6" },
+  { id:"ts0",  name:"T-Spin",            en:"TS",      family:"tspin0", n:0, attack:0, b2b:false, badge:"空转 · 无攻击", color:"#7dd3fc" },
+  { id:"tss",  name:"T-Spin Single",     en:"TSS",     family:"tspin1", n:1, attack:2, b2b:true,  color:"#a78bfa" },
+  { id:"tsd",  name:"T-Spin Double",     en:"TSD",     family:"tspin2", n:2, attack:4, b2b:true,  color:"#ff7a9c" },
+  { id:"tst",  name:"T-Spin Triple",     en:"TST",     family:"tspin3", n:3, attack:6, b2b:true,  color:"#ffd93d" },
+  { id:"mts0", name:"Mini T-Spin",       en:"MTS",     family:"mts0",   n:0, attack:0, b2b:false, badge:"Mini 空转 · 无攻击", color:"#b8a6f0" },
+  { id:"mtss", name:"Mini T-Spin Single", en:"MTSS",   family:"mini1",  n:1, attack:0, b2b:true,  color:"#c05cff" },
+  { id:"mtsd", name:"Mini T-Spin Double", en:"MTSD",   family:"mini2",  n:2, attack:1, b2b:true,  color:"#ff5c7a" }
+];
+const TYPE_MAP = Object.fromEntries(TYPES.map(t => [t.id, t]));
+
+function noteName(freq){
+  const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+  return NOTE_NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+}
+/* 攻击 0 行的消行（单行、Mini T-Spin Single）与两种空转统一用 F3 起手，
+   比攻击 1 行及以上的 G4 低一个八度多一个大二度（共 9 个半音） */
+const F3 = etFreq(53);
+/* 攻击行数 → 起手音：0 行是 F3，1 行起是 C 大调音阶对应音级 */
+function rootFor(attack){
+  const a = Math.max(0, Math.floor(Number(attack) || 0));
+  return a <= 0 ? F3 : SCALE[Math.min(SCALE.length - 1, a)];
+}
+function baseRoot(type){ return rootFor(type.attack); }
+/* B2B：起手音升到 C 大调下一级（半音、全音，0 行时 F3→G4），整段从该级重新取音 */
+function pitchText(type){
+  const root = baseRoot(type);
+  if(!type.b2b) return noteName(root);
+  return noteName(root) + " / " + noteName(rootFor(type.attack + 1));
+}
+const BASE_DURATION = { normal:0.09, tspin0:0.126, mts0:0.126, mini1:0.126, mini2:0.342, tspin1:0.342, quad:0.38, tspin2:0.414, tspin3:0.486 };
+function estimateDuration(type){
+  return BASE_DURATION[type.family] || 0.2;
+}
+function durText(type){ return estimateDuration(type).toFixed(2) + "s"; }
+function attackText(type){
+  if(!type.b2b) return String(type.attack);
+  return type.attack + " → " + (type.attack + 1);
+}
+
+/* SECTION: audio lab */
+const lab = (() => {
+  let ctx = null, master = null, verb = null, comp = null, limiter = null;
+  const SOURCE_GAIN = 6.0;
+  let volume = 0.80;
+
+  function ensure(){
+    if(ctx){
+      if(ctx.state === "suspended") ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) throw new Error("当前浏览器不支持 Web Audio");
+    ctx = new AC();
+    comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -8;
+    comp.knee.value = 12;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.005;
+    comp.release.value = 0.18;
+    limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.1;
+    comp.connect(limiter);
+    limiter.connect(ctx.destination);
+
+    master = ctx.createGain();
+    master.gain.value = volume;
+
+    // 与游戏一致的固定 AIR 链
+    const airHP = ctx.createBiquadFilter();
+    airHP.type = "highpass";
+    airHP.frequency.value = 140;
+    airHP.Q.value = 0.7;
+    const airShelf = ctx.createBiquadFilter();
+    airShelf.type = "highshelf";
+    airShelf.frequency.value = 8500;
+    airShelf.gain.value = 3;
+    master.connect(airHP);
+    airHP.connect(airShelf);
+    airShelf.connect(comp);
+
+    const exciterHP = ctx.createBiquadFilter();
+    exciterHP.type = "highpass";
+    exciterHP.frequency.value = 2500;
+    exciterHP.Q.value = 0.7;
+    const exciterDrive = ctx.createGain();
+    exciterDrive.gain.value = 3;
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for(let i = 0; i < curve.length; i++){
+      const x = i * 2 / (curve.length - 1) - 1;
+      curve[i] = Math.tanh(x * 1.7) / Math.tanh(1.7);
+    }
+    shaper.curve = curve;
+    shaper.oversample = "2x";
+    const exciterGain = ctx.createGain();
+    exciterGain.gain.value = 0.035;
+    master.connect(exciterHP);
+    exciterHP.connect(exciterDrive);
+    exciterDrive.connect(shaper);
+    shaper.connect(exciterGain);
+    exciterGain.connect(comp);
+
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.55));
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for(let ch = 0; ch < 2; ch++){
+      const d = ir.getChannelData(ch);
+      for(let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+    }
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.15;
+    const pre = ctx.createDelay(0.08);
+    pre.delayTime.value = 0.018;
+    const vin = ctx.createGain();
+    vin.connect(pre);
+    pre.connect(conv);
+    conv.connect(wet);
+    wet.connect(master);
+    verb = vin;
+    if(ctx.state === "suspended") ctx.resume();
+  }
+
+  function setVolume(v){
+    volume = Math.max(0, Math.min(1, v));
+    if(master && ctx) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.03);
+  }
+
+  function now(){ return ctx.currentTime + 0.015; }
+
+  function tone(freq, t, dur, opt){
+    opt = opt || {};
+    dur = Math.max(0.02, dur);
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = opt.type || "sine";
+    const f0 = Math.max(20, freq);
+    osc.frequency.setValueAtTime(f0, t);
+    if(opt.slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, opt.slide), t + dur);
+    if(opt.detune) osc.detune.value = opt.detune;
+    let out = osc;
+    if(opt.filter){
+      const flt = ctx.createBiquadFilter();
+      flt.type = opt.filterType || "lowpass";
+      // 与游戏一致的固定 AIR：暗色音色低通打开更多，T-Spin 打开约 28%
+      const scale = opt.filter < 3000 ? 1.55 : 1.28;
+      const fStart = Math.min(20000, opt.filter * scale);
+      const fEnd = opt.filterTo ? Math.min(20000, opt.filterTo * scale) : 0;
+      flt.frequency.setValueAtTime(fStart, t);
+      if(fEnd) flt.frequency.exponentialRampToValueAtTime(Math.max(80, fEnd), t + dur);
+      flt.Q.value = opt.q == null ? 1 : opt.q;
+      osc.connect(flt);
+      out = flt;
+    }
+    if(opt.presence){
+      const pk = ctx.createBiquadFilter();
+      pk.type = "peaking";
+      pk.frequency.value = opt.presence;
+      pk.gain.value = opt.presenceGain == null ? 4 : opt.presenceGain;
+      pk.Q.value = opt.presenceQ == null ? 1 : opt.presenceQ;
+      out.connect(pk);
+      out = pk;
+    }
+    const peak = Math.max(0.0002, (opt.gain == null ? 0.1 : opt.gain) * SOURCE_GAIN);
+    const attack = Math.min(dur * 0.3, 0.003);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0015, t + dur);
+    out.connect(g);
+    let finalOut = g;
+    if(opt.pan && ctx.createStereoPanner){
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, opt.pan));
+      g.connect(p);
+      finalOut = p;
+    }
+    finalOut.connect(master);
+    if(opt.wet !== false && verb) g.connect(verb);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+  }
+
+  function hiss(t, dur, opt){
+    opt = opt || {};
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for(let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const flt = ctx.createBiquadFilter();
+    flt.type = opt.filterType || "highpass";
+    flt.frequency.setValueAtTime(opt.freq || 2000, t);
+    if(opt.to) flt.frequency.exponentialRampToValueAtTime(opt.to, t + dur);
+    flt.Q.value = opt.q == null ? 1 : opt.q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, (opt.gain || 0.05) * SOURCE_GAIN), t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0015, t + dur);
+    src.connect(flt);
+    flt.connect(g);
+    let finalOut = g;
+    if(opt.pan && ctx.createStereoPanner){
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, opt.pan));
+      g.connect(p);
+      finalOut = p;
+    }
+    finalOut.connect(master);
+    if(opt.wet !== false && verb) g.connect(verb);
+    src.start(t);
+    src.stop(t + dur);
+  }
+
+  function sf(i){ return SCALE[Math.max(0, Math.min(SCALE.length - 1, i))]; }
+
+  /* T-Spin 全家族统一：初版 T-Spin Single 的三角波音色 */
+  const TSPIN = { wave:"triangle", filter:8500, filterTo:7000, q:1, octaveGain:0.018, octaveFilter:8000, hiss:{ filterType:"bandpass", freq:3500, to:6500, q:1, gain:0.015 } };
+  /* 普通消行与 Mini T-Spin 交换音色：
+     普通使用原 Mini 的暗色低通；Mini 使用原普通消行的 1.8→0.8kHz 低通 + 高频点击。 */
+  const DARK = { filter:1200, filterTo:600, q:1, hiss:{ filterType:"lowpass", freq:800, q:1, gain:0.015 } };
+  const CLEAR = { filter:1800, filterTo:800, q:1, hiss:{ freq:4200, gain:0.02 } };
+
+  function normal(root, t){
+    tone(root, t, 0.085, { type:"triangle", gain:0.1, filter:DARK.filter, filterTo:DARK.filterTo, q:DARK.q, wet:false });
+    hiss(t, 0.018, DARK.hiss);
+    return 0.085;
+  }
+
+  function miniSingle(root, t){
+    tone(root, t, 0.126, { type:"triangle", gain:0.1, filter:CLEAR.filter, filterTo:CLEAR.filterTo, q:CLEAR.q, wet:false });
+    hiss(t, 0.035, CLEAR.hiss);
+    return 0.126;
+  }
+
+  function miniDouble(a, tr, t){
+    const notes = [0, 1, 2].map(o => sf(a + o) * tr);
+    hiss(t, 0.035, CLEAR.hiss);
+    let end = t;
+    notes.forEach((f, i) => {
+      const st = t + i * 0.072;
+      const d = i === 2 ? 0.198 : 0.126;
+      tone(f, st, d, { type:"triangle", gain:0.085 - i * 0.01, filter:CLEAR.filter, filterTo:CLEAR.filterTo, q:CLEAR.q, wet:false });
+      end = st + d;
+    });
+    return end - t;
+  }
+
+  function tspinSingle(a, tr, t){
+    const notes = [0, 2, 3].map(o => sf(a + o) * tr);
+    let end = t;
+    notes.forEach((f, i) => {
+      const st = t + i * 0.072;
+      const d = i === 2 ? 0.198 : 0.126;
+      tone(f, st, d, { type:TSPIN.wave, gain:0.09, filter:TSPIN.filter, filterTo:TSPIN.filterTo, q:TSPIN.q, wet:true });
+      tone(f * 2, st, d * 0.85, { type:"sine", gain:TSPIN.octaveGain, filter:TSPIN.octaveFilter, wet:false });
+      end = st + d;
+    });
+    hiss(t + 0.015, 0.04, TSPIN.hiss);
+    return end - t;
+  }
+
+  function quad(a, tr, t){
+    // 根音 → 五度 → 八度，先后播放，使用 T-Spin 音色
+    const root = sf(a) * tr;
+    const notes = [root, root * ET_P5, root * 2]; // 根音 → 五度（平均律）→ 八度
+    const starts = [0, 0.08, 0.16];
+    const durs = [0.14, 0.14, 0.22];
+    notes.forEach((f, i) => {
+      tone(f, t + starts[i], durs[i], { type:TSPIN.wave, gain:0.06, filter:TSPIN.filter, filterTo:TSPIN.filterTo, q:TSPIN.q, wet:true });
+      tone(f * 2, t + starts[i], durs[i] * 0.85, { type:"sine", gain:TSPIN.octaveGain * 0.8, filter:TSPIN.octaveFilter, wet:false });
+    });
+    hiss(t, 0.18, TSPIN.hiss);
+    return 0.38;
+  }
+
+  function tspinDouble(a, tr, t){
+    const notes = [0, 1, 3, 5].map(o => sf(a + o) * tr);
+    let end = t;
+    notes.forEach((f, i) => {
+      const st = t + i * 0.072;
+      const d = i === 3 ? 0.198 : 0.126;
+      tone(f, st, d, { type:TSPIN.wave, gain:0.085, filter:TSPIN.filter, filterTo:TSPIN.filterTo, q:TSPIN.q, wet:true });
+      tone(f * 2, st, d * 0.85, { type:"sine", gain:TSPIN.octaveGain, filter:TSPIN.octaveFilter, wet:false });
+      end = st + d;
+    });
+    hiss(t + 0.01, 0.1, TSPIN.hiss);
+    return end - t;
+  }
+
+  function tspinTriple(a, tr, t){
+    // 沿用 TSS/TSD 的写法：级进为主、小二度避开、整体控制在一个八度内
+    // E–G–A–C–E：是 TSS（0,2,3）往后延伸两级（+5,+7）得到的五音上行
+    const notes = [0, 2, 3, 5, 7].map(o => sf(a + o) * tr);
+    let end = t;
+    notes.forEach((f, i) => {
+      const st = t + i * 0.072;
+      const d = i === 4 ? 0.198 : 0.126;
+      tone(f, st, d, { type:TSPIN.wave, gain:0.08, filter:TSPIN.filter, filterTo:TSPIN.filterTo, q:TSPIN.q, wet:true });
+      tone(f * 2, st, d * 0.85, { type:"sine", gain:TSPIN.octaveGain, filter:TSPIN.octaveFilter, wet:false });
+      end = st + d;
+    });
+    hiss(t + 0.01, 0.12, TSPIN.hiss);
+    return end - t;
+  }
+
+  function tspinZero(t){
+    const f = F3;
+    // T-Spin 空转与 Mini T-Spin 空转共用这一个音效：
+    // 与 T-Spin Single 使用同一套音色：三角波 + 相同低通/八度泛音/气声/混响
+    tone(f, t, 0.126, { type:TSPIN.wave, gain:0.09, filter:TSPIN.filter, filterTo:TSPIN.filterTo, q:TSPIN.q, wet:true });
+    tone(f * 2, t + 0.009, 0.081, { type:"sine", gain:TSPIN.octaveGain, filter:TSPIN.octaveFilter, wet:false });
+    hiss(t + 0.015, 0.04, TSPIN.hiss);
+    return 0.126;
+  }
+
+  /* Combo 低音：C 大调单音，Combo 1 = C3，每多一连击升一度。
+     同一个音高上叠五层（都是同一个音）：冲击 / 低八度主体 / 正弦垫底 / 方波咬字 / 低八度垫音。
+     附加攻击不再加层次，改为把消除类型自身的音级往上推。 */
+  function combo(count){
+    ensure();
+    const actual = Math.max(1, Math.floor(Number(count) || 1));
+    const c = Math.min(20, actual);
+    const idx = c - 1;
+    const atk = tecComboAttack(c);
+    const f = C_MAJOR[idx];
+    const t = now();
+    // ① 音头冲击：短促三角波 + 高谐振低通，给“咚”的力度感
+    tone(f, t, 0.13, { type:"triangle", gain:0.034, filter:1500, filterTo:380, q:2.4, wet:false });
+    // ② 低八度主体：三角波落在 f/2，负责低音体量与“稳”的地基
+    tone(f / 2, t, 0.46, { type:"triangle", gain:0.051, filter:480, filterTo:180, q:1.2, wet:false });
+    // ③ 正弦垫底：f 上的正弦，补音符本身的基频重量
+    tone(f, t, 0.46, { type:"sine", gain:0.024, wet:false });
+    // ④ 方波咬字：带谐振的暗低通，给小喇叭一点边缘
+    tone(f, t, 0.42, { type:"square", gain:0.022, filter:900, filterTo:380, q:1.8, wet:false });
+    // ⑤ 低八度垫音：再一层更暗的 f/2 三角波，把地基压实；基频被 140Hz 高通削掉一部分，但 1.5×f 的三次谐波能穿过去
+    tone(f / 2, t, 0.46, { type:"triangle", gain:0.044, filter:320, filterTo:160, q:1.0, wet:false });
+    return { c, note:C_MAJOR_NAMES[idx], attack:atk };
+  }
+
+  /* B2B 专用镲声：噪声合成的镲片，单独一层叠在消行音上 */
+  function cymbal(t){
+    hiss(t, 0.42, { filterType:"bandpass", freq:8200, to:6000, q:1.5, gain:0.045, wet:true });
+    hiss(t + 0.004, 0.30, { filterType:"highpass", freq:5600, q:0.9, gain:0.026, wet:true });
+    hiss(t + 0.002, 0.16, { filterType:"bandpass", freq:2600, to:2350, q:1.1, gain:0.016, wet:false });
+    hiss(t, 0.045, { filterType:"highpass", freq:9200, q:0.7, gain:0.03, wet:false });
+  }
+
+  function perfect(){
+    ensure();
+    // 固定 F 主音：根音 F4、五音 C5、八度 F5 同时发声，声像居中、不延后，时值 0.75s。
+    // 清脆感来自三角波（比正弦多出奇次谐波）+ 打开的低通 + 音头的高频颗粒。
+    const root = etFreq(65); // F4
+    const t = now();
+    tone(root, t, 0.75, {
+      type:"triangle", gain:0.026, filter:6000, filterTo:3000, q:0.7, pan:0, wet:true
+    });
+    tone(root * ET_P5, t, 0.73, {
+      type:"triangle", gain:0.019, filter:7000, filterTo:3500, q:0.7, pan:0, wet:true
+    });
+    tone(root * 2, t, 0.71, {
+      type:"triangle", gain:0.024, filter:9000, filterTo:4500, q:0.7, pan:0, wet:true
+    });
+    hiss(t, 0.045, { filterType:"bandpass", freq:5200, to:7600, q:1.1, gain:0.012 });
+    return { root, notes: 3 };
+  }
+
+  function play(type, b2b, extraDeg){
+    ensure();
+    const useB2B = !!(b2b && type.b2b);
+    const a = Math.min(SCALE.length - 1, type.attack);
+    const extra = Math.max(0, Math.min(3, Math.floor(Number(extraDeg) || 0)));
+    const shift = (useB2B ? 1 : 0) + extra;
+    // 起手音按 B2B（+1 级）与附加攻击（0–3 级）在 C 大调上升级；
+    // 整段按「目标级 / 原级」的比例移动，音程关系与升级前完全一致
+    const tr = shift ? rootFor(a + shift) / rootFor(a) : 1;
+    const root = rootFor(a) * tr;
+    const t = now();
+    if(useB2B) cymbal(t); // B2B 时叠一记镲声，与游戏内一致
+    let dur;
+    if(type.family === "normal") dur = normal(root, t);
+    else if(type.family === "tspin0") dur = tspinZero(t);
+    else if(type.family === "mts0") dur = tspinZero(t); // 与 T-Spin 空转同音效
+    else if(type.family === "mini1") dur = miniSingle(root, t);
+    else if(type.family === "mini2") dur = miniDouble(a, tr, t);
+    else if(type.family === "tspin1") dur = tspinSingle(a, tr, t);
+    else if(type.family === "quad") dur = quad(a, tr, t);
+    else if(type.family === "tspin2") dur = tspinDouble(a, tr, t);
+    else dur = tspinTriple(a, tr, t);
+    return {
+      duration: dur,
+      attack: type.attack + shift,
+      note: noteName(root),
+      shift: shift,
+      b2b: useB2B
+    };
+  }
+
+  /* 底鼓主体：正弦快速下扫 + 快速衰减（与游戏内 sfxKick 同一套参数）。
+     音高在 40–55ms 内滑走，听到的是“咚”的鼓皮而不是一个音。 */
+  function kick(t, opt){
+    opt = opt || {};
+    const freqFrom = opt.freqFrom || 200;
+    const freqTo = opt.freqTo || 55;
+    const sweep = opt.sweep || 0.055;
+    const decay = opt.decay || 0.2;
+    const peak = Math.max(0.0002, (opt.gain == null ? 0.11 : opt.gain) * SOURCE_GAIN);
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(freqFrom, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, freqTo), t + sweep);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + decay);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + decay + 0.02);
+  }
+  /* 金属短鸣：几个非谐高频分音一起快速衰减（与游戏内 sfxRing 同一套参数） */
+  function ring(t, freqs, decay, gain){
+    for(let i = 0; i < freqs.length; i++){
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(freqs[i], t);
+      const peak = Math.max(0.0002, gain * (1 - i * 0.28) * SOURCE_GAIN);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.001);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + decay * (1 - i * 0.18));
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + decay + 0.02);
+    }
+  }
+  /* 极短高频瞬态：硬降开头那一下“嚓”。
+     0.4ms 起音、10ms 收干净，5kHz 高通 + 6.8kHz 提亮；直接送限幅器绕开压缩器，
+     这样不会被同时砸下去的低频主体压掉（与游戏内 sfxTick 同一套参数）。 */
+  function tick(t, gain){
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.012));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for(let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass"; hp.frequency.value = 5000; hp.Q.value = 0.7;
+    const bell = ctx.createBiquadFilter();
+    bell.type = "peaking"; bell.frequency.value = 6800; bell.gain.value = 7; bell.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * SOURCE_GAIN), t + 0.0004);
+    g.gain.exponentialRampToValueAtTime(0.0012, t + 0.010);
+    src.connect(hp); hp.connect(bell); bell.connect(g); g.connect(limiter);
+    src.start(t); src.stop(t + 0.016);
+  }
+  /* 硬降的低频“咚”：照 PPT 录音包络做的（与游戏内 sfxBoom 同一套参数）。
+     起音 20ms 才到峰值（先鼓起来），−20dB 在 +93ms、−30dB 在 +194ms，主能量 60–120Hz；
+     tanh 软饱和加谐波，直连限幅器绕开 AIR 的 140Hz 高通。 */
+  function boom(t, gain){
+    const out = ctx.createGain();
+    out.gain.value = SOURCE_GAIN;
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for(let i = 0; i < curve.length; i++){
+      const v = i * 2 / (curve.length - 1) - 1;
+      curve[i] = Math.tanh(v * 1.8) / Math.tanh(1.8);
+    }
+    shaper.curve = curve;
+    shaper.oversample = "2x";
+    out.connect(shaper);
+    shaper.connect(limiter);
+
+    const o1 = ctx.createOscillator(), g1 = ctx.createGain();
+    o1.type = "sine";
+    o1.frequency.setValueAtTime(165, t);
+    o1.frequency.exponentialRampToValueAtTime(70, t + 0.045);
+    g1.gain.setValueAtTime(0.0001, t);
+    g1.gain.exponentialRampToValueAtTime(gain, t + 0.020);
+    g1.gain.exponentialRampToValueAtTime(gain * 0.35, t + 0.078);
+    g1.gain.exponentialRampToValueAtTime(0.0009, t + 0.205);
+    o1.connect(g1); g1.connect(out);
+
+    const o2 = ctx.createOscillator(), g2 = ctx.createGain();
+    o2.type = "sine";
+    o2.frequency.setValueAtTime(95, t);
+    g2.gain.setValueAtTime(0.0001, t);
+    g2.gain.exponentialRampToValueAtTime(gain * 0.45, t + 0.028);
+    g2.gain.exponentialRampToValueAtTime(gain * 0.15, t + 0.095);
+    g2.gain.exponentialRampToValueAtTime(0.0009, t + 0.190);
+    o2.connect(g2); g2.connect(out);
+
+    o1.start(t); o1.stop(t + 0.24);
+    o2.start(t); o2.stop(t + 0.22);
+  }
+  /* 硬降（历史版本 H7）：215→55Hz 底鼓 + 3kHz 击打点 + 850→380Hz 实体 + 150Hz 厚度 */
+  function hardDropSfx(){
+    ensure();
+    const t = now();
+    kick(t, { freqFrom:215, freqTo:55, sweep:0.055, decay:0.22, gain:0.098 });
+    hiss(t, 0.008, { filterType:"bandpass", freq:3000, to:2200, q:1.2, gain:0.038, wet:false });
+    hiss(t + 0.004, 0.040, { filterType:"bandpass", freq:850, to:380, q:1.0, gain:0.038, wet:false });
+    hiss(t + 0.006, 0.12, { filterType:"lowpass", freq:150, q:0.9, gain:0.030, wet:false });
+    return 0.26;
+  }
+
+  function lockSfx(){
+    ensure();
+    const t = now();
+    kick(t, { freqFrom:180, freqTo:66, sweep:0.042, decay:0.13, gain:0.075 });
+    hiss(t, 0.007, { filterType:"bandpass", freq:2400, to:1800, q:1.2, gain:0.030, wet:false });
+    hiss(t + 0.004, 0.030, { filterType:"bandpass", freq:700, to:340, q:1.0, gain:0.030, wet:false });
+    return 0.16;
+  }
+
+  function softTickSfx(){
+    ensure();
+    const t = now();
+    hiss(t, 0.009, { filterType:"bandpass", freq:2600, to:2000, q:1.3, gain:0.009, wet:false });
+    tone(800, t, 0.012, { type:"triangle", gain:0.006, wet:false });
+    return 0.02;
+  }
+
+  return { ensure, setVolume, play, combo, perfect, hardDropSfx, lockSfx, softTickSfx };
+})();
+
+/* SECTION: UI */
+const grid = document.getElementById("grid");
+const statusEl = document.getElementById("status");
+const toastEl = document.getElementById("toast");
+const volEl = document.getElementById("vol");
+const volOut = document.getElementById("volOut");
+let toastTimer = 0;
+let busy = false;
+
+function setStatus(html, warn){
+  statusEl.innerHTML = html;
+  statusEl.classList.toggle("warn", !!warn);
+}
+function toast(text){
+  toastEl.textContent = text;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1400);
+}
+function fmtNum(n){ return Number(n).toFixed(2); }
+
+function cardHTML(t){
+  const badge = t.badge
+    ? `<span class="badge sp">${t.badge}</span>`
+    : t.b2b
+      ? '<span class="badge b2b">可续 B2B</span>'
+      : '<span class="badge normal">普通 · 不可续</span>';
+  const buttons = t.b2b
+    ? `<button class="play" type="button" data-kind="${t.id}" data-b2b="0">普通</button>
+       <button class="play b2b" type="button" data-kind="${t.id}" data-b2b="1">B2B 续</button>`
+    : `<button class="play primary" type="button" data-kind="${t.id}" data-b2b="0">播放</button>`;
+  return `<article class="card" data-card="${t.id}" style="--accent:${t.color}">
+    <div class="card-head"><h2>${t.name}<small>${t.en}</small></h2>${badge}</div>
+    <div class="metrics">
+      <div><i>攻击</i><b>${attackText(t)}</b></div>
+      <div><i>起手音</i><b>${pitchText(t)}</b></div>
+      <div><i>时长</i><b>${durText(t)}</b></div>
+    </div>
+    <div class="btns">${buttons}</div>
+    <div class="meter"><i></i></div>
+  </article>`;
+}
+
+function renderCards(){ grid.innerHTML = TYPES.map(cardHTML).join(""); }
+
+function renderTable(){
+  const body = document.getElementById("paramRows");
+  body.innerHTML = TYPES.map(t => {
+    const atk = t.b2b ? `${t.attack} <span class="dim">→</span> ${t.attack + 1} <span class="dim">(+1)</span>` : String(t.attack);
+    const pitch = pitchText(t).replace(" / ", ' <span class="dim">/</span> ');
+    return `<tr>
+      <td>${t.name}</td>
+      <td><b>${atk}</b></td>
+      <td>${pitch}</td>
+      <td>${durText(t)}</td>
+      <td class="dim">${t.b2b ? "是" : "否"}</td>
+    </tr>`;
+  }).join("");
+}
+
+function flashCard(t, dur){
+  const card = grid.querySelector(`[data-card="${t.id}"]`);
+  if(!card) return;
+  card.style.setProperty("--dur", Math.max(150, dur * 1000) + "ms");
+  card.classList.remove("playing");
+  void card.offsetWidth;
+  card.classList.add("playing");
+  clearTimeout(card._playTimer);
+  card._playTimer = setTimeout(() => card.classList.remove("playing"), dur * 1000 + 140);
+}
+
+function playType(t, b2b, extraDeg){
+  if(!t) return null;
+  const useB2B = !!(b2b && t.b2b);
+  try{
+    const info = lab.play(t, useB2B, extraDeg);
+    flashCard(t, info.duration);
+    setStatus(
+      `${useB2B ? "<b>B2B</b> · " : ""}${t.name} · 攻击 <b>${info.attack}</b> 行 · 起手音 <b>${info.note}</b> · ${fmtNum(info.duration)}s`
+    );
+    toast(`${t.name}${useB2B ? " · B2B" : ""} · ${info.note} · ${fmtNum(info.duration)}s`);
+    return info;
+  }catch(e){
+    setStatus("音频启动失败：" + (e && e.message || e) + "（请用 Chrome / Edge / Safari 打开）", true);
+    return null;
+  }
+}
+
+grid.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-kind]");
+  if(!btn) return;
+  const t = TYPE_MAP[btn.getAttribute("data-kind")];
+  playType(t, btn.getAttribute("data-b2b") === "1");
+});
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/* SECTION: special layers UI */
+const comboGrid = document.getElementById("comboGrid");
+const comboInput = document.getElementById("comboInput");
+const comboMeta = document.getElementById("comboMeta");
+const specialStatus = document.getElementById("specialStatus");
+const layerBase = document.getElementById("layerBase");
+let specialBusy = false;
+
+/* 叠加底音：只列真正会消行的类型（空转不消行，不进底音），方便逐一听叠加效果 */
+for(const t of TYPES){
+  if(t.n <= 0) continue;
+  const o = document.createElement("option");
+  o.value = t.id;
+  o.textContent = t.name;
+  layerBase.appendChild(o);
+}
+layerBase.value = "s4";
+
+for(let i = 1; i <= 20; i++){
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "combo-btn";
+  b.textContent = i;
+  b.setAttribute("data-combo", String(i));
+  comboGrid.appendChild(b);
+}
+
+function layerInfo(){
+  const id = layerBase.value;
+  if(id === "none" || !TYPE_MAP[id]) return { root:etFreq(74), type:null }; // 缺省 D5（十二平均律 A4=440）
+  const t = TYPE_MAP[id];
+  return { root:baseRoot(t), type:t };
+}
+
+function setComboMeta(actual, use, base, info){
+  const capped = actual > 20;
+  const attack = info ? info.attack : tecComboAttack(use);
+  const note = info ? info.note : C_MAJOR_NAMES[Math.max(0, use - 1)];
+  comboMeta.textContent = `当前：Combo ${actual} · 音高 ${note}${capped ? "（封顶）" : ""} · 附加攻击 +${attack} 级 · 底音 ${base.type ? base.type.name : "无"}`;
+  specialStatus.textContent = `Combo ${actual} · 音高 ${note} · 附加攻击 +${attack} 级`;
+}
+
+function playComboLayer(actual, base){
+  if(busy || specialBusy) return;
+  const c = Math.max(1, Math.min(20, Math.floor(Number(actual) || 1)));
+  const atk = tecComboAttack(c);
+  if(base.type) playType(base.type, false, atk); // 底音按附加攻击在 C 大调上升 0–3 级
+  const info = lab.combo(c);
+  setComboMeta(actual, c, base, info);
+  toast(`Combo ${actual} · ${info.note} · 底音 +${atk} 级`);
+}
+
+function playPerfectLayer(base){
+  if(busy || specialBusy) return;
+  if(base.type) playType(base.type, false, 0);
+  lab.perfect();
+  specialStatus.textContent = "PERFECT CLEAR · 固定 F 主音 · 0.75s · 居中 · 不延后";
+  toast("PERFECT CLEAR · 固定 F 主音");
+}
+
+function playPcCombo(base, count){
+  if(busy || specialBusy) return;
+  const actual = Math.max(1, Math.floor(Number(count) || 1));
+  const c = Math.min(20, actual);
+  const atk = tecComboAttack(c);
+  if(base.type) playType(base.type, false, atk);
+  lab.perfect();
+  const info = lab.combo(c);
+  setComboMeta(actual, c, base, info);
+  specialStatus.textContent = `PERFECT CLEAR（居中）+ Combo ${actual}（居中）`;
+  toast(`PERFECT CLEAR + Combo ${actual}`);
+}
+
+comboGrid.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-combo]");
+  if(!b) return;
+  const n = Number(b.getAttribute("data-combo"));
+  comboInput.value = String(n);
+  playComboLayer(n, layerInfo());
+});
+
+document.getElementById("btnPc").addEventListener("click", () => {
+  playPerfectLayer(layerInfo());
+});
+
+document.getElementById("btnComboCustom").addEventListener("click", () => {
+  const raw = Number(comboInput.value);
+  const actual = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+  comboInput.value = String(actual);
+  playComboLayer(actual, layerInfo());
+});
+
+comboInput.addEventListener("keydown", (e) => {
+  if(e.key === "Enter") document.getElementById("btnComboCustom").click();
+});
+
+document.getElementById("btnPcCombo").addEventListener("click", () => {
+  playPcCombo(layerInfo(), 10);
+});
+
+/* 手感层：硬降 / 锁定 / 软降 */
+const feelStatus = document.getElementById("feelStatus");
+document.getElementById("btnHardDrop").addEventListener("click", () => {
+  if(specialBusy) return;
+  lab.hardDropSfx();
+  feelStatus.textContent = "硬降（H7）· 底鼓 215→55Hz（55ms 下扫 / 0.22s）+ 3000→2200Hz 击打点 8ms + 850→380Hz 实体 + 150Hz 厚度";
+});
+document.getElementById("btnLockSfx").addEventListener("click", () => {
+  if(specialBusy) return;
+  lab.lockSfx();
+  feelStatus.textContent = "锁定（L7）· 底鼓 180→66Hz（42ms 下扫 / 0.13s 衰减）+ 2400→1800Hz 击打点 7ms + 700→340Hz 实体";
+});
+document.getElementById("btnSoftSfx").addEventListener("click", async () => {
+  if(specialBusy) return;
+  specialBusy = true;
+  try{
+    for(let i = 0; i < 3; i++){
+      lab.softTickSfx();
+      await sleep(70);
+    }
+  } finally { specialBusy = false; }
+  feelStatus.textContent = "软降（S6）· 2600→2000Hz 噪声 9ms + 800Hz 三角波 12ms，每格一声";
+});
+
+document.getElementById("btnComboSeq").addEventListener("click", async () => {
+  if(busy || specialBusy) return;
+  specialBusy = true;
+  const seqBtn = document.getElementById("btnComboSeq");
+  const mainSeq = document.getElementById("btnSeq");
+  const mainDemo = document.getElementById("btnDemo");
+  seqBtn.disabled = mainSeq.disabled = mainDemo.disabled = true;
+  try{
+    for(let c = 1; c <= 20; c++){
+      const info = lab.combo(c);
+      setComboMeta(c, c, { type:null }, info);
+      specialStatus.textContent = `Combo ${c} / 20 · ${info.note} · 附加攻击 +${info.attack} 级`;
+      await sleep(420);
+    }
+  } finally {
+    specialBusy = false;
+    seqBtn.disabled = mainSeq.disabled = mainDemo.disabled = false;
+  }
+});
+
+async function runSequence(list, label){
+  if(busy) return;
+  busy = true;
+  const seqBtn = document.getElementById("btnSeq");
+  const demoBtn = document.getElementById("btnDemo");
+  seqBtn.disabled = demoBtn.disabled = true;
+  setStatus(`<b>${label}</b> · 播放中…`);
+  try{
+    for(const item of list){
+      const t = TYPE_MAP[item.id];
+      const info = playType(t, item.b2b);
+      if(!info) break;
+      await sleep(info.duration * 1000 + 180);
+    }
+  } finally {
+    busy = false;
+    seqBtn.disabled = demoBtn.disabled = false;
+  }
+}
+
+document.getElementById("btnSeq").addEventListener("click", () => {
+  runSequence(TYPES.map(t => ({ id:t.id })), "顺序试听 · 九种消行 + 两次空转");
+});
+
+document.getElementById("btnDemo").addEventListener("click", () => {
+  const list = [
+    { id:"tss", b2b:false },
+    { id:"tss", b2b:true },
+    { id:"tsd", b2b:true },
+    { id:"s4", b2b:true },
+    { id:"tst", b2b:true }
+  ];
+  runSequence(list, "B2B 连击演示 · 起手音升到 C 大调下一级");
+});
+
+volEl.addEventListener("input", () => {
+  const v = Number(volEl.value) / 100;
+  lab.setVolume(v);
+  volOut.textContent = volEl.value + "%";
+});
+
+
+/* SECTION: boot */
+renderCards();
+renderTable();
+</script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+{
+ "name": "dig-no-bury",
+ "desc": "dig 模式下允许的落点不得让最高洞 cover / 全场 coverSum 增加：本局面当前计划让 coverSum 增加 9、且候选里有「不增加 coverSum」的落点。",
+ "kind": "single",
+ "source": "离线自对弈 seed6 p173（当前规划器）",
+ "state": {
+  "board": [
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "..........",
+   "........Z.",
+   ".......ZZ.",
+   "L......ZL.",
+   "L...OO.LL.",
+   "LL..OO.LLL",
+   "OO..SS.LLJ",
+   "OO.SSO.JJJ",
+   "JJ..TT.JJJ",
+   "JJ..TT.JSS",
+   "JJ..TZ.SSL",
+   "JJ..ZZ.LLL",
+   "OO..ZT.LLL",
+   "OOS.TT.LLL",
+   "OOSSTT.JJL",
+   "OOSSTT.JSL",
+   "OOSSTZ.JSS",
+   "OO.SZZ.ZZS",
+   "OO.ZZT.JZZ",
+   "OOZZTT.JJJ",
+   "ZZZIST.LOO",
+   "JZZISS.LOO"
+  ],
+  "cur": {
+   "type": "T",
+   "rot": 0,
+   "x": 3,
+   "y": 20
+  },
+  "next": [
+   "J",
+   "I",
+   "S",
+   "L",
+   "Z"
+  ],
+  "hold": "T",
+  "canHold": true,
+  "pieces": 173,
+  "b2b": true,
+  "combo": 0,
+  "lines": 54,
+  "quads": 13
+ },
+ "preState": {
+  "goal": "well",
+  "well": 6,
+  "noDig": 0,
+  "quads": 13,
+  "digOff": false
+ },
+ "expect": {
+  "goal": "dig",
+  "maxDeltaCoverSum": 0,
+  "maxDeltaCover": 0
+ }
+}

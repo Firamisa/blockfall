@@ -1,0 +1,141 @@
+{
+ "sourceSha256": "42be17ff84853e9bb9eb621bd5142ed7d3f062d0db933986dc4c8d9d9fa192db",
+ "modules": [
+  {
+   "file": "00-core.js",
+   "lineStart": 1,
+   "lineEnd": 305,
+   "title": "规划器全局状态 + CC 权重 + 盘面洞/井/垃圾统计",
+   "lines": 305,
+   "bytes": 13038
+  },
+  {
+   "file": "10-geometry.js",
+   "lineStart": 306,
+   "lineEnd": 450,
+   "title": "形状格缓存、预计算表、fits/dropY 几何工具",
+   "lines": 145,
+   "bytes": 5201
+  },
+  {
+   "file": "20-tspin-predict.js",
+   "lineStart": 451,
+   "lineEnd": 799,
+   "title": "I 四消潜力、T 槽目标与 TSD 预规划辅助",
+   "lines": 349,
+   "bytes": 13497
+  },
+  {
+   "file": "30-simulate.js",
+   "lineStart": 800,
+   "lineEnd": 1064,
+   "title": "botSimulate 单块模拟（最热函数）",
+   "lines": 265,
+   "bytes": 11236
+  },
+  {
+   "file": "31-eval.js",
+   "lineStart": 1065,
+   "lineEnd": 1971,
+   "title": "CC 式评分 + botBoardScore 手写评分 + flex/clean 特征",
+   "lines": 907,
+   "bytes": 37786
+  },
+  {
+   "file": "34-candidates.js",
+   "lineStart": 1972,
+   "lineEnd": 2407,
+   "title": "落点候选生成 + 各类过滤器 + 根层候选",
+   "lines": 436,
+   "bytes": 17998
+  },
+  {
+   "file": "40-flags-hold-lookahead.js",
+   "lineStart": 2408,
+   "lineEnd": 2793,
+   "title": "Hold 规划、前瞻、学习评分、井带填充等旗标与工具",
+   "lines": 386,
+   "bytes": 16209
+  },
+  {
+   "file": "41-flags-backfire-vs.js",
+   "lineStart": 2794,
+   "lineEnd": 3299,
+   "title": "BF2/BF3/BF4/BFI/BFK 反噬与 VS 预设旗标块",
+   "lines": 506,
+   "bytes": 27082
+  },
+  {
+   "file": "42-plan-primitives.js",
+   "lineStart": 3300,
+   "lineEnd": 3461,
+   "title": "搜索队列/井带失效/四消/全消/最高攻击等基础计划",
+   "lines": 162,
+   "bytes": 6570
+  },
+  {
+   "file": "50-sequence-beam.js",
+   "lineStart": 3462,
+   "lineEnd": 3806,
+   "title": "序列深搜（botSequencePlan）+ beam 搜索",
+   "lines": 345,
+   "bytes": 16385
+  },
+  {
+   "file": "60-cc-deep-portfolio.js",
+   "lineStart": 3807,
+   "lineEnd": 4432,
+   "title": "Cold Clear 搜索 / 深搜 / 预览 / 综合预设",
+   "lines": 626,
+   "bytes": 25501
+  },
+  {
+   "file": "90-entry.js",
+   "lineStart": 4433,
+   "lineEnd": 4511,
+   "title": "对外入口 botPlanActions + 预规划缓存",
+   "lines": 79,
+   "bytes": 3450
+  },
+  {
+   "file": "75-backfire-plan.js",
+   "lineStart": 4512,
+   "lineEnd": 4981,
+   "title": "反噬专用评分与规划（botBackfirePlan2）",
+   "lines": 470,
+   "bytes": 20101
+  },
+  {
+   "file": "80-vs-plan.js",
+   "lineStart": 4982,
+   "lineEnd": 5091,
+   "title": "对战专用规划（botVsPlan）",
+   "lines": 110,
+   "bytes": 4521
+  },
+  {
+   "file": "85-inner-plan.js",
+   "lineStart": 5092,
+   "lineEnd": 5809,
+   "title": "主规划流程 botPlanActionsInner（目标状态机/井/挖掘）",
+   "lines": 718,
+   "bytes": 33054
+  },
+  {
+   "file": "35-ts-exec-routes.js",
+   "lineStart": 5810,
+   "lineEnd": 6445,
+   "title": "可达集/落地模拟/应急/T-Spin 计划与路线搜索",
+   "lines": 636,
+   "bytes": 27349
+  },
+  {
+   "file": "99-legacy-profile-well.js",
+   "lineStart": 6446,
+   "lineEnd": 6615,
+   "title": "旧版目标轮廓井位打法（USE_PROFILE_WELL=false，legacy）",
+   "lines": 170,
+   "bytes": 5203
+  }
+ ]
+}

@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>落子音效 · 历史版本试听</title>
+<style>
+  :root{
+    --bg:#080b18; --panel:#10152b; --line:#25304f; --ink:#e8ecff; --dim:#8d97bd; --accent:#4de1ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:radial-gradient(1200px 700px at 50% -10%,#16204a 0%,#080b18 60%) fixed;
+    color:var(--ink);font:14px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    padding:22px 18px 60px;
+  }
+  header{max-width:1080px;margin:0 auto 18px}
+  h1{margin:0 0 6px;font-size:22px;letter-spacing:1px}
+  .sub{color:var(--dim);font-size:13px;margin:0 0 14px}
+  .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+  .bar label{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}
+  input[type=range]{accent-color:var(--accent)}
+  output{color:var(--ink);font-variant-numeric:tabular-nums;min-width:52px;display:inline-block}
+  main{max-width:1080px;margin:0 auto}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:16px 0}
+  h2{margin:0 0 4px;font-size:16px;letter-spacing:1px}
+  section>.note{color:var(--dim);font-size:12.5px;margin:0 0 10px}
+  .row{display:flex;gap:12px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#0d1226;margin:8px 0}
+  .row.play{border-color:var(--accent);box-shadow:0 0 0 1px rgba(77,225,255,.25)}
+  .idx{flex:0 0 auto;width:30px;height:30px;border-radius:8px;background:#1b2444;display:grid;place-items:center;font-size:12px;color:var(--dim)}
+  .txt{flex:1 1 auto;min-width:0}
+  .txt b{display:block;font-weight:600;font-size:13.5px}
+  .txt span{display:block;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button.play{flex:0 0 auto;border:1px solid var(--accent);background:#10233a;color:var(--ink);border-radius:9px;padding:7px 14px;font-size:13px;cursor:pointer}
+  button.play:hover{background:#15304d}
+  button.play:active{transform:translateY(1px)}
+  button.ghost{border-color:var(--line);background:transparent;color:var(--dim)}
+  .softctl{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:4px 0 12px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px}
+  .status{color:var(--dim);font-size:12.5px}
+  .status b{color:var(--accent)}
+</style>
+</head>
+<body>
+<header>
+  <h1>落子音效 · 历史版本试听</h1>
+  <p class="sub">硬降 / 锁定 / 软降的历代合成方案都保留在这里，参数与当时游戏内一致，方便逐条 A/B。链路与游戏相同：源增益 ×6 → AIR(140Hz 高通 + 8.5kHz +3dB) → 压缩器(−8dB, 3:1) → 限幅器(−2dB, 20:1)，另有 18ms 预延迟混响。</p>
+  <div class="bar">
+    <label>音量 <input id="vol" type="range" min="0" max="100" step="1" value="80"><output id="volOut">80%</output></label>
+    <button class="play ghost" id="btnStopAll" type="button">停止全部</button>
+    <span class="status" id="status">点击任意播放键启用音频。</span>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>硬降 Hard Drop</h2>
+    <p class="note">从“纯音确认音”一路到“PPT 频谱对照 + 高频瞬态”，共 9 个历史版本。</p>
+    <div id="listHard"></div>
+  </section>
+
+  <section>
+    <h2>锁定 Lock</h2>
+    <p class="note">从原始 beep 到现在的底鼓，共 7 个版本。</p>
+    <div id="listLock"></div>
+  </section>
+
+  <section>
+    <h2>软降 Soft Drop</h2>
+    <p class="note">可以按设定间隔连续重复，用来判断快速软降时会不会糊成一片。</p>
+    <div class="softctl">
+      <label>间隔 <input id="softIv" type="range" min="10" max="200" step="5" value="33"><output id="softIvOut">33ms</output></label>
+      <label>时长 <input id="softDur" type="range" min="0.5" max="8" step="0.5" value="3"><output id="softDurOut">3.0s</output></label>
+      <button class="play ghost" id="btnStopSoft" type="button">停止重复</button>
+      <span class="status" id="softStatus">未在重复。</span>
+    </div>
+    <div id="listSoft"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+/* ============ 与游戏一致的音频链 ============ */
+const SOURCE_GAIN = 6.0;
+let ctx = null, master = null, comp = null, limiter = null, verb = null;
+let volume = 0.80;
+
+function ensure(){
+  if(ctx){
+    if(ctx.state === "suspended") ctx.resume();
+    return true;
+  }
+  try{
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return false;
+    ctx = new AC();
+    comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -8; comp.knee.value = 12; comp.ratio.value = 3;
+    comp.attack.value = 0.005; comp.release.value = 0.18;
+    limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20;
+    limiter.attack.value = 0.002; limiter.release.value = 0.1;
+    comp.connect(limiter);
+    limiter.connect(ctx.destination);
+
+    master = ctx.createGain();
+    master.gain.value = volume;
+    const airHP = ctx.createBiquadFilter();
+    airHP.type = "highpass"; airHP.frequency.value = 140; airHP.Q.value = 0.7;
+    const airShelf = ctx.createBiquadFilter();
+    airShelf.type = "highshelf"; airShelf.frequency.value = 8500; airShelf.gain.value = 3;
+    master.connect(airHP);
+    airHP.connect(airShelf);
+    airShelf.connect(comp);
+
+    const exciterHP = ctx.createBiquadFilter();
+    exciterHP.type = "highpass"; exciterHP.frequency.value = 2500; exciterHP.Q.value = 0.7;
+    const drive = ctx.createGain(); drive.gain.value = 3;
+    const shaper = ctx.createWaveShaper();
+    const c = new Float32Array(1024);
+    for(let i = 0; i < c.length; i++){
+      const x = i * 2 / (c.length - 1) - 1;
+      c[i] = Math.tanh(x * 1.7) / Math.tanh(1.7);
+    }
+    shaper.curve = c; shaper.oversample = "2x";
+    const eg = ctx.createGain(); eg.gain.value = 0.035;
+    master.connect(exciterHP); exciterHP.connect(drive); drive.connect(shaper);
+    shaper.connect(eg); eg.connect(comp);
+
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.55));
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for(let ch = 0; ch < 2; ch++){
+      const d = ir.getChannelData(ch);
+      for(let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+    }
+    const conv = ctx.createConvolver(); conv.buffer = ir;
+    const wet = ctx.createGain(); wet.gain.value = 0.15;
+    const pre = ctx.createDelay(0.08); pre.delayTime.value = 0.018;
+    const vin = ctx.createGain();
+    vin.connect(pre); pre.connect(conv); conv.connect(wet); wet.connect(master);
+    verb = vin;
+    if(ctx.state === "suspended") ctx.resume();
+    return true;
+  }catch(e){ ctx = null; return false; }
+}
+
+function now(){ return ctx.currentTime; }
+
+function tone(freq, t, dur, opt){
+  opt = opt || {};
+  dur = Math.max(0.02, dur);
+  const osc = ctx.createOscillator(), g = ctx.createGain();
+  osc.type = opt.type || "sine";
+  osc.frequency.setValueAtTime(Math.max(20, freq), t);
+  let out = osc;
+  if(opt.filter){
+    const flt = ctx.createBiquadFilter();
+    flt.type = opt.filterType || "lowpass";
+    const scale = opt.filter < 3000 ? 1.55 : 1.28;
+    flt.frequency.setValueAtTime(Math.min(20000, opt.filter * scale), t);
+    if(opt.filterTo) flt.frequency.exponentialRampToValueAtTime(Math.max(80, opt.filterTo * scale), t + dur);
+    flt.Q.value = opt.q == null ? 1 : opt.q;
+    osc.connect(flt); out = flt;
+  }
+  const peak = Math.max(0.0002, (opt.gain == null ? 0.1 : opt.gain) * SOURCE_GAIN);
+  const attack = Math.min(dur * 0.3, 0.003);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0015, t + dur);
+  out.connect(g);
+  g.connect(master);
+  if(opt.wet !== false && verb) g.connect(verb);
+  osc.start(t); osc.stop(t + dur + 0.03);
+}
+
+function hiss(t, dur, opt){
+  opt = opt || {};
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for(let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const flt = ctx.createBiquadFilter();
+  flt.type = opt.filterType || "highpass";
+  flt.frequency.setValueAtTime(opt.freq || 2000, t);
+  if(opt.to) flt.frequency.exponentialRampToValueAtTime(opt.to, t + dur);
+  flt.Q.value = opt.q == null ? 1 : opt.q;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, (opt.gain || 0.05) * SOURCE_GAIN), t + 0.003);
+  g.gain.exponentialRampToValueAtTime(0.0015, t + dur);
+  src.connect(flt); flt.connect(g); g.connect(master);
+  if(opt.wet !== false && verb) g.connect(verb);
+  src.start(t); src.stop(t + dur);
+}
+
+/* 底鼓：正弦快速下扫 + 快速衰减 */
+function kick(t, opt){
+  opt = opt || {};
+  const from = opt.freqFrom || 200, to = opt.freqTo || 55;
+  const sweep = opt.sweep || 0.055, decay = opt.decay || 0.2;
+  const peak = Math.max(0.0002, (opt.gain == null ? 0.11 : opt.gain) * SOURCE_GAIN);
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(from, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + sweep);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + 0.003);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + decay);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + decay + 0.02);
+}
+
+/* 低频“咚”：20ms 起音 + 95Hz 鼓皮 + tanh 饱和，直连限幅器 */
+function boom(t, gain){
+  const out = ctx.createGain();
+  out.gain.value = SOURCE_GAIN;
+  const shaper = ctx.createWaveShaper();
+  const curve = new Float32Array(1024);
+  for(let i = 0; i < curve.length; i++){
+    const v = i * 2 / (curve.length - 1) - 1;
+    curve[i] = Math.tanh(v * 1.8) / Math.tanh(1.8);
+  }
+  shaper.curve = curve; shaper.oversample = "2x";
+  out.connect(shaper); shaper.connect(limiter);
+
+  const o1 = ctx.createOscillator(), g1 = ctx.createGain();
+  o1.type = "sine";
+  o1.frequency.setValueAtTime(165, t);
+  o1.frequency.exponentialRampToValueAtTime(70, t + 0.045);
+  g1.gain.setValueAtTime(0.0001, t);
+  g1.gain.exponentialRampToValueAtTime(gain, t + 0.020);
+  g1.gain.exponentialRampToValueAtTime(gain * 0.35, t + 0.078);
+  g1.gain.exponentialRampToValueAtTime(0.0009, t + 0.205);
+  o1.connect(g1); g1.connect(out);
+
+  const o2 = ctx.createOscillator(), g2 = ctx.createGain();
+  o2.type = "sine";
+  o2.frequency.setValueAtTime(95, t);
+  g2.gain.setValueAtTime(0.0001, t);
+  g2.gain.exponentialRampToValueAtTime(gain * 0.45, t + 0.028);
+  g2.gain.exponentialRampToValueAtTime(gain * 0.15, t + 0.095);
+  g2.gain.exponentialRampToValueAtTime(0.0009, t + 0.190);
+  o2.connect(g2); g2.connect(out);
+
+  o1.start(t); o1.stop(t + 0.24);
+  o2.start(t); o2.stop(t + 0.22);
+}
+
+/* 高频瞬态：0.4ms 起音，5kHz 高通 + 6.8kHz 提亮，直连限幅器 */
+function tick(t, gain){
+  const len = Math.max(1, Math.floor(ctx.sampleRate * 0.012));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for(let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const hp = ctx.createBiquadFilter();
+  hp.type = "highpass"; hp.frequency.value = 5000; hp.Q.value = 0.7;
+  const bell = ctx.createBiquadFilter();
+  bell.type = "peaking"; bell.frequency.value = 6800; bell.gain.value = 7; bell.Q.value = 1.1;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * SOURCE_GAIN), t + 0.0004);
+  g.gain.exponentialRampToValueAtTime(0.0012, t + 0.010);
+  src.connect(hp); hp.connect(bell); bell.connect(g); g.connect(limiter);
+  src.start(t); src.stop(t + 0.016);
+}
+
+/* 木块/金属分音组 */
+function click(t, opt){
+  opt = opt || {};
+  const base = opt.base || 900;
+  const gain = opt.gain == null ? 0.05 : opt.gain;
+  const parts = opt.parts || [1, 2.71, 4.83];
+  const pg = [1, 0.42, 0.20];
+  const decay = opt.decay || 0.07;
+  for(let i = 0; i < parts.length; i++){
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(base * parts[i], t);
+    const peak = Math.max(0.0002, gain * (pg[i] || 0.1) * SOURCE_GAIN);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.0015);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + decay * (1 - i * 0.2));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + decay + 0.02);
+  }
+  if(opt.noise !== false){
+    hiss(t, 0.012, { filterType:"bandpass", freq:base * 3.0, to:base * 2.2, q:1.1, gain:gain * 0.45, wet:false });
+  }
+}
+
+function ring(t, freqs, decay, gain){
+  for(let i = 0; i < freqs.length; i++){
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(freqs[i], t);
+    const peak = Math.max(0.0002, gain * (1 - i * 0.28) * SOURCE_GAIN);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.001);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + decay * (1 - i * 0.18));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + decay + 0.02);
+  }
+}
+
+/* ============ 历史版本 ============ */
+const HARD = [
+  { id:"H1", name:"① 初版确认音（纯音 + 脆点）", note:"900Hz 下坠 + 110/70Hz 低频 + 300Hz thock + 1.56kHz 收口", play(t){
+      tone(900, t, 0.055, { type:"triangle", gain:0.022, filter:3600, filterTo:800, q:1.3, wet:false });
+      tone(110, t + 0.014, 0.17, { type:"sine", gain:0.100, wet:false });
+      tone(70, t + 0.014, 0.21, { type:"sine", gain:0.058, wet:false });
+      tone(300, t + 0.012, 0.06, { type:"triangle", gain:0.030, filter:1100, filterTo:420, q:1.4, wet:false });
+      hiss(t + 0.012, 0.030, { filterType:"lowpass", freq:1400, q:0.9, gain:0.022, wet:false });
+      tone(1560, t + 0.014, 0.020, { type:"triangle", gain:0.012, wet:false });
+  }},
+  { id:"H2", name:"② 纯噪声鼓点", note:"2.6kHz 高通啪 + 1.1→0.22kHz 主体 + 180Hz 轰鸣 + 700→380Hz 接触", play(t){
+      hiss(t, 0.018, { filterType:"highpass", freq:2600, q:0.8, gain:0.042, wet:false });
+      hiss(t + 0.002, 0.10, { filterType:"lowpass", freq:1100, to:220, q:1.1, gain:0.105, wet:false });
+      hiss(t + 0.004, 0.17, { filterType:"lowpass", freq:180, q:0.9, gain:0.070, wet:false });
+      hiss(t + 0.002, 0.030, { filterType:"bandpass", freq:700, to:380, q:1.3, gain:0.032, wet:false });
+  }},
+  { id:"H3", name:"③ 噪声暖化版", note:"降高频、加重 0.9→0.18kHz 主体与 420→240Hz 实体", play(t){
+      hiss(t, 0.022, { filterType:"bandpass", freq:1200, to:800, q:1.0, gain:0.030, wet:false });
+      hiss(t + 0.002, 0.115, { filterType:"lowpass", freq:900, to:180, q:1.1, gain:0.115, wet:false });
+      hiss(t + 0.004, 0.050, { filterType:"bandpass", freq:420, to:240, q:1.1, gain:0.050, wet:false });
+      hiss(t + 0.006, 0.18, { filterType:"lowpass", freq:170, q:0.9, gain:0.085, wet:false });
+  }},
+  { id:"H4", name:"④ 木块 + 低频垫（PPT 清脆向）", note:"非谐分音 1:2.71:4.83（base 780）+ 95/62Hz 垫底", play(t){
+      hiss(t, 0.055, { filterType:"bandpass", freq:3200, to:900, q:0.9, gain:0.012, wet:false });
+      click(t + 0.016, { base:780, gain:0.075, decay:0.075 });
+      tone(95, t + 0.016, 0.13, { type:"sine", gain:0.050, wet:false });
+      tone(62, t + 0.016, 0.17, { type:"sine", gain:0.032, wet:false });
+  }},
+  { id:"H5", name:"⑤ 铁块砸木（金属短鸣）", note:"215→55Hz 底鼓 + 6kHz 点击 + 2.28/3.41/5.12kHz 金属短鸣", play(t){
+      kick(t, { freqFrom:215, freqTo:55, sweep:0.055, decay:0.20, gain:0.098 });
+      hiss(t, 0.006, { filterType:"highpass", freq:6000, q:0.8, gain:0.052, wet:false });
+      ring(t, [2280, 3410, 5120], 0.10, 0.030);
+      hiss(t + 0.004, 0.045, { filterType:"bandpass", freq:1100, to:420, q:1.1, gain:0.045, wet:false });
+      hiss(t + 0.006, 0.12, { filterType:"lowpass", freq:150, q:0.9, gain:0.030, wet:false });
+  }},
+  { id:"H6", name:"⑥ 去音高（短分音 + 噪声）", note:"分音衰减压到 20–29ms、无共同基频，主体与重量全用噪声", play(t){
+      click(t + 0.016, { base:820, gain:0.070, parts:[1.37, 2.71, 4.83, 7.31], decay:0.030 });
+      hiss(t, 0.055, { filterType:"bandpass", freq:3200, to:900, q:0.9, gain:0.012, wet:false });
+      hiss(t + 0.016, 0.11, { filterType:"lowpass", freq:170, q:0.9, gain:0.055, wet:false });
+  }},
+  { id:"H7", name:"⑦ 底鼓 + 击打点", note:"215→55Hz 底鼓 + 3kHz 击打点 + 850→380Hz 实体 + 150Hz 厚度", play(t){
+      kick(t, { freqFrom:215, freqTo:55, sweep:0.055, decay:0.22, gain:0.115 });
+      hiss(t, 0.008, { filterType:"bandpass", freq:3000, to:2200, q:1.2, gain:0.045, wet:false });
+      hiss(t + 0.004, 0.040, { filterType:"bandpass", freq:850, to:380, q:1.0, gain:0.045, wet:false });
+      hiss(t + 0.006, 0.12, { filterType:"lowpass", freq:150, q:0.9, gain:0.035, wet:false });
+  }},
+  { id:"H8", name:"⑧ PPT 频谱对照（无瞬态层）", note:"150→62Hz + 5.2→4.2kHz 攻击 14ms + 6.5kHz 亮边 + 600→250Hz 木质", play(t){
+      kick(t, { freqFrom:150, freqTo:62, sweep:0.045, decay:0.14, gain:0.120 });
+      hiss(t, 0.014, { filterType:"bandpass", freq:5200, to:4200, q:0.8, gain:0.072, wet:false });
+      hiss(t, 0.006, { filterType:"highpass", freq:6500, q:0.7, gain:0.030, wet:false });
+      hiss(t + 0.002, 0.035, { filterType:"bandpass", freq:600, to:250, q:1.1, gain:0.050, wet:false });
+      hiss(t + 0.004, 0.09, { filterType:"lowpass", freq:120, q:0.8, gain:0.028, wet:false });
+  }},
+  { id:"H9", name:"⑨ PPT + 高频瞬态（当前）", note:"165→70Hz bloom + 95Hz 鼓皮 + tanh 饱和（直连限幅器）+ 5kHz 瞬态 + 木质", play(t){
+      boom(t, 0.115);
+      tick(t, 0.070);
+      hiss(t, 0.012, { filterType:"bandpass", freq:4200, to:3200, q:0.9, gain:0.045, wet:false });
+      hiss(t + 0.002, 0.035, { filterType:"bandpass", freq:600, to:250, q:1.1, gain:0.050, wet:false });
+  }}
+];
+
+const LOCK = [
+  { id:"L1", name:"① 原始 beep", note:"155Hz 三角波 30ms，最朴素的锁定音", play(t){
+      tone(155, t, 0.03, { type:"triangle", gain:0.02 });
+  }},
+  { id:"L2", name:"② thud + 木质点击", note:"150Hz sine + 230Hz 低通点击 + 700Hz 轻噪声", play(t){
+      tone(150, t, 0.10, { type:"sine", gain:0.046, wet:false });
+      tone(230, t, 0.055, { type:"triangle", gain:0.020, filter:900, filterTo:320, q:1.1, wet:false });
+      hiss(t, 0.020, { filterType:"lowpass", freq:700, q:0.8, gain:0.008 });
+  }},
+  { id:"L3", name:"③ 纯噪声", note:"620→240Hz 低通 75ms + 2kHz 高频点", play(t){
+      hiss(t, 0.075, { filterType:"lowpass", freq:620, to:240, q:1.0, gain:0.052, wet:false });
+      hiss(t, 0.012, { filterType:"highpass", freq:2000, q:0.8, gain:0.012, wet:false });
+  }},
+  { id:"L4", name:"④ 噪声暖化", note:"650→220Hz + 380→250Hz 中低层 + 1.2kHz 清晰度", play(t){
+      hiss(t, 0.095, { filterType:"lowpass", freq:650, to:220, q:1.0, gain:0.065, wet:false });
+      hiss(t + 0.002, 0.045, { filterType:"bandpass", freq:380, to:250, q:1.0, gain:0.032, wet:false });
+      hiss(t, 0.014, { filterType:"bandpass", freq:1200, to:900, q:1.0, gain:0.010, wet:false });
+  }},
+  { id:"L5", name:"⑤ 木块", note:"base 620 非谐分音 1:2.41 + 150Hz 垫底", play(t){
+      click(t, { base:620, gain:0.042, decay:0.055, parts:[1, 2.41] });
+      tone(150, t, 0.055, { type:"sine", gain:0.022, wet:false });
+  }},
+  { id:"L6", name:"⑥ 无音高短咔", note:"分音 1.29:2.41:4.07 + 240→150Hz 噪声厚度", play(t){
+      click(t, { base:640, gain:0.040, parts:[1.29, 2.41, 4.07] });
+      hiss(t, 0.07, { filterType:"lowpass", freq:240, to:150, q:0.9, gain:0.030, wet:false });
+  }},
+  { id:"L7", name:"⑦ 底鼓（当前）", note:"180→66Hz + 2.4kHz 击打点 + 700→340Hz 实体", play(t){
+      kick(t, { freqFrom:180, freqTo:66, sweep:0.042, decay:0.13, gain:0.075 });
+      hiss(t, 0.007, { filterType:"bandpass", freq:2400, to:1800, q:1.2, gain:0.030, wet:false });
+      hiss(t + 0.004, 0.030, { filterType:"bandpass", freq:700, to:340, q:1.0, gain:0.030, wet:false });
+  }}
+];
+
+const SOFT = [
+  { id:"S1", name:"① 横移同款（三角波）", note:"240Hz 三角波 + 120Hz 高通，22ms", play(t){
+      const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+      o.type = "triangle"; o.frequency.setValueAtTime(240, t);
+      f.type = "highpass"; f.frequency.value = 120; f.Q.value = 0.7;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.012 * SOURCE_GAIN, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0015, t + 0.022);
+      o.connect(f); f.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 0.03);
+  }},
+  { id:"S2", name:"② 正弦滑音", note:"680→430Hz，13ms，低通 2.4kHz，柔和", play(t){
+      const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+      o.type = "sine";
+      o.frequency.setValueAtTime(680, t);
+      o.frequency.exponentialRampToValueAtTime(430, t + 0.013);
+      f.type = "lowpass"; f.frequency.value = 2400; f.Q.value = 0.7;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.0098 * SOURCE_GAIN, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0012, t + 0.018);
+      o.connect(f); f.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 0.024);
+  }},
+  { id:"S3", name:"③ 窄带噪声刻度", note:"1.5→1.15kHz，12ms，只有瞬态", play(t){
+      hiss(t, 0.012, { filterType:"bandpass", freq:1500, to:1150, q:1.2, gain:0.011, wet:false });
+  }},
+  { id:"S4", name:"④ 双噪声（更暖）", note:"850→650Hz 16ms + 300Hz 低通 10ms", play(t){
+      hiss(t, 0.016, { filterType:"bandpass", freq:850, to:650, q:1.0, gain:0.012, wet:false });
+      hiss(t, 0.010, { filterType:"lowpass", freq:300, q:0.8, gain:0.007, wet:false });
+  }},
+  { id:"S5", name:"⑤ 三角波 + 窄带噪声", note:"800Hz 三角波（1→0.65kHz 低通）+ 800→650Hz 噪声 Q2.2", play(t){
+      tone(800, t, 0.014, { type:"triangle", gain:0.011, filter:1000, filterTo:650, q:1.1, wet:false });
+      hiss(t, 0.006, { filterType:"bandpass", freq:800, to:650, q:2.2, gain:0.006, wet:false });
+  }},
+  { id:"S6", name:"⑥ 高频噪声 + 800Hz 三角波", note:"2.6→2.0kHz 9ms + 800Hz 三角波 12ms", play(t){
+      hiss(t, 0.009, { filterType:"bandpass", freq:2600, to:2000, q:1.3, gain:0.009, wet:false });
+      tone(800, t, 0.012, { type:"triangle", gain:0.006, wet:false });
+  }},
+  { id:"S7", name:"⑦ 全噪声刻度", note:"2.6→2.0kHz 9ms + 900→650Hz 14ms", play(t){
+      hiss(t, 0.009, { filterType:"bandpass", freq:2600, to:2000, q:1.3, gain:0.009, wet:false });
+      hiss(t, 0.014, { filterType:"bandpass", freq:900, to:650, q:1.0, gain:0.006, wet:false });
+  }},
+  { id:"S8", name:"⑧ 降音高更清楚（当前）", note:"1.6→1.15kHz 10ms + 650→480Hz 16ms，音量提亮", play(t){
+      hiss(t, 0.010, { filterType:"bandpass", freq:1600, to:1150, q:1.2, gain:0.013, wet:false });
+      hiss(t, 0.016, { filterType:"bandpass", freq:650, to:480, q:1.0, gain:0.008, wet:false });
+  }}
+];
+
+/* ============ UI ============ */
+const statusEl = document.getElementById("status");
+const softStatus = document.getElementById("softStatus");
+const volEl = document.getElementById("vol");
+const volOut = document.getElementById("volOut");
+const softIv = document.getElementById("softIv");
+const softIvOut = document.getElementById("softIvOut");
+const softDur = document.getElementById("softDur");
+const softDurOut = document.getElementById("softDurOut");
+
+let repeatTimer = null, repeatEndAt = 0, repeatRow = null;
+
+function setStatus(txt){ statusEl.textContent = txt; }
+function flash(row){
+  row.classList.add("play");
+  clearTimeout(row._t);
+  row._t = setTimeout(function(){ row.classList.remove("play"); }, 260);
+}
+
+function buildList(container, list, tag){
+  list.forEach(function(v){
+    const row = document.createElement("div");
+    row.className = "row";
+    row.setAttribute("data-id", v.id);
+    const idx = document.createElement("div"); idx.className = "idx"; idx.textContent = v.id;
+    const txt = document.createElement("div"); txt.className = "txt";
+    const b = document.createElement("b"); b.textContent = v.name;
+    const s = document.createElement("span"); s.textContent = v.note;
+    txt.appendChild(b); txt.appendChild(s);
+    const btn = document.createElement("button");
+    btn.className = "play"; btn.type = "button"; btn.textContent = "▶ 播放";
+    btn.addEventListener("click", function(){
+      if(!ensure()){ setStatus("音频启动失败，请用 Chrome / Edge 打开。"); return; }
+      const t = now() + 0.01;
+      if(tag === "soft") startRepeat(v, row);
+      else {
+        v.play(t);
+        flash(row);
+        setStatus("正在播放：" + v.id + " " + v.name);
+      }
+    });
+    row.appendChild(idx); row.appendChild(txt); row.appendChild(btn);
+    container.appendChild(row);
+  });
+}
+
+function startRepeat(v, row){
+  stopRepeat();
+  const iv = Math.max(10, Number(softIv.value));
+  const durSec = Math.max(0.5, Number(softDur.value));
+  repeatEndAt = performance.now() + durSec * 1000;
+  repeatRow = row;
+  const tickFn = function(){
+    if(performance.now() > repeatEndAt){ stopRepeat(true); return; }
+    v.play(now() + 0.003);
+    flash(row);
+    repeatTimer = setTimeout(tickFn, iv);
+  };
+  softStatus.innerHTML = "重复中：<b>" + v.id + "</b> · 间隔 " + iv + "ms · 共 " + durSec.toFixed(1) + "s";
+  tickFn();
+}
+
+function stopRepeat(finished){
+  if(repeatTimer){ clearTimeout(repeatTimer); repeatTimer = null; }
+  repeatRow = null;
+  softStatus.textContent = finished ? "重复结束。" : "未在重复。";
+}
+
+document.getElementById("btnStopSoft").addEventListener("click", function(){ stopRepeat(false); });
+document.getElementById("btnStopAll").addEventListener("click", function(){
+  stopRepeat(false);
+  try{ if(ctx && ctx.state === "running") ctx.suspend(); }catch(e){}
+  setStatus("已停止。再次点击播放键会继续。");
+});
+
+volEl.addEventListener("input", function(){
+  volume = Number(volEl.value) / 100;
+  volOut.textContent = volEl.value + "%";
+  if(master && ctx) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.03);
+});
+
+softIv.addEventListener("input", function(){
+  softIvOut.textContent = softIv.value + "ms";
+  if(repeatTimer){ /* 下一拍生效 */ }
+});
+softDur.addEventListener("input", function(){ softDurOut.textContent = Number(softDur.value).toFixed(1) + "s"; });
+
+buildList(document.getElementById("listHard"), HARD, "hard");
+buildList(document.getElementById("listLock"), LOCK, "lock");
+buildList(document.getElementById("listSoft"), SOFT, "soft");
+
+/* 自动检查用：逐个播放所有版本，返回是否全部成功 */
+window.__testAll = function(){
+  if(!ensure()) return "no-audio";
+  const out = [];
+  [["hard", HARD], ["lock", LOCK], ["soft", SOFT]].forEach(function(pair){
+    pair[1].forEach(function(v){
+      try{ v.play(now() + 0.005); out.push(pair[0] + ":" + v.id + ":ok"); }
+      catch(e){ out.push(pair[0] + ":" + v.id + ":ERR " + e.message); }
+    });
+  });
+  return out.join("\n");
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>方块狂潮 BLOCKFALL</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+
+<!-- SECTION: topbar markup -->
+<header class="topbar">
+  <div class="brand"><b>方块狂潮</b><span>BLOCKFALL</span></div>
+  <div class="spacer"></div>
+  <div class="chips">
+    <div class="chip"><i>得分</i><b id="hScore">0</b></div>
+    <div class="chip"><i>消行</i><b id="hLines">0</b></div>
+    <div class="chip hot"><i>等级</i><b id="hLevel">1</b></div>
+  </div>
+  <button class="btn" id="btnPause">暂停</button>
+  <button class="btn" id="btnSettings">键位 / 设置</button>
+  <button class="btn primary" id="btnStart">开始</button>
+</header>
+
+<!-- SECTION: stage markup -->
+<main class="stage">
+  <div class="col side">
+    <div class="card">
+      <h3>HOLD</h3>
+      <div class="mini-wrap"><canvas id="cvHold" width="130" height="110"></canvas></div>
+    </div>
+    <div class="card clear-card">
+      <div class="clear-box" id="clearBox">
+        <div class="clr-slot"><div class="clr-spin" id="clrSpin"></div></div>
+        <div class="clr-slot"><div class="clr-lines" id="clrLines"></div></div>
+        <div class="clr-slot"><div class="clr-b2b" id="clrB2b"></div></div>
+        <div class="clr-slot"><div class="clr-combo" id="clrCombo"></div></div>
+      </div>
+    </div>
+
+    <div class="card stat-card">
+      <h3>本局状态</h3>
+      <div class="stat-list">
+        <div class="stat"><span>模式</span><b id="sMode">马拉松</b></div>
+        <div class="stat"><span>得分</span><b id="sScore">0</b></div>
+        <div class="stat"><span>消行</span><b id="sLines">0</b></div>
+        <div class="stat"><span>等级</span><b id="sLevel">1</b></div>
+        <div class="stat"><span>速度</span><b id="sSpeed">20G</b></div>
+        <div class="stat"><span>PPS</span><b id="sPps">0.00</b></div>
+        <div class="stat"><span>用时</span><b id="sTime">0:00</b></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board-wrap" id="boardWrap">
+    <canvas id="atkBar" class="atkbar"></canvas>
+    <canvas id="board" width="300" height="600"></canvas>
+    <div class="toast" id="toast"></div>
+    <div class="allclear" id="allClear"><b>ALL</b><b>CLEAR</b></div>
+    <div class="overlay" id="overlay">
+      <h2 id="ovTitle">方块狂潮</h2>
+      <p id="ovText">现代规则实现：SRS 旋转 + 踢墙、7-bag 随机器、软降 / 硬降、暂存、幽灵落点、Lock Delay、DAS / ARR、T-Spin 判定、Back-to-Back 与连消加成、Perfect Clear。</p>
+      <div class="mode-pick" id="ovModes">
+        <button class="btn on" id="ovModeMarathon">马拉松模式</button>
+        <button class="btn" id="ovModePractice">练习模式</button>
+        <button class="btn" id="ovModeVersus">人机对战</button>
+      </div>
+      <button class="btn primary" id="ovBtn">开始游戏</button>
+    </div>
+  </div>
+
+
+  <div class="col side" id="rightCol">
+    <div class="card">
+      <h3>NEXT</h3>
+      <div class="mini-wrap"><canvas id="cvNext" width="130" height="360"></canvas></div>
+    </div>
+  </div>
+  <div class="col side bot-side" id="botHoldCol">
+    <div class="card">
+      <h3>HOLD</h3>
+      <div class="mini-wrap"><canvas id="cvBotHold" width="130" height="110"></canvas></div>
+    </div>
+    <div class="card clear-card">
+      <div class="clear-box" id="botClearBox">
+        <div class="clr-slot"><div class="clr-spin" id="botClrSpin"></div></div>
+        <div class="clr-slot"><div class="clr-lines" id="botClrLines"></div></div>
+        <div class="clr-slot"><div class="clr-b2b" id="botClrB2b"></div></div>
+        <div class="clr-slot"><div class="clr-combo" id="botClrCombo"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="board-wrap bot-wrap" id="botWrap">
+    <canvas id="botAtkBar" class="atkbar botatk"></canvas>
+    <canvas id="botBoard" width="300" height="600"></canvas>
+    <div class="bot-tag">BOT</div>
+    <div class="allclear" id="botAllClear"><b>ALL</b><b>CLEAR</b></div>
+  </div>
+  <div class="col side bot-side" id="botSide">
+    <div class="card">
+      <h3>NEXT</h3>
+      <div class="mini-wrap"><canvas id="cvBotNext" width="130" height="360"></canvas></div>
+    </div>
+  </div>
+
+</main>
+
+<!-- SECTION: touch pad markup -->
+<div class="pad" id="pad">
+  <button data-act="left">◀<small>左移</small></button>
+  <button data-act="right">▶<small>右移</small></button>
+  <button data-act="ccw">⟲<small>逆时针</small></button>
+  <button data-act="cw">⟳<small>顺时针</small></button>
+  <button data-act="flip">⇅<small>180°</small></button>
+  <button data-act="soft">▽<small>软降</small></button>
+  <button data-act="hard">⤓<small>硬降</small></button>
+  <button data-act="hold">H<small>暂存</small></button>
+</div>
+
+<!-- SECTION: modal markup -->
+<div class="mask" id="mask">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="设置">
+    <div class="sheet-head">
+      <h2>键位与规则设置</h2>
+      <button class="btn ghost" id="btnClose">关闭</button>
+    </div>
+    <div class="tabs">
+      <button class="tab on" data-tab="keys">自定义键位</button>
+      <button class="tab" data-tab="tune">手感参数</button>
+      <button class="tab" data-tab="rules">现代规则</button>
+      <button class="tab" data-tab="score">计分表</button>
+      <button class="tab" data-tab="record">本地记录</button>
+    </div>
+
+    <div class="tab-body" id="tab-keys">
+      <div class="rows" id="keyRows"></div>
+      <p class="hint">点击某个动作的按键框，再按下一个新按键即可完成改键；若新按键已被其它动作占用，两者会自动互换。按 Esc 取消录入。全部配置写入浏览器本地，下次打开自动恢复。</p>
+      <div class="rows" style="margin-top:12px">
+        <div class="row">
+          <div class="name">配置管理<i>只影响当前浏览器</i></div>
+          <button class="btn" id="btnExportLog">导出对战日志</button>
+          <button class="btn" id="btnExportInput">导出输入日志</button>
+          <button class="btn" id="btnExportBotDiag">导出 BOT 诊断</button>
+          <button class="btn" id="btnExportPlay">导出对局记录</button>
+          <button class="btn" id="btnResetBot">重置 BOT 学习</button>
+          <button class="btn" id="btnResetKeys">恢复默认键位</button>
+          <button class="btn" id="btnResetAll">恢复全部默认</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-body hide" id="tab-tune">
+      <div class="rows">
+        <p class="hint">游戏模式在开局画面直接选择：<b>马拉松模式</b>为标准的重力、锁定与暂存规则；<b>练习模式</b>重力固定 0、锁定延迟 / 重置次数 / 暂存次数无限，并支持 <b>Ctrl+Z</b> 撤销、<b>Ctrl+Y</b> 重做落块。</p>
+        <div class="field">
+          <label>DAS · 首次重复延迟<i>按住左右键后，多久开始连续横移</i></label>
+          <input type="range" id="inDas" min="20" max="300" step="1">
+          <output id="outDas"></output>
+        </div>
+        <div class="field">
+          <label>ARR · 横移重复间隔<i>横移连续移动的节奏，0 表示一步到底直接贴到墙边</i></label>
+          <input type="range" id="inArr" min="0" max="100" step="5">
+          <output id="outArr"></output>
+        </div>
+        <div class="field">
+          <label>软降间隔 SDF<i>按住软降键时每格下落的速度；0 表示一步到底（速度封顶 20G = 每格 0.83ms，逐格检测不会穿模）</i></label>
+          <input type="range" id="inSdf" min="0" max="200" step="1">
+          <output id="outSdf"></output>
+        </div>
+        
+        <div class="field">
+          <label>跨块蓄力<i>接续：按住不放，新块出场直接接着跑（可预蓄 DAS）；每块重置：新块出场先走 1 格，再重新蓄满 DAS</i></label>
+          <select id="inDasCarry" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="carry">接续（跨块）</option><option value="reset">每块重置</option></select>
+        </div>
+        <div class="field">
+          <label>Lock Delay · 锁定延迟<i>19 级前直接用此值；20 级起取此值与高阶锁定表的较小值（M1 对应 20 级、M21 对应 40 级）</i></label>
+          <input type="range" id="inLock" min="0" max="800" step="25">
+          <output id="outLock"></output>
+        </div>
+        <div class="field">
+          <label>移动重置上限<i>锁定延迟最多能被操作重置几次；用尽时先以最高重力下压到重置高度以下并刷新，下不去才立即锁定</i></label>
+          <input type="range" id="inReset" min="1" max="30" step="1">
+          <output id="outReset"></output>
+        </div>
+        <div class="field">
+          <label>出块间隔 SPAWN<i>方块锁定到下一块出现之间的过渡时长，也是预输入的窗口</i></label>
+          <input type="range" id="inSpawn" min="0" max="300" step="10">
+          <output id="outSpawn"></output>
+        </div>
+        <div class="field">
+          <label>消行延迟 CLEAR<i>消行到塌落之间的停顿；测试时可以调 0（立刻塌落，整体更快）</i></label>
+          <input type="range" id="inClear" min="0" max="600" step="10">
+          <output id="outClear"></output>
+        </div>
+        <div class="field">
+          <label>音量<i>所有音效的总音量，默认 80%</i></label>
+          <input type="range" id="inVolume" min="0" max="100" step="1">
+          <output id="outVolume"></output>
+        </div>
+        <div class="field">
+          <label>幽灵落点<i>显示当前方块的水平落点轮廓</i></label>
+          <div class="switch" id="swGhost" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>超屏视野<i>场地顶部额外显示 2 行缓冲视野（默认开启）：默认直接画到场地上方外侧，不改变场地尺寸</i></label>
+          <input type="checkbox" id="inOverflow" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
+        </div>
+        <div class="field">
+          <label>预留超屏空间<i>关闭（默认）：场地保持原尺寸，方块直接画到场地上方外侧；开启：缩小场地并预留顶部空间（22.5 行布局）。仅在「超屏视野」开启时生效</i></label>
+          <input type="checkbox" id="inOverflowReserve" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
+        </div>
+        <div class="field">
+          <label>垃圾行抬升预览<i>默认开启：有待受攻击时，用虚线标出「这一波垃圾行（G 行）抬起后每列最高地形」的位置，方便提前整理。只多画一条虚线，不影响碰撞 / 计分 / 出块；关闭后不画</i></label>
+          <input type="checkbox" id="inGarbagePreview" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
+        </div>
+        <div class="field">
+          <label>方块阻挡预警<i>默认开启：红色提示三种顶出风险 —— ①「最高地形 + 最近一波待受垃圾 ≥ 17 行」时在下一块标准生成位画 ❌；② 换 Hold 出场的方块在当前盘面放不下时 HOLD 框红光；③ 当前块硬降锁定后（消行不吃垃圾、仅 0 消行才抬垃圾）下一块无法生成时场地红框。只做绘制提示，不改碰撞 / 计分 / 出块 / AI；关闭后不画</i></label>
+          <input type="checkbox" id="inBlockWarn" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
+        </div>
+        <div class="field">
+          <label>旋转系统 SRS+<i>开启时 I 块的踢墙表左右对称（顺时针与逆时针两侧一致）；关闭则用原版 SRS 的 I 块踢墙表</i></label>
+          <div class="switch" id="swSrsPlus" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>拼块接缝<i>把同一块四连方的格子连成一个整体，不同方块之间画浅缝；被消行从中间截断后会断开成两段</i></label>
+          <div class="switch" id="swSeams" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>序列种子<i>填一个整数：每次重开都用这条完全相同的方块序列（同种子 = 同序列，方便回放和 A/B）；留空 = 每局随机。也可以直接在网址后面加 #seed=123</i></label>
+          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:110px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
+        </div>
+        <div class="field">
+          <label>预旋转<i>无：不接受；按住型：出块时仍按住才生效；点击型：窗口内点一下即锁存，出块时结算一次（重叠则失效）</i></label>
+          <select id="inPreRot" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="off">无</option><option value="hold">按住型</option><option value="click">点击型</option></select>
+        </div>
+        <div class="field">
+          <label>预暂存<i>无：不接受；按住型：出块时仍按住才生效；点击型：窗口内点一下即锁存，出块时结算一次</i></label>
+          <select id="inPreHold" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="off">无</option><option value="hold">按住型</option><option value="click">点击型</option></select>
+        </div>
+        <div class="field">
+          <label>皮肤<i>纯色平面 / 块内连续斜纹 / 描边（整块柔和渐变 + 一圈清晰的直角描边）</i></label>
+          <select id="inSkin" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
+            <option value="flat">纯色平面</option>
+            <option value="stripe">连续斜纹</option>
+            <option value="outline">描边</option>
+          </select>
+        </div>        <div class="field">
+          <label>音效<i>Web Audio 现场合成；消行音效为通透 AIR 版，无外部音频文件</i></label>
+          <div class="switch" id="swSound" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>屏幕震动 / 消除闪白<i>视觉反馈开关</i></label>
+          <div class="switch" id="swFx" role="switch" tabindex="0"></div>
+        </div>
+      </div>
+      <p class="hint">等级每消 10 行提升 1 级，下落间隔按 <b>0.8 − 0.007 × (等级 − 1)</b> 的幂次曲线递减（现代节奏标准），19 级起封顶 20G（0.83ms/格，速度与刷新率无关）。软降按每格 1 分、硬降按每格 2 分计入得分。出块间隔越短节奏越紧凑；预输入是点击型的：窗口内按一下就会锁存，方块出现时结算一次，松手不取消。</p>
+    </div>
+
+    <div class="tab-body hide" id="tab-rules">
+      <div class="rule-grid">
+        <div class="rule"><b>SRS / SRS+ 旋转系统</b><span>四向旋转 + 完整踢墙偏移表，JLSTZ 使用 3×3 盒、I 使用 4×4 盒；贴墙、卡缝时可自动偏移成 5 段尝试。默认开启 SRS+：I 块使用一张左右对称的踢墙表，顺时针与逆时针两侧完全一致（关闭则用原版 SRS 的 I 块踢墙）。另外提供 180° 旋转：一次转半圈，使用六段踢墙（原地 → 抬/压一格 → 左右解锁 → 左右拉链；东↔西方向没有向下的踢墙，改为两格高的跳）。</span></div>
+        <div class="rule"><b>游戏模式</b><span>马拉松模式：标准重力曲线、锁定延迟与重置上限，暂存每块一次。练习模式：重力固定为 0（不随等级变化，但软降仍然有效）、锁定延迟与重置次数无限、暂存次数不限；还可以用 Ctrl+Z 撤销、Ctrl+Y 重做，落块前自动留快照，连续撤销可一路退回去。只要又落下新的一块，重做步骤就会失效。</span></div>
+        <div class="rule"><b>7-bag 随机器</b><span>每 7 个方块为一袋随机打乱，长序列里各形状出现次数均衡，不会连续久不出 I。</span></div>
+        <div class="rule"><b>人机对战 BOT 接口</b><span>右侧场地由一个独立 AI 控制，规则与马拉松的零重力变体一致：重力固定 0G、锁定延迟与重置次数无限。AI 只能读取信息并通过模拟输入操作：<br>MatchBot.install({ name, next(state) })<br>state = { board, hold, next, cur, pieces, canHold }，board 为 40×10 的二维数组（空格 null，否则为 "I"/"J"/"L"/"O"/"S"/"T"/"Z"）；next 为接下来 5 块；next(state) 每次返回一个动作："left" / "right" / "cw" / "ccw" / "soft" / "hard" / "hold"，返回 null 表示本帧不动。回合节奏：任意一方已放置块数比对手多 2 时，该方暂停出块，等对手追上。</span></div>
+        <div class="rule"><b>暂存 HOLD</b><span>马拉松模式每个方块只能暂存一次，可与暂存位互换；练习模式不限次数。暂存不重置锁定延迟。</span></div>
+        <div class="rule"><b>速度 · 20G</b><span>下落间隔由标准公式直接算出：每格秒数 = (0.8 − (Level−1)×0.007)^(Level−1)，18 级约 1.48ms（≈11G），19 级约 0.82ms（≈20G），之后由每帧 20 格的上限封顶。1G 以下（13 级及以前）界面用「ms/格」显示重力，14 级起达到 1G 以上改用 G。锁定延迟在 19 级前直接用设置滑块；20 级起把高阶锁定表的 M1 映射到 20 级、M2 到 21 级……一直到 M21 对应 40 级（491.6ms → 91.6ms），并取滑块值与表值中的较小值。</span></div>
+        <div class="rule"><b>Lock Delay</b><span>方块触地后仍保留可操作窗口，移动或旋转会重置计时，重置次数有上限。次数用尽时不会直接锁死：先以最高重力把方块下压，逐格检测碰撞、不会穿过已有方块，落到重置高度以下后刷新重置次数与重置高度；下方连一格空间都没有才原地立即锁定。</span></div>
+        <div class="rule"><b>DAS / ARR</b><span>按住方向键先等待首次重复延迟，之后按间隔连续移动，间隔为 0 时一步到边。</span></div>
+        <div class="rule"><b>软降 / 硬降</b><span>软降加速下落并逐格加分，SDF 设为 0 时按住即一步到底（速度封顶 20G = 1200 格/秒，逐格检测、不会穿模）；硬降立即落底并锁定，两者优先级高于重力。</span></div>
+        <div class="rule"><b>T-Spin 判定</b><span>由旋转造成的落位（最后一步是旋转）+ T 中心四角至少 3 格被占据；两个"正面角"都占为完整 T-Spin，否则为 Mini，使用末段大偏移踢墙时按完整计。</span></div>
+        <div class="rule"><b>Back-to-Back</b><span>四行消除、T-Spin 消除与全消（Perfect Clear）视为"困难线"，连续出现时后续困难线得分 ×1.5 并额外响一记镲声，普通单双三行消除会中断连击。</span></div>
+        <div class="rule"><b>Combo 连消</b><span>每次落块只要有消除，连击数 +1，按 50 × 连击 × 等级追加奖励，未消除则连击归零。</span></div>
+        <div class="rule"><b>Clutch 抬升</b><span>刚消过行时，如果下一块在标准生成位（含向上 2 格）放不下，不会直接判负：方块会被强制抬到最近的可生成高度并照常出现，抬升格数没有上限，抬到矩阵顶端仍放不下才算结束。抬升时会提示「CLUTCH · 抬升 N 格」。</span></div>
+        <div class="rule"><b>Perfect Clear</b><span>消除后场地完全清空，按消除行数给予额外大奖，是本作最高单笔收益；全消同时算困难线，可开启 / 延续 B2B。</span></div>
+        <div class="rule"><b>预输入 Pre-Input</b><span>方块出现前点一下旋转 / 暂存（点一下即锁存，松手不取消），出块时结算一次：新块直接以该朝向出现或直接换入暂存块。连点只生效一次，旋转取最后按下的方向；触发后与场地重叠则该效果失效。可在设置中分别关闭。</span></div>
+        <div class="rule"><b>初始与结束</b><span>内部使用 10×40 标准矩阵：底部 20 行完整可见（顶部再露出半格），其余为缓冲存储区，锁在可见区外的方块也会被保留。方块在顶部两行生成；若生成位被占，会逐格向上尝试，最多抬升 2 格，仍放不下才判定结束。缓冲行参与碰撞与踢墙计算；有预输入时，结束判定基于触发后的朝向与同样的向上尝试。</span></div>
+        <div class="rule"><b>版权说明</b><span>本作为原创实现的方块堆叠玩法，不隶属于任何同名商业品牌，界面与代码中不含相关商标字样。</span></div>
+      </div>
+    </div>
+
+    <div class="tab-body hide" id="tab-score">
+      <table class="score">
+        <thead><tr><th>动作</th><th>基础分</th><th>结算规则</th></tr></thead>
+        <tbody id="scoreRows"></tbody>
+      </table>
+      <p class="hint">最终得分 = 基础分 × 等级（按消除发生前的等级结算）；困难线（四行消除 / 含 T-Spin 的消除）在 Back-to-Back 状态下再 ×1.5；连消与 Perfect Clear 为独立加项，同样随等级放大。</p>
+    </div>
+
+    <div class="tab-body hide" id="tab-record">
+      <table class="score">
+        <thead><tr><th>排名</th><th>得分</th><th>消行</th><th>等级</th><th>用时</th><th>日期</th></tr></thead>
+        <tbody id="recordRows"></tbody>
+      </table>
+      <p class="hint" id="recordEmpty">还没有记录。完成一局后成绩会自动保存在这里，最多保留 10 条。</p>
+      <div class="rows" style="margin-top:12px">
+        <div class="row">
+          <div class="name">记录管理<i>只影响当前浏览器，不随游戏文件移动</i></div>
+          <button class="btn" id="btnClearRecords">清空记录</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>{{SCRIPT1}}</script>
+<script>{{SCRIPT2}}</script>
+<script>{{SCRIPT3}}</script>
+<script>{{SCRIPT4}}</script>
+<script>{{SCRIPT5}}</script>
+<script>{{SCRIPT6}}</script>
+<script>{{SCRIPT7}}</script>
+<script>{{SCRIPT8}}</script>
+</body>
+</html>

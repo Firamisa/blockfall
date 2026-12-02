@@ -1,0 +1,294 @@
+{
+ "snapshot": {
+  "time": "2026-12-02 ~10:20 UTC+8",
+  "target": "src/shared/bot/ 16 模块拼接束（=dist 注入源）；原单体 src/shared/bot-planner.js 已删除，仅以其 09:44 快照（6616 行/368154B）对照",
+  "note": "审计期间模块仍被队友持续修改；完整逐函数可达性/常量折叠被叫停，相关项标 needs-verification / incomplete"
+ },
+ "hashCheck": {
+  "originalMonolith": {
+   "bytes": 368154,
+   "lines": 6616,
+   "sha256_manifest": "42be17ff84853e9bb9eb621bd5142ed7d3f062d0db933986dc4c8d9d9fa192db",
+   "fileDeleted": true,
+   "unrecheckable": true
+  },
+  "bundle": {
+   "bytes": 367938,
+   "lines": 6495,
+   "sha256": "f7b219109b01a3860e8755b38e7682001910966b99b6bc3d4f88ccb6cecf6bf3"
+  },
+  "distInjectedIdentical": true,
+  "verdict": "拼接束=dist 注入源逐字节一致（构建链健康）；manifest「与原文件逐字节一致」不成立：USE_PROFILE_WELL 遗留井段（原 ≈6446-6616，≈171 行）未进模块，且拆分后模块又被改动（正文净 −79 行）"
+ },
+ "stats": {
+  "topLevelStmts": 550,
+  "functions": 108,
+  "varsConsts": 442,
+  "botFlagsDeclared": 328,
+  "botFlagsUndeclaredRefs": 0,
+  "autoSyncFlags": 302,
+  "oldHardcodedFlags": 134,
+  "unsyncedBefore": "~185"
+ },
+ "reachability": {
+  "status": "incomplete（被叫停）",
+  "entries": [
+   "botPlanActions",
+   "botPlanCached",
+   "botTSpinOptions",
+   "botBackfirePlan2",
+   "botVsPlan",
+   "botCCSearch",
+   "botDeepPlan",
+   "botSequencePlan",
+   "botBeamPlan",
+   "botPortfolioPlan"
+  ],
+  "externalSymbolsRuntime": 51,
+  "externalResolved": 51,
+  "danglingRefs": "未发现：USE_PROFILE_WELL/botWellStep/botWell( 均严格 0 次；\"botWellPick@5291\"实为 botWellPickRaw 局部量；botSurfaceRows 定义@438 且 ~20 处使用"
+ },
+ "deadFunctions": [
+  {
+   "name": "botWell",
+   "status": "removed-in-split",
+   "evidence": "USE_PROFILE_WELL=false 门控遗留井段，拼接束 0 引用"
+  },
+  {
+   "name": "botWellPick",
+   "status": "removed-in-split",
+   "evidence": "同上；无悬空调用"
+  },
+  {
+   "name": "botWellStep",
+   "status": "removed-in-split",
+   "evidence": "同上"
+  }
+ ],
+ "deadFlags": {
+  "removedWithLegacy": [
+   "USE_PROFILE_WELL"
+  ],
+  "inOld134ButAbsentFromCode": [
+   "BOT_TS_KICK_ONLY",
+   "BOT_WELL_WIDE_W",
+   "BOT_IONLY_DIG_MIN"
+  ],
+  "staleSeedKeys": [
+   "BOT_TS_KICK_ONLY",
+   "BOT_WELL_WIDE_W"
+  ],
+  "pageWritableSynced": [
+   "BOT_TS_WAIVE_W",
+   "BOT_TS_WAIVE_MIN",
+   "BOT_WELL_W",
+   "BOT_WELL_BONUS",
+   "BOT_WELL_MAXH",
+   "BOT_WELL_MAXHOLES",
+   "BOT_WELL_MAXG",
+   "BOT_WELL"
+  ],
+  "noteBotColors": "BOT_COLORS 为页面局部变量，非规划器旗标",
+  "engineWrites": [
+   "BOT_FLAG_NAMES",
+   "BOT_GENE_VER",
+   "BOT_GENE_DEFAULT"
+  ],
+  "needsReviewNonLiteralInit": "328-302=26 个对象/数组/表达式初始化旗标需人工判读"
+ },
+ "constantFolded": [
+  {
+   "flag": "USE_PROFILE_WELL",
+   "value": false,
+   "lineRange": "原单体 ≈6446-6616（已随拆分整段移除，现 bundle 0 出现）",
+   "reason": "const false 门控的遗留井段：物理删除即折叠，无悬空引用，行为等价"
+  },
+  {
+   "flag": "BOT_SEARCH_MODE",
+   "status": "needs-verification",
+   "reason": "seed 可切换（非编译期常量），逐 if 折叠未跑完"
+  },
+  {
+   "flag": "BOT_CC_EVAL",
+   "status": "needs-verification",
+   "reason": "逐 if 折叠未跑完"
+  }
+ ],
+ "moduleSplit": [
+  {
+   "file": "00-core.js",
+   "lineStart": 10,
+   "lineEnd": 314,
+   "title": "规划器全局状态 + CC 权重 + 盘面洞/井/垃圾统计",
+   "responsibility": "全局状态 / CC 权重表 / 盘面统计入口",
+   "risk": "low"
+  },
+  {
+   "file": "10-geometry.js",
+   "lineStart": 324,
+   "lineEnd": 479,
+   "title": "形状格缓存、预计算表、fits/dropY 几何工具",
+   "responsibility": "形状格缓存 / fits / dropY 几何预计算",
+   "risk": "low"
+  },
+  {
+   "file": "20-tspin-predict.js",
+   "lineStart": 489,
+   "lineEnd": 794,
+   "title": "I 四消潜力、T 槽目标与 TSD 预规划辅助",
+   "responsibility": "I 型四消潜力 / T 槽 / TSD 预判",
+   "risk": "medium"
+  },
+  {
+   "file": "30-simulate.js",
+   "lineStart": 804,
+   "lineEnd": 1068,
+   "title": "botSimulate 单块模拟（最热函数）",
+   "responsibility": "botSimulate 单块落子模拟（最热路径）",
+   "risk": "high：性能敏感，勿轻动"
+  },
+  {
+   "file": "31-eval.js",
+   "lineStart": 1078,
+   "lineEnd": 1984,
+   "title": "CC 式评分 + botBoardScore 手写评分 + flex/clean 特征",
+   "responsibility": "CC 式评分 + 手写评分 + 特征项（最大模块）",
+   "risk": "high：与 35 存在重复逻辑"
+  },
+  {
+   "file": "34-candidates.js",
+   "lineStart": 1994,
+   "lineEnd": 2429,
+   "title": "落点候选生成 + 各类过滤器 + 根层候选",
+   "responsibility": "落点候选生成与过滤",
+   "risk": "medium"
+  },
+  {
+   "file": "40-flags-hold-lookahead.js",
+   "lineStart": 2439,
+   "lineEnd": 2823,
+   "title": "Hold 规划、前瞻、学习评分、井带填充等旗标与工具",
+   "responsibility": "hold / 前瞻 / 学习 / 井带旗标与工具",
+   "risk": "low：纯数据+工具"
+  },
+  {
+   "file": "41-flags-backfire-vs.js",
+   "lineStart": 2833,
+   "lineEnd": 3333,
+   "title": "BF2/BF3/BF4/BFI/BFK 反噬与 VS 预设旗标块",
+   "responsibility": "BF2/3/4/I/K 与 VS 预设旗标块",
+   "risk": "low：纯数据"
+  },
+  {
+   "file": "42-plan-primitives.js",
+   "lineStart": 3343,
+   "lineEnd": 3504,
+   "title": "搜索队列/井带失效/四消/全消/最高攻击等基础计划",
+   "responsibility": "搜索队列 / 井带失效 / 四消 / 全消基础计划",
+   "risk": "medium"
+  },
+  {
+   "file": "50-sequence-beam.js",
+   "lineStart": 3514,
+   "lineEnd": 3858,
+   "title": "序列深搜（botSequencePlan）+ beam 搜索",
+   "responsibility": "botSequencePlan + beam 搜索",
+   "risk": "medium"
+  },
+  {
+   "file": "60-cc-deep-portfolio.js",
+   "lineStart": 3868,
+   "lineEnd": 4493,
+   "title": "Cold Clear 搜索 / 深搜 / 预览 / 综合预设",
+   "responsibility": "botCCSearch / botDeepPlan / botPortfolioPlan",
+   "risk": "medium"
+  },
+  {
+   "file": "90-entry.js",
+   "lineStart": 4503,
+   "lineEnd": 4581,
+   "title": "对外入口 botPlanActions + 预规划缓存",
+   "responsibility": "botPlanActions + botPlanCached 入口",
+   "risk": "low"
+  },
+  {
+   "file": "75-backfire-plan.js",
+   "lineStart": 4591,
+   "lineEnd": 5060,
+   "title": "反噬专用评分与规划（botBackfirePlan2）",
+   "responsibility": "botBackfirePlan2 反噬规划",
+   "risk": "medium"
+  },
+  {
+   "file": "80-vs-plan.js",
+   "lineStart": 5070,
+   "lineEnd": 5179,
+   "title": "对战专用规划（botVsPlan）",
+   "responsibility": "botVsPlan 对战规划",
+   "risk": "low"
+  },
+  {
+   "file": "85-inner-plan.js",
+   "lineStart": 5189,
+   "lineEnd": 5900,
+   "title": "主规划流程 botPlanActionsInner（目标状态机/井/挖掘）",
+   "responsibility": "botPlanActionsInner 主状态机",
+   "risk": "high：最长、依赖最多"
+  },
+  {
+   "file": "35-ts-exec-routes.js",
+   "lineStart": 5910,
+   "lineEnd": 6494,
+   "title": "可达集/落地模拟/应急/T-Spin 计划与路线搜索",
+   "responsibility": "可达集 / 落地模拟 / 应急 / T-Spin 路线",
+   "risk": "high：与 31 重复；拆分中被移至末位"
+  }
+ ],
+ "postSplitEdits": {
+  "claimedBodyTotal": 6445,
+  "currentBodyTotal": 6366,
+  "netLines": -79,
+  "perFileDelta": {
+   "00-core.js": 1,
+   "10-geometry.js": 12,
+   "20-tspin-predict.js": -42,
+   "30-simulate.js": 1,
+   "31-eval.js": 1,
+   "34-candidates.js": 1,
+   "41-flags-backfire-vs.js": -4,
+   "42-plan-primitives.js": 1,
+   "50-sequence-beam.js": 1,
+   "60-cc-deep-portfolio.js": 1,
+   "90-entry.js": 1,
+   "75-backfire-plan.js": 1,
+   "80-vs-plan.js": 1,
+   "85-inner-plan.js": -5,
+   "35-ts-exec-routes.js": -50
+  },
+  "conclusion": "manifest.sourceLines 已过期，建议下个提交更新或删除该字段"
+ },
+ "duplicates": {
+  "pairs": [
+   [
+    "botBoardScore",
+    "botCCScore",
+    "botBFScore2"
+   ],
+   [
+    "botHoleState",
+    "botShallowHoles"
+   ],
+   [
+    "botTSDTargetPick",
+    "botTSpinOptions"
+   ]
+  ],
+  "status": "仍并存于代码；逐对 liveness/caller 清单未判定（needs-verification）"
+ },
+ "cleanupEstimate": {
+  "doneRemoved": "USE_PROFILE_WELL 遗留井段 ≈171 行 + 拆分后队友再删净 79 行",
+  "safeDelete": "seed.js 2 个失效键（纯数据，零风险）",
+  "needConfirm": "26 个非字面量旗标 + 三对重复逻辑",
+  "keep": "全部 108 函数——reachability 完成前不建议删任何函数"
+ }
+}

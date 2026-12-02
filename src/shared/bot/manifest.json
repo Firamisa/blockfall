@@ -1,0 +1,140 @@
+{
+ "note": "BOT 规划器源码模块清单。tools/build.mjs 按 items 顺序拼接成内联进页面的规划器源码（Web Worker 需要原文）。这些 .js 文件是片段、不是独立模块，不能单独运行/import。改规划器请改这里的模块。originalMonolith 记录拆分前单体文件的校验信息（拆分时按顺序拼接的结果与原文件逐字节一致）。 items[].originalLines 是「拆分前单体文件的行号范围」（历史对照，不是当前模块行数；当前行数以文件为准）。",
+ "source": "src/shared/bot-planner.js",
+ "items": [
+  {
+   "file": "00-core.js",
+   "title": "规划器全局状态 + CC 权重 + 盘面洞/井/垃圾统计",
+   "responsibility": "规划器全局状态 + CC 权重 + 盘面洞/井/垃圾统计",
+   "lines": 305,
+   "bytes": 13038,
+   "originalLines": "1-305"
+  },
+  {
+   "file": "10-geometry.js",
+   "title": "形状格缓存、预计算表、fits/dropY 几何工具",
+   "responsibility": "形状格缓存、预计算表、fits/dropY 几何工具",
+   "lines": 145,
+   "bytes": 5201,
+   "originalLines": "306-450"
+  },
+  {
+   "file": "20-tspin-predict.js",
+   "title": "I 四消潜力、T 槽目标与 TSD 预规划辅助",
+   "responsibility": "I 四消潜力、T 槽目标与 TSD 预规划辅助",
+   "lines": 349,
+   "bytes": 13497,
+   "originalLines": "451-799"
+  },
+  {
+   "file": "30-simulate.js",
+   "title": "botSimulate 单块模拟（最热函数）",
+   "responsibility": "botSimulate 单块模拟（最热函数）",
+   "lines": 265,
+   "bytes": 11236,
+   "originalLines": "800-1064"
+  },
+  {
+   "file": "31-eval.js",
+   "title": "CC 式评分 + botBoardScore 手写评分 + flex/clean 特征",
+   "responsibility": "CC 式评分 + botBoardScore 手写评分 + flex/clean 特征",
+   "lines": 907,
+   "bytes": 37786,
+   "originalLines": "1065-1971"
+  },
+  {
+   "file": "34-candidates.js",
+   "title": "落点候选生成 + 各类过滤器 + 根层候选",
+   "responsibility": "落点候选生成 + 各类过滤器 + 根层候选",
+   "lines": 436,
+   "bytes": 17998,
+   "originalLines": "1972-2407"
+  },
+  {
+   "file": "40-flags-hold-lookahead.js",
+   "title": "Hold 规划、前瞻、学习评分、井带填充等旗标与工具",
+   "responsibility": "Hold 规划、前瞻、学习评分、井带填充等旗标与工具",
+   "lines": 386,
+   "bytes": 16209,
+   "originalLines": "2408-2793"
+  },
+  {
+   "file": "41-flags-backfire-vs.js",
+   "title": "BF2/BF3/BF4/BFI/BFK 反噬与 VS 预设旗标块",
+   "responsibility": "BF2/BF3/BF4/BFI/BFK 反噬与 VS 预设旗标块",
+   "lines": 506,
+   "bytes": 27082,
+   "originalLines": "2794-3299"
+  },
+  {
+   "file": "42-plan-primitives.js",
+   "title": "搜索队列/井带失效/四消/全消/最高攻击等基础计划",
+   "responsibility": "搜索队列/井带失效/四消/全消/最高攻击等基础计划",
+   "lines": 162,
+   "bytes": 6570,
+   "originalLines": "3300-3461"
+  },
+  {
+   "file": "50-sequence-beam.js",
+   "title": "序列深搜（botSequencePlan）+ beam 搜索",
+   "responsibility": "序列深搜（botSequencePlan）+ beam 搜索",
+   "lines": 345,
+   "bytes": 16385,
+   "originalLines": "3462-3806"
+  },
+  {
+   "file": "60-cc-deep-portfolio.js",
+   "title": "Cold Clear 搜索 / 深搜 / 预览 / 综合预设",
+   "responsibility": "Cold Clear 搜索 / 深搜 / 预览 / 综合预设",
+   "lines": 626,
+   "bytes": 25501,
+   "originalLines": "3807-4432"
+  },
+  {
+   "file": "90-entry.js",
+   "title": "对外入口 botPlanActions + 预规划缓存",
+   "responsibility": "对外入口 botPlanActions + 预规划缓存",
+   "lines": 79,
+   "bytes": 3450,
+   "originalLines": "4433-4511"
+  },
+  {
+   "file": "75-backfire-plan.js",
+   "title": "反噬专用评分与规划（botBackfirePlan2）",
+   "responsibility": "反噬专用评分与规划（botBackfirePlan2）",
+   "lines": 470,
+   "bytes": 20101,
+   "originalLines": "4512-4981"
+  },
+  {
+   "file": "80-vs-plan.js",
+   "title": "对战专用规划（botVsPlan）",
+   "responsibility": "对战专用规划（botVsPlan）",
+   "lines": 110,
+   "bytes": 4521,
+   "originalLines": "4982-5091"
+  },
+  {
+   "file": "85-inner-plan.js",
+   "title": "主规划流程 botPlanActionsInner（目标状态机/井/挖掘）",
+   "responsibility": "主规划流程 botPlanActionsInner（目标状态机/井/挖掘）",
+   "lines": 718,
+   "bytes": 33054,
+   "originalLines": "5092-5809"
+  },
+  {
+   "file": "35-ts-exec-routes.js",
+   "title": "可达集/落地模拟/应急/T-Spin 计划与路线搜索",
+   "responsibility": "可达集/落地模拟/应急/T-Spin 计划与路线搜索",
+   "lines": 636,
+   "bytes": 27349,
+   "originalLines": "5810-6445"
+  }
+ ],
+ "originalMonolith": {
+  "file": "src/shared/bot-planner.js（已拆分为本目录模块，源文件已删除）",
+  "lines": 6615,
+  "bytes": 284181,
+  "sha256": "42be17ff84853e9bb9eb621bd5142ed7d3f062d0db933986dc4c8d9d9fa192db"
+ }
+}

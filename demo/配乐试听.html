@@ -1,0 +1,1597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>配乐试听 · 方块狂潮 BGM</title>
+<style>
+/* SECTION: tokens */
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --bg:#0b1020; --bg2:#10162e; --panel:#131a34; --line:#26305a;
+  --ink:#e8ecff; --dim:#8f9ac4; --accent:#2ee6f6; --accent2:#c05cff;
+  --warn:#ffd93d; --danger:#ff5d7a; --radius:16px;
+  --mono:ui-monospace,"Cascadia Code","Consolas","SFMono-Regular",monospace;
+}
+html{height:100%}
+body{
+  margin:0;min-height:100vh;color:var(--ink);overflow-x:hidden;
+  background:
+    radial-gradient(1100px 620px at 6% -8%,#1b2450 0%,transparent 62%),
+    radial-gradient(900px 560px at 104% 8%,#2a1350 0%,transparent 58%),
+    var(--bg);
+  font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+button{font:inherit;color:inherit}
+code{
+  font-family:var(--mono);font-size:10.5px;padding:1px 4px;border-radius:4px;
+  background:#0b1024;border:1px solid rgba(38,48,90,.8);color:#9fe8f2;word-break:break-word;
+}
+
+/* SECTION: topbar */
+.topbar{
+  position:sticky;top:0;z-index:20;
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:calc(10px + env(safe-area-inset-top,0px)) clamp(12px,3vw,20px) 10px;
+  border-bottom:1px solid var(--line);
+  background:rgba(11,16,32,.86);backdrop-filter:blur(10px);
+}
+.brand{display:flex;align-items:baseline;gap:9px;min-width:0}
+.brand b{
+  font-size:18px;letter-spacing:1.5px;white-space:nowrap;
+  background:linear-gradient(90deg,var(--accent),var(--accent2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.brand span{font-size:10px;letter-spacing:2.4px;color:var(--dim);text-transform:uppercase;white-space:nowrap}
+.spacer{flex:1 1 auto}
+.volume{
+  display:flex;align-items:center;gap:7px;padding:4px 9px;border:1px solid var(--line);
+  border-radius:10px;background:var(--bg2);color:var(--dim);font-size:10.5px;font-family:var(--mono);
+}
+.volume input{width:clamp(70px,14vw,110px);accent-color:var(--accent)}
+.volume output{min-width:32px;text-align:right;color:var(--accent);font-variant-numeric:tabular-nums}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:6px 12px;
+  border-radius:10px;border:1px solid var(--line);background:linear-gradient(180deg,#1b2245,#141936);
+  cursor:pointer;font-size:12.5px;letter-spacing:.4px;text-decoration:none;white-space:nowrap;transition:.15s;
+}
+.btn:hover{border-color:var(--accent);transform:translateY(-1px)}
+.btn.primary{background:linear-gradient(180deg,var(--accent),#1b9ecb);border-color:transparent;color:#04121b;font-weight:700}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.42;cursor:default;transform:none}
+.btn.mini{min-height:28px;padding:3px 9px;font-size:11px}
+
+/* SECTION: banner */
+.banner{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:9px clamp(12px,3vw,20px);border-bottom:1px solid rgba(46,230,246,.22);
+  background:rgba(46,230,246,.07);color:#bfe9f5;font-size:12px;line-height:1.6;
+}
+.banner[hidden]{display:none}
+.banner.warn{background:rgba(255,217,61,.09);color:#ffe9a0;border-bottom-color:rgba(255,217,61,.28)}
+.banner.error{background:rgba(255,93,122,.09);color:#ffc0cc;border-bottom-color:rgba(255,93,122,.32)}
+
+/* SECTION: layout */
+.wrap{max-width:1240px;margin:0 auto;padding:22px clamp(12px,3vw,20px) 40px}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;margin:2px 0 18px}
+.hero h1{
+  margin:0 0 8px;font-size:clamp(20px,2.6vw,28px);letter-spacing:1px;
+  background:linear-gradient(90deg,#e8ecff 10%,var(--accent) 60%,var(--accent2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.hero p{margin:0;max-width:82ch;color:var(--dim);font-size:12.5px;line-height:1.85}
+.hero p b{color:var(--ink);font-weight:600}
+.legend{display:flex;gap:6px;flex-wrap:wrap;max-width:560px}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;
+  border:1px solid var(--line);background:#0b1024;font-size:10.5px;color:var(--dim);
+  white-space:nowrap;font-family:var(--mono);
+}
+.pill b{color:var(--accent);font-weight:600}
+.ctx.ok{color:var(--accent)}
+.ctx.warn{color:var(--warn)}
+.ctx.idle{color:var(--dim)}
+
+/* SECTION: grid + card */
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}
+.card{
+  position:relative;min-width:0;overflow:hidden;
+  padding:14px 14px 12px;border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(19,26,54,.96),rgba(15,20,44,.96));
+}
+.card::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(420px 220px at 12% -10%,rgba(46,230,246,.10),transparent 70%);
+}
+.card-tier{grid-column:span 4}
+.card-section{grid-column:span 4}
+.card-layers{grid-column:span 4}
+.card-status{grid-column:span 12}
+.card-render{margin-top:14px}
+.card-doc{margin-top:14px}
+.card-head{
+  position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;
+  margin:0 0 10px;
+}
+.card-head h2{margin:0;font-size:14px;letter-spacing:.5px;line-height:1.3}
+.card-head small{display:block;margin-top:3px;font-size:9px;letter-spacing:1.6px;color:var(--dim);text-transform:uppercase}
+.tag{
+  flex:0 0 auto;padding:3px 7px;border-radius:999px;border:1px solid var(--line);
+  background:#0b1024;color:var(--dim);font-size:9.5px;letter-spacing:.5px;
+  white-space:nowrap;font-family:var(--mono);
+}
+.tag.live{color:var(--accent);border-color:rgba(46,230,246,.4);background:rgba(46,230,246,.06)}
+.tag.forced{color:var(--accent2);border-color:rgba(192,92,255,.45);background:rgba(192,92,255,.07)}
+.hint{margin:10px 0 0;font-size:11px;line-height:1.7;color:var(--dim);position:relative}
+.hint b{color:#b9c3e6;font-weight:600}
+
+/* SECTION: tier / section buttons */
+.tier-btns{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;position:relative}
+.section-btns{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;position:relative}
+.opt{
+  display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;
+  padding:7px 3px;border-radius:9px;border:1px solid var(--line);
+  background:linear-gradient(180deg,#1a2244,#131936);cursor:pointer;transition:.15s;
+}
+.opt:hover{border-color:var(--accent)}
+.opt b{font-size:14px;font-family:var(--mono);font-variant-numeric:tabular-nums;line-height:1.2}
+.opt em{font-style:normal;font-size:9px;color:var(--dim);letter-spacing:.4px;white-space:nowrap}
+.opt.on{border-color:var(--accent);background:linear-gradient(180deg,rgba(46,230,246,.18),rgba(46,230,246,.05));box-shadow:inset 0 0 0 1px var(--accent)}
+.opt.on b,.opt.on em{color:var(--accent)}
+.opt.auto{grid-column:1 / -1;flex-direction:row;justify-content:center;gap:8px;padding:6px}
+.opt.auto b{font-size:12.5px}
+.opt.auto em{font-size:10px}
+.opt.auto.on{border-color:var(--accent2);background:linear-gradient(180deg,rgba(192,92,255,.2),rgba(192,92,255,.05));box-shadow:inset 0 0 0 1px var(--accent2)}
+.opt.auto.on b,.opt.auto.on em{color:#e6b8ff}
+.state-line{margin-top:9px;font-size:11px;color:var(--dim);position:relative}
+.state-line b{color:var(--accent);font-family:var(--mono);font-weight:600}
+/* 旋律 / 音色两排按钮：排数不同，单独定列宽，避免长标签在 5 列里挤爆 */
+.state-line + .section-btns{margin-top:6px}
+#leadVarBtns{grid-template-columns:repeat(4,minmax(0,1fr))}
+#leadToneBtns{grid-template-columns:repeat(2,minmax(0,1fr))}
+#leadVarBtns .opt b,#leadToneBtns .opt b{font-size:12px}
+
+/* SECTION: risk */
+.risk{margin-top:12px;position:relative}
+.risk-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;color:var(--dim);margin-bottom:5px}
+.risk-head b{font-family:var(--mono);color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}
+.risk-bar{position:relative;height:9px;border-radius:999px;background:#1a2140}
+.risk-bar i{
+  display:block;height:100%;width:0;border-radius:999px;
+  background:linear-gradient(90deg,#2ee6f6,#c05cff);transition:width .25s linear;
+}
+.risk-bar .tick{position:absolute;top:-2px;width:1px;height:13px;background:rgba(143,154,196,.6)}
+.risk-scale{position:relative;height:14px;margin-top:3px}
+.risk-scale span{
+  position:absolute;top:0;transform:translateX(-50%);
+  font-family:var(--mono);font-size:9px;color:var(--dim);
+}
+.feed{
+  margin-top:10px;padding:8px 9px;min-height:34px;
+  border:1px dashed rgba(46,230,246,.3);border-radius:9px;background:rgba(46,230,246,.05);
+  font-size:11px;line-height:1.55;color:#a9c8ff;word-break:break-word;position:relative;
+}
+
+/* SECTION: layers */
+.layer-head,.layer-row{
+  display:grid;grid-template-columns:minmax(0,1fr) 42px 22px;align-items:center;gap:6px;
+  position:relative;
+}
+.layer-head{
+  padding:0 0 4px;border-bottom:1px solid rgba(38,48,90,.9);
+  font-size:9px;letter-spacing:1px;color:var(--dim);text-transform:uppercase;font-family:var(--mono);
+}
+.layer-head span:nth-child(2),.layer-head span:nth-child(3){text-align:center}
+.layer-row{padding:5px 0;border-bottom:1px solid rgba(38,48,90,.5);cursor:pointer}
+.layer-row:last-child{border-bottom:0}
+.layer-row:hover{background:rgba(46,230,246,.05)}
+.layer-name{display:flex;flex-direction:column;gap:1px;min-width:0}
+.layer-name b{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layer-name em{font-style:normal;font-size:8.5px;letter-spacing:.7px;color:var(--dim);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layer-row input{width:16px;height:16px;accent-color:var(--accent2);justify-self:center;cursor:pointer}
+.layer-row.muted .layer-name b{color:var(--dim);text-decoration:line-through}
+.lamp{
+  display:inline-block;width:10px;height:10px;border-radius:50%;justify-self:center;
+  background:#1b2447;border:1px solid #2c3766;transition:background .12s,box-shadow .12s;
+}
+.lamp.on{background:var(--accent);border-color:var(--accent);box-shadow:0 0 8px rgba(46,230,246,.8)}
+.lamp.on.hot{background:var(--accent2);border-color:var(--accent2);box-shadow:0 0 8px rgba(192,92,255,.85)}
+
+/* SECTION: status */
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px;margin-bottom:12px;position:relative}
+.stat{padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:#0b1024;min-width:0}
+.stat i{display:block;font-style:normal;font-size:9px;letter-spacing:.6px;color:var(--dim);margin-bottom:2px;font-family:var(--mono);white-space:nowrap}
+.stat b{display:block;font-size:12px;font-weight:600;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tracks-title{position:relative;font-size:9.5px;letter-spacing:1.2px;color:var(--dim);text-transform:uppercase;margin:0 0 6px;font-family:var(--mono)}
+.track-lights{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:5px 10px;position:relative}
+.track{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--dim);white-space:nowrap;min-width:0}
+.track .lamp{width:7px;height:7px;flex:0 0 auto;justify-self:auto}
+.track.extra{color:#7f8bb8}
+
+/* SECTION: offline render */
+.render-opts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;position:relative}
+.opt-group{
+  display:flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);
+  border-radius:10px;background:#0b1024;font-size:11px;color:var(--dim);
+}
+.chip{
+  min-height:28px;padding:3px 10px;border-radius:7px;border:1px solid var(--line);
+  background:#131936;color:var(--dim);cursor:pointer;font-size:11px;font-family:var(--mono);
+  transition:.12s;white-space:nowrap;
+}
+.chip:hover{border-color:var(--accent)}
+.chip.on{color:#04121b;background:var(--accent);border-color:var(--accent);font-weight:700}
+.chip:disabled{opacity:.5;cursor:default}
+.select{
+  display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);
+  border-radius:10px;background:#0b1024;font-size:11px;color:var(--dim);
+}
+.select select{border:1px solid var(--line);border-radius:7px;background:#131936;color:var(--ink);font:inherit;font-size:11px;padding:3px 5px}
+.render-stats{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px;min-height:26px;font-size:11px;color:var(--dim);position:relative}
+.rs{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--line);
+  border-radius:8px;background:#0b1024;color:var(--dim);
+}
+.rs b{font-family:var(--mono);font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.rs.ok b{color:var(--accent)}
+.rs.busy{color:var(--warn);border-color:rgba(255,217,61,.35)}
+.rs.err{color:#ff8fa3;border-color:rgba(255,93,122,.4)}
+#cvLoud{display:block;width:100%;height:168px;border:1px solid var(--line);border-radius:12px;background:#070b18}
+.render-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;position:relative}
+.render-note{font-size:10.5px;color:var(--dim);font-family:var(--mono)}
+
+/* SECTION: docs */
+.doc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;position:relative}
+.doc-block{min-width:0}
+.doc-block h3{margin:0 0 7px;font-size:12px;letter-spacing:.8px;color:var(--accent)}
+.doc-block p{margin:0 0 8px;font-size:11.5px;line-height:1.85;color:#b9c3e6}
+.doc-block ul{margin:0;padding-left:16px;font-size:11.5px;line-height:1.9;color:#b9c3e6}
+.doc-block li b{color:var(--ink)}
+.doc-block table{width:100%;border-collapse:collapse;font-size:10.5px;line-height:1.55}
+.doc-block th,.doc-block td{padding:4px 6px;border-bottom:1px solid rgba(38,48,90,.7);text-align:left;vertical-align:top}
+.doc-block th{color:var(--dim);font-weight:500;letter-spacing:.5px;white-space:nowrap}
+.doc-block td:first-child{color:var(--accent);font-family:var(--mono);white-space:nowrap}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+/* SECTION: footer */
+footer{max-width:1240px;margin:0 auto;padding:18px clamp(12px,3vw,20px) 40px;color:#6f7ba6;font-size:11px;text-align:center;line-height:1.8}
+
+/* SECTION: responsive */
+@media (max-width:1080px){
+  .card-tier,.card-section{grid-column:span 6}
+  .card-layers{grid-column:span 12}
+}
+@media (max-width:640px){
+  .card-tier,.card-section,.card-layers{grid-column:span 12}
+  .brand span{display:none}
+  .topbar .btn{min-height:34px;padding:5px 10px;font-size:12px}
+  #cvLoud{height:150px}
+  .doc-grid{gap:14px}
+}
+@media (max-width:360px){
+  .tier-btns,.section-btns{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .opt.auto{grid-column:1 / -1}
+}
+</style>
+</head>
+<body>
+
+<!-- SECTION: topbar markup -->
+<header class="topbar">
+  <div class="brand"><b>方块狂潮</b><span>BLOCKFALL · 配乐试听</span></div>
+  <div class="spacer"></div>
+  <div class="volume" title="setVolume(0..1)">
+    <label for="vol">VOL</label>
+    <input id="vol" type="range" min="0" max="100" step="1" value="55" aria-label="实时音量">
+    <output id="volOut">55%</output>
+  </div>
+  <button class="btn" id="btnPause" disabled title="setPaused：低通 + 压低，不是硬暂停">暂停</button>
+  <button class="btn primary" id="btnPlay">▶ 播放</button>
+  <button class="btn" id="btnStop" disabled>■ 停止</button>
+</header>
+
+<div class="banner" id="banner" hidden>
+  <span id="bannerText"></span>
+  <button class="btn mini" id="btnResume" hidden>恢复音频</button>
+</div>
+
+<main class="wrap">
+
+  <!-- SECTION: hero -->
+  <section class="hero">
+    <div>
+      <h1>配乐试听台 · Trance 动态分层</h1>
+      <p>
+        基于 <code>src/shared/bgm.js</code> 的实时合成引擎：<b>140 BPM、A 小调、Am–F–C–G</b>，四种段落骨架 × 五个危险等级，
+        所有乐器共用同一条 16 分音符时钟，按局势开 / 关每一层——像《植物大战僵尸》那样「分层」，而不是切歌。
+        本页只调用引擎真实暴露的接口，<b>不会自动播放</b>，点右上角「播放」后才会创建 AudioContext。
+      </p>
+    </div>
+    <div class="legend">
+      <span class="pill">140 BPM</span>
+      <span class="pill">A 小调</span>
+      <span class="pill">Am–F–C–G</span>
+      <span class="pill">16 分层时钟</span>
+      <span class="pill">ctx <b id="ctxPill" class="ctx idle">未创建</b></span>
+    </div>
+  </section>
+
+  <!-- SECTION: main grid -->
+  <div class="grid">
+
+    <!-- 等级测试 -->
+    <section class="card card-tier">
+      <div class="card-head">
+        <h2>等级测试<small>TIER / RISK</small></h2>
+        <span class="tag live" id="tierTag">动态 · 模拟</span>
+      </div>
+      <div class="tier-btns" id="tierBtns"></div>
+      <div class="risk">
+        <div class="risk-head"><span>风险 risk → 等级</span><b id="riskVal">0.000</b></div>
+        <div class="risk-bar">
+          <i id="riskFill"></i>
+          <span class="tick" style="left:18%"></span>
+          <span class="tick" style="left:36%"></span>
+          <span class="tick" style="left:56%"></span>
+          <span class="tick" style="left:76%"></span>
+        </div>
+        <div class="risk-scale">
+          <span style="left:18%">0.18</span>
+          <span style="left:36%">0.36</span>
+          <span style="left:56%">0.56</span>
+          <span style="left:76%">0.76</span>
+        </div>
+      </div>
+      <div class="feed" id="feedInfo">自动模式：播放后每 2~4 秒随机喂一组示例局势</div>
+      <p class="hint">
+        0–4 按钮 = <code>setForcedTier(n)</code>，强制覆盖动态分级；「自动」= <code>setForcedTier(-1)</code> 后
+        用 <code>setState()</code> 模拟局势。<b>等级切换在下一小节生效</b>（段落同时刷新）。
+      </p>
+    </section>
+
+    <!-- 段落测试 -->
+    <section class="card card-section">
+      <div class="card-head">
+        <h2>段落测试<small>SECTION</small></h2>
+        <span class="tag" id="sectionTag">自动 · 按小节</span>
+      </div>
+      <div class="section-btns" id="sectionBtns"></div>
+      <div class="state-line">引擎当前段落：<b id="curSection">—</b></div>
+      <div class="state-line">旋律版本：<b id="leadVarTag">FlashLite · FL</b></div>
+      <div class="section-btns" id="leadVarBtns"></div>
+      <div class="state-line">主音音色：<b id="leadToneTag">Supersaw · V2</b></div>
+      <div class="section-btns" id="leadToneBtns"></div>
+      <p class="hint">
+        <code>setForcedSection(null | "intro" | "build" | "drop" | "break")</code>。
+        自动时由小节推进：前 4 小节前奏 → 4 小节铺垫 → 高潮 ↔ 间奏；<b>3 级以上会自动跳过前奏 / 间奏</b>。
+        强制段落同样在下一小节切换，切换时会有 crash / 下坠音过门。
+        <br>旋律 A/B/C/D：<code>setLeadVariant("fl" | "v6" | "qwen" | "gem-a")</code>，下一小节生效。
+        <br>主音音色 A/B：<code>setLeadTone("v2" | "v1")</code>，v2 是新的 Trance supersaw，v1 是旧的电子琴音色，下一小节生效。
+      </p>
+    </section>
+
+    <!-- 分层开关 -->
+    <section class="card card-layers">
+      <div class="card-head">
+        <h2>分层开关<small>STEM / MUTE</small></h2>
+        <span class="tag">setMute</span>
+      </div>
+      <div class="layer-head"><span>层</span><span>静音</span><span>gate</span></div>
+      <div class="layer-list" id="layerRows"></div>
+      <p class="hint">
+        勾选 = <code>setMute({层名:true})</code>，立即生效。右侧灯是 <code>debug().gates</code> 的真实状态
+        （由段落 + 等级 + 静音共同决定）。注意层名与 gate 名并不完全同名：拍手层是 <code>perc</code>、gate 是
+        <code>clap</code>；另有 <code>open</code>（开镲）与 <code>lead8</code>（主音高八度）两个不成层的 gate，
+        在右侧状态面板补了两盏灯。静音只作用于实时单例，<b>离线渲染不受影响</b>。
+      </p>
+    </section>
+
+    <!-- 实时状态面板 -->
+    <section class="card card-status">
+      <div class="card-head">
+        <h2>实时状态<small>debug() · 120ms</small></h2>
+        <span class="tag" id="stateTag">引擎未创建</span>
+      </div>
+      <div class="stat-grid">
+        <div class="stat"><i>bar（0 起）</i><b id="dBar">—</b></div>
+        <div class="stat"><i>step</i><b id="dStep">—</b></div>
+        <div class="stat"><i>section</i><b id="dSection">—</b></div>
+        <div class="stat"><i>tier</i><b id="dTier">—</b></div>
+        <div class="stat"><i>effTier</i><b id="dEffTier">—</b></div>
+        <div class="stat"><i>risk</i><b id="dRisk">—</b></div>
+        <div class="stat"><i>chord</i><b id="dChord">—</b></div>
+        <div class="stat"><i>voices</i><b id="dVoices">—</b></div>
+        <div class="stat"><i>ctxState</i><b id="dCtx">—</b></div>
+        <div class="stat"><i>sampleRate</i><b id="dSr">—</b></div>
+        <div class="stat"><i>dynamic</i><b id="dMode">—</b></div>
+      </div>
+      <div class="tracks-title">轨道 gate 灯（debug().gates）</div>
+      <div class="track-lights" id="trackLights"></div>
+    </section>
+
+  </div>
+
+  <!-- SECTION: offline render -->
+  <section class="card card-render">
+    <div class="card-head">
+      <h2>离线渲染<small>OFFLINE / WAV</small></h2>
+      <span class="tag" id="renderTag">renderBuffer</span>
+    </div>
+    <div class="render-opts">
+      <div class="opt-group" id="lenBtns">
+        <span>时长</span>
+        <button type="button" class="chip on" data-sec="2">2 秒</button>
+        <button type="button" class="chip" data-sec="5">5 秒</button>
+        <button type="button" class="chip" data-sec="10">10 秒</button>
+      </div>
+      <label class="select">等级 <select id="offTier"></select></label>
+      <label class="select">段落 <select id="offSection"></select></label>
+      <button class="btn primary" id="btnRender">离线渲染</button>
+    </div>
+    <div class="render-stats" id="renderStats">尚未渲染 · 选好时长后点「离线渲染」</div>
+    <canvas id="cvLoud" height="168" aria-label="每秒响度柱状图"></canvas>
+    <div class="render-actions">
+      <button class="btn" id="btnPlayBuf" disabled>试听渲染结果</button>
+      <button class="btn" id="btnStopBuf" disabled>停止试听</button>
+      <button class="btn" id="btnWav" disabled>下载 WAV（16-bit PCM）</button>
+      <span class="render-note" id="previewCtxInfo"></span>
+    </div>
+    <p class="hint">
+      <code>renderBuffer(sec, {tier, section, sampleRate, volume})</code> 在 OfflineAudioContext 里复用同一台引擎完整排程，
+      不经过声卡；峰值 / RMS / 逐秒响度由本页统计并画柱状图，「试听」用 <code>AudioBufferSourceNode</code> 播放，
+      「下载 WAV」自行编码 16-bit PCM 立体声（44.1kHz）。离线渲染与实时播放<b>共用同一套音色和编曲逻辑</b>，因此听感一致。
+    </p>
+  </section>
+
+  <!-- SECTION: docs -->
+  <section class="card card-doc">
+    <div class="card-head">
+      <h2>设计说明<small>HOW IT WORKS</small></h2>
+      <span class="tag">bgm.js</span>
+    </div>
+    <div class="doc-grid">
+
+      <div class="doc-block">
+        <h3>① PvZ 式分层，而不是切歌</h3>
+        <p>
+          配乐被拆成 kick / bass / roll / pad / hat / perc / arp / lead / danger / sub 十条 stem，
+          共用同一条 16 分音符时钟。段落决定「编曲骨架」，等级决定「叠几层」，两者合起来算出每层的开关：
+          没有硬切歌，也不会因为换层出现接缝。所有声音都是 Web Audio 现场合成，没有音频文件，可以无限循环。
+        </p>
+        <ul>
+          <li><b>段落</b>：intro 前奏 / build 铺垫 / drop 高潮 / break 间奏</li>
+          <li><b>等级</b>：0 平静 → 4 危险，逐层加入乐器</li>
+          <li><b>过门</b>：进 drop 有 crash，进 break 有下坠 + crash，build 末小节有 rising 白噪</li>
+        </ul>
+      </div>
+
+      <div class="doc-block">
+        <h3>② 风险 → 等级</h3>
+        <p>
+          每个 tick 把局势压成 0..1 的风险值：<br>
+          <code>risk = 0.58×高度 + 0.27×待受垃圾 + 0.08×连击 + 0.07×等级 + 0.04×B2B</code><br>
+          高度按 5–16 行线性归一（16 行 = 满高度风险），待受 10 行封顶；再做 0.55 / 0.45 的平滑，
+          避免一两个操作就让配乐抽搐。
+        </p>
+        <div class="table-wrap">
+          <table>
+            <tr><th>风险</th><th>等级</th><th>新增乐器</th></tr>
+            <tr><td>0.00–0.18</td><td>0</td><td>底鼓 / 拍手 / pad / 闭镲</td></tr>
+            <tr><td>0.18–0.36</td><td>1</td><td>+ 琶音</td></tr>
+            <tr><td>0.36–0.56</td><td>2</td><td>+ 开镲、低音 sub（drop / build）</td></tr>
+            <tr><td>0.56–0.76</td><td>3</td><td>+ 16 分滚动贝斯、主音高八度</td></tr>
+            <tr><td>≥ 0.76</td><td>4</td><td>+ 危险弦乐颤音、双倍闭镲</td></tr>
+          </table>
+        </div>
+        <p>
+          上升立即触发；下降要多跌 <b>0.07</b> 才回落（滞回），防止玩家在临界高度反复微操时乐器一直抽搐。
+          一次跨 ≥ 2 级升级还会插一记 rising + crash 当警报。
+        </p>
+      </div>
+
+      <div class="doc-block">
+        <h3>③ 段落骨架</h3>
+        <div class="table-wrap">
+          <table>
+            <tr><th>段落</th><th>特征</th></tr>
+            <tr><td>intro</td><td>只有底鼓 / pad / 闭镲，贝斯、拍手、琶音都关</td></tr>
+            <tr><td>build</td><td>贝斯、拍手进入，逐级叠琶音 / sub；末小节加 riser</td></tr>
+            <tr><td>drop</td><td>全奏：滚动贝斯、主音、开镲、危险层（4 级）</td></tr>
+            <tr><td>break</td><td>抽掉鼓与贝斯，留 pad + 琶音 + 主音，做呼吸口</td></tr>
+          </table>
+        </div>
+        <p>
+          默认编排：前 4 小节前奏、4 小节铺垫、之后 12 小节高潮 + 4 小节间奏循环；
+          3 级以上跳过前奏 / 间奏直接进 build → drop。
+        </p>
+      </div>
+
+      <div class="doc-block">
+        <h3>④ 音乐设定</h3>
+        <ul>
+          <li><b>140 BPM</b>、<b>A 小调</b>，16 分音符时钟</li>
+          <li>和弦进行 <b>Am–F–C–G</b>，每小节一个；pad 四音 voicing</li>
+          <li>8 小节主旋律：前 4 小节主题，后 4 小节上行变奏</li>
+          <li>附点八分（3 个 16 分）延迟 + 生成式 2.1s 混响</li>
+          <li>底鼓侧链泵：pad / 贝斯 / 琶音 / 主音每拍被压一下</li>
+          <li>总线上两级压缩 + 限幅，控制峰值</li>
+        </ul>
+      </div>
+
+      <div class="doc-block">
+        <h3>⑤ 和游戏音效同调域，不打架</h3>
+        <p>
+          配乐是 A 小调，与现有 C 大调 / F 音级的消行音效共享同调域，叠在一起不会出现刺耳的小二度。
+          编曲总线在 2.4kHz 轻让 1.5dB 给消行提示音，30Hz 以下清掉防糊，6.5kHz 以上微提镲的空气感；
+          底鼓、拍手、镲都走高频细节，主旋律让开中频，所以音效仍然清晰可辨。
+        </p>
+      </div>
+
+      <div class="doc-block">
+        <h3>⑥ 本页用到的真实接口</h3>
+        <p>
+          实时：<code>start()</code> / <code>stop()</code> / <code>setVolume()</code> / <code>setPaused()</code> /
+          <code>setDynamic()</code> / <code>setState()</code> / <code>setForcedTier()</code> /
+          <code>setForcedSection()</code> / <code>setMute()</code> / <code>debug()</code>；
+          离线：<code>renderBuffer()</code>（本页自行统计响度并编码 WAV）。
+          注意 <code>setForcedTier</code> / <code>setForcedSection</code> 只影响实时单例；
+          离线渲染在内部另建一台 OfflineAudioContext 引擎，用 <code>opt.tier</code> / <code>opt.section</code> 指定。
+          <code>setDynamic(false)</code> 时引擎固定 2 级并忽略 <code>setState()</code>，本页的自动喂局势会因此失效。
+        </p>
+      </div>
+
+      <div class="doc-block">
+        <h3>⑦ 试听建议</h3>
+        <ol>
+          <li>点「▶ 播放」，先听 0 级只有底鼓 / pad 的骨架；</li>
+          <li>依次点 1 → 4，对比每级叠进来的乐器；</li>
+          <li>切 drop / break，听段落过门与呼吸口；</li>
+          <li>勾选分层静音，solo 单层听音色细节；</li>
+          <li>离线渲染 2 秒，试听并用「下载 WAV」导出对比。</li>
+        </ol>
+      </div>
+
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  方块狂潮 · 配乐试听页 · 纯前端单文件，无外部资源、无网络字体 · 引擎：src/shared/bgm.js（window.BlockfallBGM）<br>
+  页面从 file:// 直接打开即可使用，所有声音均由 Web Audio 现场合成。
+</footer>
+
+<script src="../src/shared/bgm.js"></script>
+<script>
+/* ============================================================
+   配乐试听页脚本（IIFE · 纯原生 · 无模块）
+   ------------------------------------------------------------
+   只调用 window.BlockfallBGM 真实暴露的接口：
+     实时：start / stop / setVolume / setPaused / setDynamic /
+           setState / setForcedTier / setForcedSection / setMute / debug
+     离线：renderBuffer
+   页面自己负责：按钮状态、120ms 轮询 debug()、风险条、
+   离线渲染后的峰值 / RMS / 逐秒响度统计、试听播放、WAV 编码下载。
+
+   注意两处接口细节（与 bgm.js 实现对齐，不臆造方法）：
+     1. setMute 的层名里拍手叫 perc，而 debug().gates 里叫 clap；
+        gates 还有 open / lead8 两个不单独成层的开关。
+     2. setForcedTier / setForcedSection 只作用于实时单例；引擎未创建时
+        调用是空操作，所以本页先把选择记在内存里，start() 后统一补应用。
+   ============================================================ */
+(function(){
+"use strict";
+
+var API = window.BlockfallBGM || null;
+
+/* ---------- 小工具 ---------- */
+function $(id){ return document.getElementById(id); }
+function on(el, ev, fn){ if(el && el.addEventListener){ el.addEventListener(ev, fn); } }
+function clamp(v, a, b){ v = Number(v); if(!isFinite(v)){ v = a; } return v < a ? a : (v > b ? b : v); }
+function setText(id, text){ var el = $(id); if(el){ el.textContent = text; } }
+function bytesText(n){
+  if(n < 1024) return n + " B";
+  if(n < 1048576) return (n / 1024).toFixed(0) + " KB";
+  return (n / 1048576).toFixed(2) + " MB";
+}
+
+/* ---------- 数据表 ---------- */
+/* 十条 stem：layer 是 setMute 的键，gate 是 debug().gates 的键。
+   perc（拍手）↔ clap（gate）是最容易搞混的一对，页面里显式标注。 */
+var TRACKS = [
+  { layer:"kick",   gate:"kick",   name:"底鼓",     en:"KICK"   },
+  { layer:"bass",   gate:"bass",   name:"贝斯",     en:"BASS"   },
+  { layer:"roll",   gate:"roll",   name:"滚动贝斯", en:"ROLL"   },
+  { layer:"pad",    gate:"pad",    name:"铺底 pad", en:"PAD"    },
+  { layer:"hat",    gate:"hat",    name:"闭镲",     en:"HAT"    },
+  { layer:"perc",   gate:"clap",   name:"拍手",     en:"CLAP"   },
+  { layer:"arp",    gate:"arp",    name:"琶音",     en:"ARP"    },
+  { layer:"lead",   gate:"lead",   name:"主音",     en:"LEAD"   },
+  { layer:"danger", gate:"danger", name:"危险弦乐", en:"DANGER" },
+  { layer:"sub",    gate:"sub",    name:"超低音",   en:"SUB"    }
+];
+/* 两个不单独成层的 gate：开镲、主音高八度 */
+var EXTRA_GATES = [
+  { gate:"open",  name:"开镲",     en:"OPEN"  },
+  { gate:"lead8", name:"主音八度", en:"LEAD8" }
+];
+var SECTIONS = [
+  { key:null,    name:"自动", en:"AUTO"  },
+  { key:"intro", name:"前奏", en:"INTRO" },
+  { key:"build", name:"铺垫", en:"BUILD" },
+  { key:"drop",  name:"高潮", en:"DROP"  },
+  { key:"break", name:"间奏", en:"BREAK" }
+];
+var SECTION_CN = { intro:"前奏", build:"铺垫", drop:"高潮", break:"间奏" };
+var TIERS = [
+  { n:0, name:"平静", desc:"底鼓 / 拍手 / pad / 闭镲" },
+  { n:1, name:"升温", desc:"+ 琶音" },
+  { n:2, name:"推进", desc:"+ 开镲 / sub" },
+  { n:3, name:"高压", desc:"+ 16 分滚动贝斯 / 主音八度" },
+  { n:4, name:"危险", desc:"+ 危险弦乐 / 双倍闭镲" }
+];
+/* 与 bgm.js 的 TIER_TH 保持一致（等级阈值）；这里只用来画刻度提示 */
+var TIER_TH = [0.18, 0.36, 0.56, 0.76];
+
+/* 自动模拟用的示例局势。引擎的 riskOf() 会按高度 / 待受 / 连击 / 等级 / B2B
+   计算风险，这里给几档从空场到顶死的典型局面，让等级自己往上爬。 */
+var SITUATIONS = [
+  { name:"空场开局",       height:2,  pending:0, combo:0, b2b:false, level:1  },
+  { name:"堆到 8 行",      height:8,  pending:0, combo:2, b2b:false, level:4  },
+  { name:"半场 12 行",     height:12, pending:1, combo:4, b2b:false, level:7  },
+  { name:"危险 15 行+垃圾", height:15, pending:3, combo:6, b2b:true,  level:10 },
+  { name:"顶到 18 行",     height:18, pending:6, combo:8, b2b:true,  level:14 }
+];
+
+/* ---------- 页面状态 ---------- */
+var S = {
+  auto: true,            // true = 自动模拟局势；false = 强制某个等级
+  tier: -1,              // -1 表示动态（setForcedTier(-1)）
+  section: null,         // null = 自动编排
+  leadVar: "fl",         // 旋律版本：fl（Flash Lite 提案）/ v6 / qwen / gem-a
+  leadTone: "v2",        // 主音音色：v2（Supersaw）/ v1（旧电子琴音色）
+  muted: {},             // { layer: true } = 该层被静音
+  autoTimer: null,
+  feedCount: 0,
+  feedText: "",
+  seconds: 2,            // 离线渲染时长
+  rendering: false,
+  buffer: null,          // 最近一次离线渲染的 AudioBuffer
+  stats: null,           // { peak, rms, perSecond }
+  meta: null,            // { seconds, tier, section, sampleRate, channels }
+  src: null,             // 试听用的 AudioBufferSourceNode
+  previewCtx: null,      // 试听专用的 AudioContext（从 bgm 单例拿不到 ctx）
+  bannerSig: null     // 提示条去重签名；null = 强制下一轮 poll 重新计算
+};
+
+/* ---------- debug 封装 ---------- */
+function dbg(){
+  if(!API){ return { supported:false }; }
+  try{ return API.debug() || { supported:false }; }catch(e){ return { supported:false, error:true }; }
+}
+/* 引擎是否已创建：debug() 在未创建时只有 playing / supported，
+   创建后才有 bar / step / gates 等字段。这里用 bar 是否存在判断。 */
+function liveReady(){
+  var d = dbg();
+  return typeof d.bar === "number";
+}
+function isPlaying(){
+  return dbg().playing === true;
+}
+
+/* ---------- 提示条 ---------- */
+function setBanner(sig, kind, text, resume){
+  if(sig === S.bannerSig){ return; }
+  S.bannerSig = sig;
+  var box = $("banner");
+  if(!box){ return; }
+  if(!sig){ box.hidden = true; return; }
+  box.hidden = false;
+  box.className = "banner " + kind;
+  setText("bannerText", text);
+  var rb = $("btnResume");
+  if(rb){ rb.hidden = !resume; }
+}
+
+/* ---------- 把页面选择补应用到实时单例 ---------- */
+function applyEngineSettings(){
+  if(!liveReady()){ return; }
+  try{ API.setForcedTier(S.auto ? -1 : S.tier); }catch(e){}
+  try{ API.setForcedSection(S.section); }catch(e){}
+  try{ API.setLeadVariant(S.leadVar); }catch(e){}
+  try{ API.setLeadTone(S.leadTone); }catch(e){}
+  var m = {};
+  for(var i = 0; i < TRACKS.length; i++){
+    m[TRACKS[i].layer] = !!S.muted[TRACKS[i].layer];
+  }
+  try{ API.setMute(m); }catch(e){}
+}
+
+/* ---------- 播放 / 停止 / 暂停 ---------- */
+function doStart(){
+  if(!API){ setBanner("noapi", "error", "没有加载到 window.BlockfallBGM，页面无法发声。", false); return; }
+  var ok = false;
+  try{ ok = API.start(); }catch(e){ ok = false; }
+  if(!ok){
+    setBanner("noac", "error", "无法创建 AudioContext（或用 resume 失败），请换 Chrome / Edge / Firefox 再试。", false);
+    return;
+  }
+  /* 任何一次点击都是用户手势：补上音量、取消暂停、补应用强制等级 / 段落 / 静音 */
+  try{ API.setVolume(volValue()); }catch(e){}
+  try{ API.setPaused(false); }catch(e){}
+  applyEngineSettings();
+  S.bannerSig = null; // 强制下一轮 poll 重新计算提示条（否则旧提示不会消失）
+  syncAutoTimer();    // 播放后才开始喂局势
+  poll();
+}
+
+function doStop(){
+  if(API){ try{ API.stop(); }catch(e){} }
+  /* 停止时顺手取消暂停状态，否则下次 start() 的滤镜还停在“闷音” */
+  if(API){ try{ API.setPaused(false); }catch(e){} }
+  stopAutoTimer();
+  poll();
+}
+
+function togglePause(){
+  if(!liveReady()){ return; }
+  var d = dbg();
+  try{ API.setPaused(!d.paused); }catch(e){}
+  poll();
+}
+
+/* ---------- 音量 ---------- */
+function volValue(){
+  var el = $("vol");
+  var v = el ? parseInt(el.value, 10) / 100 : 0.55;
+  return clamp(v, 0, 1);
+}
+function bindVolume(){
+  var el = $("vol");
+  if(!el){ return; }
+  on(el, "input", function(){
+    var v = volValue();
+    setText("volOut", Math.round(v * 100) + "%");
+    if(API){ try{ API.setVolume(v); }catch(e){} }
+  });
+}
+
+/* ---------- 等级 / 段落 / 静音 界面 ---------- */
+function buildTierButtons(){
+  var box = $("tierBtns");
+  if(!box){ return; }
+  var html = "";
+  for(var i = 0; i < TIERS.length; i++){
+    var t = TIERS[i];
+    html += '<button type="button" class="opt" data-tier="' + t.n + '" title="' + t.desc + '">' +
+      '<b>' + t.n + '</b><em>' + t.name + '</em></button>';
+  }
+  html += '<button type="button" class="opt auto" id="btnAutoTier" title="每 2~4 秒随机喂一组示例局势">' +
+    '<b>自动</b><em>模拟局势</em></button>';
+  box.innerHTML = html;
+
+  var btns = box.querySelectorAll("button[data-tier]");
+  for(var j = 0; j < btns.length; j++){
+    (function(btn, n){
+      on(btn, "click", function(){ selectTier(n); });
+    })(btns[j], parseInt(btns[j].getAttribute("data-tier"), 10));
+  }
+  on($("btnAutoTier"), "click", selectAutoTier);
+}
+
+function selectTier(n){
+  S.auto = false;
+  S.tier = n;
+  stopAutoTimer();
+  if(liveReady()){
+    try{ API.setForcedTier(n); }catch(e){}
+    /* 顺手把离线渲染的等级下拉同步过去，方便对比同一级 */
+    var sel = $("offTier");
+    if(sel){ sel.value = String(n); }
+  }
+  updateTierUI();
+  updateFeedInfo();
+  poll();
+}
+
+function selectAutoTier(){
+  S.auto = true;
+  S.tier = -1;
+  if(liveReady()){ try{ API.setForcedTier(-1); }catch(e){} }
+  syncAutoTimer();
+  updateTierUI();
+  updateFeedInfo();
+  poll();
+}
+
+function updateTierUI(){
+  var box = $("tierBtns");
+  if(box){
+    var btns = box.querySelectorAll("button[data-tier]");
+    for(var i = 0; i < btns.length; i++){
+      var n = parseInt(btns[i].getAttribute("data-tier"), 10);
+      if(S.auto){ btns[i].className = "opt"; }
+      else { btns[i].className = "opt" + (S.tier === n ? " on" : ""); }
+    }
+    var autoBtn = $("btnAutoTier");
+    if(autoBtn){ autoBtn.className = "opt auto" + (S.auto ? " on" : ""); }
+  }
+  var tag = $("tierTag");
+  if(tag){
+    tag.textContent = S.auto ? "动态 · 模拟" : ("强制 " + S.tier);
+    tag.className = "tag " + (S.auto ? "live" : "forced");
+  }
+}
+
+function buildSectionButtons(){
+  var box = $("sectionBtns");
+  if(!box){ return; }
+  var html = "";
+  for(var i = 0; i < SECTIONS.length; i++){
+    var s = SECTIONS[i];
+    html += '<button type="button" class="opt" data-section="' + (s.key || "") + '" title="' + s.en + '">' +
+      '<b>' + s.name + '</b><em>' + s.en + '</em></button>';
+  }
+  box.innerHTML = html;
+  var btns = box.querySelectorAll("button[data-section]");
+  for(var j = 0; j < btns.length; j++){
+    (function(btn){
+      on(btn, "click", function(){
+        selectSection(btn.getAttribute("data-section") || null);
+      });
+    })(btns[j]);
+  }
+}
+
+function selectSection(key){
+  S.section = key || null;
+  if(liveReady()){ try{ API.setForcedSection(S.section); }catch(e){} }
+  updateSectionUI();
+  poll();
+}
+
+function updateSectionUI(){
+  var box = $("sectionBtns");
+  if(box){
+    var btns = box.querySelectorAll("button[data-section]");
+    for(var i = 0; i < btns.length; i++){
+      var key = btns[i].getAttribute("data-section") || null;
+      btns[i].className = "opt" + (S.section === key ? " on" : "");
+    }
+  }
+  var tag = $("sectionTag");
+  if(tag){
+    tag.textContent = S.section ? SECTION_CN[S.section] : "自动 · 按小节";
+    tag.className = "tag " + (S.section ? "forced" : "");
+  }
+}
+
+var LEAD_VARS = [
+  { key:"fl",    name:"FlashLite", en:"FL"     },
+  { key:"v6",    name:"v6 六音",   en:"MOTIF"  },
+  { key:"qwen",  name:"Qwen 琶音", en:"ARP"    },
+  { key:"gem-a", name:"Gemini A",  en:"4H"     }
+];
+var LEAD_TONES = [
+  { key:"v2", name:"Supersaw", en:"V2" },
+  { key:"v1", name:"电子琴",   en:"V1" }
+];
+
+function buildLeadVarButtons(){
+  var box = $("leadVarBtns");
+  if(!box){ return; }
+  var html = "";
+  for(var i = 0; i < LEAD_VARS.length; i++){
+    var v = LEAD_VARS[i];
+    html += '<button type="button" class="opt" data-leadvar="' + v.key + '" title="' + v.en + '">' +
+      '<b>' + v.name + '</b><em>' + v.en + '</em></button>';
+  }
+  box.innerHTML = html;
+  var btns = box.querySelectorAll("button[data-leadvar]");
+  for(var j = 0; j < btns.length; j++){
+    (function(btn){
+      on(btn, "click", function(){ selectLeadVar(btn.getAttribute("data-leadvar")); });
+    })(btns[j]);
+  }
+}
+
+function leadVarInfo(key){
+  for(var i = 0; i < LEAD_VARS.length; i++){ if(LEAD_VARS[i].key === key) return LEAD_VARS[i]; }
+  return LEAD_VARS[0];
+}
+function selectLeadVar(key){
+  S.leadVar = leadVarInfo(key).key;
+  if(liveReady()){ try{ API.setLeadVariant(S.leadVar); }catch(e){} }
+  updateLeadVarUI();
+}
+
+function updateLeadVarUI(){
+  var box = $("leadVarBtns");
+  if(box){
+    var btns = box.querySelectorAll("button[data-leadvar]");
+    for(var i = 0; i < btns.length; i++){
+      btns[i].className = "opt" + (btns[i].getAttribute("data-leadvar") === S.leadVar ? " on" : "");
+    }
+  }
+  var tag = $("leadVarTag");
+  if(tag){
+    var info = leadVarInfo(S.leadVar);
+    tag.textContent = info.name + " · " + info.en;
+  }
+}
+
+function buildToneButtons(){
+  var box = $("leadToneBtns");
+  if(!box){ return; }
+  var html = "";
+  for(var i = 0; i < LEAD_TONES.length; i++){
+    var v = LEAD_TONES[i];
+    html += '<button type="button" class="opt" data-leadtone="' + v.key + '" title="' + v.en + '">' +
+      '<b>' + v.name + '</b><em>' + v.en + '</em></button>';
+  }
+  box.innerHTML = html;
+  var btns = box.querySelectorAll("button[data-leadtone]");
+  for(var j = 0; j < btns.length; j++){
+    (function(btn){
+      on(btn, "click", function(){ selectLeadTone(btn.getAttribute("data-leadtone")); });
+    })(btns[j]);
+  }
+}
+function toneInfo(key){
+  for(var i = 0; i < LEAD_TONES.length; i++){ if(LEAD_TONES[i].key === key) return LEAD_TONES[i]; }
+  return LEAD_TONES[0];
+}
+function selectLeadTone(key){
+  S.leadTone = toneInfo(key).key;
+  if(liveReady()){ try{ API.setLeadTone(S.leadTone); }catch(e){} }
+  updateToneUI();
+}
+function updateToneUI(){
+  var box = $("leadToneBtns");
+  if(box){
+    var btns = box.querySelectorAll("button[data-leadtone]");
+    for(var i = 0; i < btns.length; i++){
+      btns[i].className = "opt" + (btns[i].getAttribute("data-leadtone") === S.leadTone ? " on" : "");
+    }
+  }
+  var tag = $("leadToneTag");
+  if(tag){
+    var info = toneInfo(S.leadTone);
+    tag.textContent = info.name + " · " + info.en;
+  }
+}
+
+function buildLayerRows(){
+  var box = $("layerRows");
+  if(!box){ return; }
+  var html = "";
+  for(var i = 0; i < TRACKS.length; i++){
+    var t = TRACKS[i];
+    var title = "静音 " + t.name + "（setMute({ " + t.layer + ":true })）";
+    html += '<label class="layer-row" data-row="' + t.layer + '" title="' + title + '">' +
+      '<span class="layer-name"><b>' + t.name + (t.layer === "perc" ? '（perc）' : '') + '</b>' +
+      '<em>' + t.en + ' · ' + t.layer + ' → gate ' + t.gate + '</em></span>' +
+      '<input type="checkbox" data-layer="' + t.layer + '" aria-label="静音' + t.name + '">' +
+      '<i class="lamp" data-gate="' + t.gate + '"></i>' +
+    '</label>';
+  }
+  box.innerHTML = html;
+  var inputs = box.querySelectorAll("input[data-layer]");
+  for(var j = 0; j < inputs.length; j++){
+    (function(input, layer){
+      on(input, "change", function(){ toggleMute(layer, input.checked); });
+    })(inputs[j], inputs[j].getAttribute("data-layer"));
+  }
+}
+
+function toggleMute(layer, muted){
+  S.muted[layer] = !!muted;
+  /* 单层也可以直接传，一次只改一层 */
+  if(liveReady()){
+    var m = {};
+    m[layer] = !!muted;
+    try{ API.setMute(m); }catch(e){}
+  }
+  var row = document.querySelector('.layer-row[data-row="' + layer + '"]');
+  if(row){ row.className = "layer-row" + (muted ? " muted" : ""); }
+}
+
+function buildTrackLights(){
+  var box = $("trackLights");
+  if(!box){ return; }
+  var html = "";
+  for(var i = 0; i < TRACKS.length; i++){
+    var t = TRACKS[i];
+    html += '<span class="track" title="gate ' + t.gate + '">' +
+      '<i class="lamp" data-gate="' + t.gate + '"></i>' + t.name + '</span>';
+  }
+  for(var j = 0; j < EXTRA_GATES.length; j++){
+    var e = EXTRA_GATES[j];
+    html += '<span class="track extra" title="gate ' + e.gate + '（不成层）">' +
+      '<i class="lamp" data-gate="' + e.gate + '"></i>' + e.name + '</span>';
+  }
+  box.innerHTML = html;
+}
+
+/* ---------- 自动模拟局势 ---------- */
+function stopAutoTimer(){
+  if(S.autoTimer){ clearTimeout(S.autoTimer); S.autoTimer = null; }
+}
+function syncAutoTimer(){
+  stopAutoTimer();
+  if(!S.auto){ return; }
+  if(!isPlaying()){ return; }   // 没播放时喂 setState 没有意义
+  S.autoTimer = setTimeout(feedOnce, 2000 + Math.random() * 2000);
+}
+function feedOnce(){
+  S.autoTimer = null;
+  if(!S.auto){ return; }
+  if(!isPlaying()){ return; }
+  var s = SITUATIONS[Math.floor(Math.random() * SITUATIONS.length)];
+  S.feedCount++;
+  try{
+    API.setState({
+      height: s.height, pending: s.pending, combo: s.combo,
+      b2b: s.b2b, level: s.level
+    });
+  }catch(e){}
+  S.feedText = "第 " + S.feedCount + " 次输入：" + s.name +
+    " → height " + s.height + " / pending " + s.pending +
+    " / combo " + s.combo + " / b2b " + (s.b2b ? "是" : "否") +
+    " / level " + s.level;
+  updateFeedInfo();
+  S.autoTimer = setTimeout(feedOnce, 2000 + Math.random() * 2000);
+}
+function updateFeedInfo(){
+  var el = $("feedInfo");
+  if(!el){ return; }
+  var live = liveReady();
+  if(S.auto){
+    el.textContent = (S.feedText || "自动模式：播放后每 2~4 秒随机喂一组示例局势（模拟对局，非真实数据）") +
+      (live ? "" : " · 播放后生效");
+  } else {
+    el.textContent = "强制等级 " + S.tier + " · " + TIERS[S.tier].desc +
+      (live ? "" : " · 播放后生效");
+  }
+}
+
+/* ---------- 120ms 状态轮询 ---------- */
+function poll(){
+  if(!API){ return; }
+  var d = dbg();
+  var live = typeof d.bar === "number";
+  var playing = d.playing === true;
+  var paused = d.paused === true;
+  var suspended = live && d.ctxState === "suspended";
+
+  /* 顶栏按钮 */
+  var playBtn = $("btnPlay"), stopBtn = $("btnStop"), pauseBtn = $("btnPause");
+  if(playBtn){
+    playBtn.disabled = playing;
+    playBtn.textContent = playing ? "● 播放中" : "▶ 播放";
+  }
+  if(stopBtn){ stopBtn.disabled = !playing; }
+  if(pauseBtn){
+    pauseBtn.disabled = !playing;
+    pauseBtn.textContent = paused ? "继续" : "暂停";
+  }
+
+  /* ctx 状态 */
+  var ctxText = live ? (d.ctxState || "?") : "未创建";
+  var pill = $("ctxPill");
+  if(pill){
+    pill.textContent = ctxText;
+    pill.className = "ctx " + (live ? (suspended ? "warn" : "ok") : "idle");
+  }
+
+  /* 状态数字 */
+  setText("dBar", (live && d.bar >= 0) ? String(d.bar) : "—");
+  setText("dStep", live ? String(d.step) : "—");
+  setText("dSection", live ? (SECTION_CN[d.section] || d.section || "—") : "—");
+  setText("dTier", live ? String(d.tier) : "—");
+  setText("dEffTier", live ? String(d.effTier) : "—");
+  setText("dRisk", live ? Number(d.risk).toFixed(3) : "—");
+  setText("dChord", (live && d.bar >= 0) ? (d.chord || "—") : "—");
+  setText("dVoices", live ? String(d.voices) : "—");
+  setText("dCtx", ctxText);
+  setText("dSr", live ? String(d.sampleRate) : "—");
+  setText("dMode", live
+    ? ((d.dynamic ? "动态" : "固定") + (d.enabled ? "" : " · 关闭") + (paused ? " · 闷音" : ""))
+    : "—");
+  setText("curSection", (live && d.section) ? (SECTION_CN[d.section] || d.section) : "—");
+
+  var stateTag = $("stateTag");
+  if(stateTag){
+    stateTag.textContent = live ? (playing ? "播放中" : "已停止") : "引擎未创建";
+    stateTag.className = "tag " + (live ? (playing ? "live" : "") : "");
+  }
+
+  /* 风险条 */
+  var risk = live ? clamp(d.risk, 0, 1) : 0;
+  var fill = $("riskFill");
+  if(fill){ fill.style.width = (risk * 100).toFixed(1) + "%"; }
+  setText("riskVal", risk.toFixed(3));
+
+  /* gate 灯：所有带 data-gate 的灯一起刷新 */
+  var lamps = document.querySelectorAll("[data-gate]");
+  for(var i = 0; i < lamps.length; i++){
+    var gate = lamps[i].getAttribute("data-gate");
+    var lit = !!(live && d.gates && d.gates[gate]);
+    var hot = (gate === "danger" || gate === "open" || gate === "lead8");
+    lamps[i].className = "lamp" + (lit ? " on" : "") + (hot ? " hot" : "");
+    lamps[i].title = "gate " + gate + " = " + (lit ? 1 : 0);
+  }
+
+  /* 提示条：不自动播放 / ctx 挂起 / 浏览器不支持 */
+  var sig = "", kind = "info", text = "", resume = false;
+  if(API.isSupported && !API.isSupported()){
+    sig = "unsupported"; kind = "error";
+    text = "当前浏览器没有 Web Audio（AudioContext），本页无法发声，建议换 Chrome / Edge / Firefox。";
+  } else if(suspended && (playing || live)){
+    sig = "suspended"; kind = "warn"; resume = true;
+    text = "AudioContext 处于 suspended（浏览器省电策略挂起）。点「恢复音频」或在页面任意处点一下，引擎会尝试 resume。";
+  } else if(!live){
+    sig = "idle"; kind = "info";
+    text = "本页不会自动播放：点右上角「▶ 播放」才会创建 AudioContext 并出声（file:// 下同样可用）。";
+  }
+  setBanner(sig, kind, text, resume);
+}
+
+/* ---------- 离线渲染：统计 ---------- */
+function analyze(buffer){
+  var ch0 = buffer.getChannelData(0);
+  var ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
+  var n = ch0.length;
+  var sr = buffer.sampleRate;
+  var peak = 0, sum = 0;
+  var per = [], segSum = 0, segN = 0;
+  var segLen = Math.max(1, Math.floor(sr));   // 每秒一段
+  for(var i = 0; i < n; i++){
+    var v = (ch0[i] + ch1[i]) * 0.5;
+    var a = v < 0 ? -v : v;
+    if(a > peak){ peak = a; }
+    sum += v * v;
+    segSum += v * v;
+    segN++;
+    if(segN === segLen){
+      per.push(Math.sqrt(segSum / segN));
+      segSum = 0; segN = 0;
+    }
+  }
+  if(segN > 0){ per.push(Math.sqrt(segSum / segN)); }
+  return {
+    peak: peak,
+    rms: Math.sqrt(sum / Math.max(1, n)),
+    perSecond: per
+  };
+}
+
+/* ---------- 离线渲染：柱状图 ---------- */
+function drawChart(){
+  var cv = $("cvLoud");
+  if(!cv || !cv.getContext){ return; }
+  var dpr = window.devicePixelRatio || 1;
+  var cssW = Math.max(200, cv.clientWidth || 320);
+  var cssH = cv.clientHeight || 168;
+  cv.width = Math.round(cssW * dpr);
+  cv.height = Math.round(cssH * dpr);
+  var g = cv.getContext("2d");
+  if(!g){ return; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, cssW, cssH);
+
+  var padL = 34, padR = 10, padT = 14, padB = 22;
+  var plotW = Math.max(20, cssW - padL - padR);
+  var plotH = Math.max(20, cssH - padT - padB);
+
+  /* 背景网格 */
+  g.strokeStyle = "rgba(120,140,200,.16)";
+  g.lineWidth = 1;
+  g.font = "10px Consolas, monospace";
+  g.fillStyle = "#6f7ba6";
+  for(var i = 0; i <= 4; i++){
+    var gy = padT + plotH * i / 4;
+    g.beginPath();
+    g.moveTo(padL, gy);
+    g.lineTo(padL + plotW, gy);
+    g.stroke();
+  }
+  if(!S.stats){
+    g.fillStyle = "#6f7ba6";
+    g.fillText("尚未渲染 — 选好时长 / 等级 / 段落，点「离线渲染」", padL, padT + plotH / 2);
+    return;
+  }
+
+  var per = S.stats.perSecond;
+  var nBar = per.length;
+  var scale = Math.max(0.02, S.stats.peak);   // 以峰值为满刻度
+  var gap = Math.min(4, Math.max(2, plotW / Math.max(1, nBar) * 0.18));
+  var barW = Math.max(2, (plotW - gap * Math.max(0, nBar - 1)) / Math.max(1, nBar));
+
+  /* 逐秒响度柱：青色 → 品红渐变 */
+  for(var b = 0; b < nBar; b++){
+    var val = clamp(per[b] / scale, 0, 1);
+    var h = Math.max(1, val * plotH);
+    var x = padL + b * (barW + gap);
+    var y = padT + plotH - h;
+    var grad = g.createLinearGradient(0, y, 0, padT + plotH);
+    grad.addColorStop(0, "rgba(46,230,246,.95)");
+    grad.addColorStop(1, "rgba(192,92,255,.55)");
+    g.fillStyle = grad;
+    g.fillRect(x, y, barW, h);
+    /* 柱顶数值：柱子够宽时才写 */
+    if(barW >= 22){
+      g.fillStyle = "#cfe6ff";
+      g.fillText(per[b].toFixed(3), x, y - 3);
+    }
+    /* 底部秒标：按宽度抽稀 */
+    var every = Math.max(1, Math.ceil(nBar / Math.max(1, Math.floor(plotW / 26))));
+    if(b % every === 0){
+      g.fillStyle = "#6f7ba6";
+      g.fillText((b + 1) + "s", x + barW / 2 - 5, cssH - 6);
+    }
+  }
+
+  /* 峰值虚线 */
+  var peakY = padT + plotH - Math.min(1, S.stats.peak / scale) * plotH;
+  g.save();
+  g.setLineDash([4, 4]);
+  g.strokeStyle = "rgba(255,217,61,.75)";
+  g.beginPath();
+  g.moveTo(padL, peakY);
+  g.lineTo(padL + plotW, peakY);
+  g.stroke();
+  g.restore();
+  g.fillStyle = "rgba(255,217,61,.9)";
+  g.fillText("峰值 " + S.stats.peak.toFixed(3), padL + 4, Math.max(10, peakY - 4));
+
+  /* 左轴刻度 */
+  g.fillStyle = "#6f7ba6";
+  g.fillText("0", 8, padT + plotH);
+  g.fillText(scale.toFixed(2), 4, padT + 8);
+}
+
+/* ---------- 离线渲染：控制 ---------- */
+function setRenderStats(html){
+  var el = $("renderStats");
+  if(el){ el.innerHTML = html; }
+}
+function setRenderUI(busy){
+  var renderBtn = $("btnRender");
+  if(renderBtn){
+    renderBtn.disabled = busy;
+    renderBtn.textContent = busy ? "渲染中…" : "离线渲染";
+  }
+  var lenBox = $("lenBtns");
+  if(lenBox){
+    var chips = lenBox.querySelectorAll("button");
+    for(var i = 0; i < chips.length; i++){ chips[i].disabled = busy; }
+  }
+  var tierSel = $("offTier"), secSel = $("offSection");
+  if(tierSel){ tierSel.disabled = busy; }
+  if(secSel){ secSel.disabled = busy; }
+}
+function updatePreviewUI(playing){
+  var playBtn = $("btnPlayBuf"), stopBtn = $("btnStopBuf"), wavBtn = $("btnWav");
+  if(playBtn){ playBtn.disabled = playing || !S.buffer; }
+  if(stopBtn){ stopBtn.disabled = !playing; }
+  if(wavBtn){ wavBtn.disabled = !S.buffer; }
+  var info = $("previewCtxInfo");
+  if(info){
+    if(playing){ info.textContent = "试听中…（独立 AudioContext）"; }
+    else if(S.previewCtx){ info.textContent = "试听引擎 ctxState: " + S.previewCtx.state; }
+    else { info.textContent = ""; }
+  }
+}
+function finalizeRenderUI(){
+  setRenderUI(false);
+  if(S.buffer){ updatePreviewUI(false); }
+  else {
+    var playBtn = $("btnPlayBuf"), stopBtn = $("btnStopBuf"), wavBtn = $("btnWav");
+    if(playBtn){ playBtn.disabled = true; }
+    if(stopBtn){ stopBtn.disabled = true; }
+    if(wavBtn){ wavBtn.disabled = true; }
+  }
+}
+
+function failRender(err){
+  S.rendering = false;
+  finalizeRenderUI();
+  var msg = (err && err.message) ? err.message : String(err);
+  setRenderStats('<span class="rs err">渲染失败：' + msg + '</span>');
+}
+
+function renderOffline(){
+  if(!API || S.rendering){ return; }
+  var secs = S.seconds;
+  var tierEl = $("offTier");
+  var tier = tierEl ? parseInt(tierEl.value, 10) : 2;
+  if(!(tier >= 0 && tier <= 4)){ tier = 2; }
+  var secEl = $("offSection");
+  var section = (secEl && secEl.value) ? secEl.value : null;
+
+  /* 重新渲染时先停掉上一段试听，避免新旧声音叠在一起 */
+  stopPreview();
+
+  S.rendering = true;
+  setRenderUI(true);
+  setRenderStats('<span class="rs busy">渲染中… 正在离线合成 ' + secs + ' 秒（' + (secs * 44100) +
+    ' 帧 × 2 声道，等级 ' + tier + (section ? " / " + SECTION_CN[section] : " / 自动段落") + '）</span>');
+  var playBtn = $("btnPlayBuf"), stopBtn = $("btnStopBuf"), wavBtn = $("btnWav");
+  if(playBtn){ playBtn.disabled = true; }
+  if(stopBtn){ stopBtn.disabled = true; }
+  if(wavBtn){ wavBtn.disabled = true; }
+
+  /* 先让“渲染中”画出来，再进入同步的排程（离线排程是同步循环，10 秒会有几千个节点） */
+  setTimeout(function(){
+    var opt = {
+      tier: tier,
+      section: section,
+      sampleRate: 44100,
+      volume: 0.8        // 固定 0.8：离线结果与实时音量滑块解耦，方便对比与导出
+    };
+    var p;
+    try{ p = API.renderBuffer(secs, opt); }
+    catch(e){ failRender(e); return; }
+    if(!p || typeof p.then !== "function"){ failRender(new Error("renderBuffer 未返回 Promise")); return; }
+    p.then(function(buffer){
+      S.buffer = buffer;
+      S.stats = analyze(buffer);
+      S.meta = {
+        seconds: buffer.duration,
+        tier: tier,
+        section: section,
+        sampleRate: buffer.sampleRate,
+        channels: buffer.numberOfChannels
+      };
+      S.rendering = false;
+      drawChart();
+      var wavBytes = 44 + buffer.length * buffer.numberOfChannels * 2;
+      setRenderStats(
+        '<span class="rs ok"><i>时长</i><b>' + buffer.duration.toFixed(2) + ' s</b></span>' +
+        '<span class="rs ok"><i>采样率</i><b>' + (buffer.sampleRate / 1000).toFixed(1) + ' kHz × ' + buffer.numberOfChannels + '</b></span>' +
+        '<span class="rs ok"><i>峰值</i><b>' + S.stats.peak.toFixed(3) + '</b></span>' +
+        '<span class="rs ok"><i>RMS</i><b>' + S.stats.rms.toFixed(3) + '</b></span>' +
+        '<span class="rs ok"><i>逐秒</i><b>' + S.stats.perSecond.length + ' 段</b></span>' +
+        '<span class="rs ok"><i>WAV</i><b>≈ ' + bytesText(wavBytes) + '</b></span>'
+      );
+      finalizeRenderUI();
+    }, function(err){
+      failRender(err);
+    });
+  }, 40);
+}
+
+/* ---------- 试听离线结果（独立 AudioContext） ---------- */
+function ensurePreviewCtx(cb){
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if(!AC){
+    var info = $("previewCtxInfo");
+    if(info){ info.textContent = "此浏览器不支持 Web Audio，无法试听离线结果"; }
+    return;
+  }
+  if(S.previewCtx && S.previewCtx.state !== "closed"){
+    if(S.previewCtx.state === "suspended"){
+      var p = S.previewCtx.resume();
+      if(p && p.then){ p.then(function(){ cb(S.previewCtx); }, function(){ cb(S.previewCtx); }); }
+      else { cb(S.previewCtx); }
+    } else {
+      cb(S.previewCtx);
+    }
+    return;
+  }
+  try{
+    S.previewCtx = new AC();
+  }catch(e){
+    var el = $("previewCtxInfo");
+    if(el){ el.textContent = "无法创建试听用 AudioContext"; }
+    return;
+  }
+  cb(S.previewCtx);
+}
+
+function playRendered(){
+  if(!S.buffer){ return; }
+  ensurePreviewCtx(function(ctx){
+    stopPreview();
+    var src = ctx.createBufferSource();
+    src.buffer = S.buffer;
+    var gain = ctx.createGain();
+    gain.gain.value = 0.9;
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.onended = function(){
+      if(S.src === src){
+        S.src = null;
+        updatePreviewUI(false);
+      }
+    };
+    S.src = src;
+    try{ src.start(0); }
+    catch(e){
+      S.src = null;
+      updatePreviewUI(false);
+      return;
+    }
+    updatePreviewUI(true);
+  });
+}
+
+function stopPreview(){
+  if(S.src){
+    try{ S.src.stop(); }catch(e){}
+    S.src = null;
+  }
+  updatePreviewUI(false);
+}
+
+/* ---------- WAV 编码（16-bit PCM 立体声） ---------- */
+function writeAscii(dv, off, str){
+  for(var i = 0; i < str.length; i++){ dv.setUint8(off + i, str.charCodeAt(i)); }
+}
+function encodeWav(buffer){
+  var channels = Math.min(2, buffer.numberOfChannels);
+  var ch0 = buffer.getChannelData(0);
+  var ch1 = channels > 1 ? buffer.getChannelData(1) : ch0;
+  var n = ch0.length;
+  var sr = buffer.sampleRate;
+  var bytes = 44 + n * channels * 2;
+  var ab = new ArrayBuffer(bytes);
+  var dv = new DataView(ab);
+
+  writeAscii(dv, 0, "RIFF");
+  dv.setUint32(4, bytes - 8, true);
+  writeAscii(dv, 8, "WAVE");
+  writeAscii(dv, 12, "fmt ");
+  dv.setUint32(16, 16, true);            // fmt chunk 大小
+  dv.setUint16(20, 1, true);             // PCM
+  dv.setUint16(22, channels, true);
+  dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr * channels * 2, true);  // byte rate
+  dv.setUint16(32, channels * 2, true);       // block align
+  dv.setUint16(34, 16, true);                 // bits per sample
+  writeAscii(dv, 36, "data");
+  dv.setUint32(40, n * channels * 2, true);
+
+  var off = 44;
+  for(var i = 0; i < n; i++){
+    var l = clamp(ch0[i], -1, 1);
+    var r = clamp(ch1[i], -1, 1);
+    dv.setInt16(off, l < 0 ? l * 0x8000 : l * 0x7fff, true); off += 2;
+    if(channels > 1){
+      dv.setInt16(off, r < 0 ? r * 0x8000 : r * 0x7fff, true); off += 2;
+    }
+  }
+  return new Blob([ab], { type: "audio/wav" });
+}
+function downloadWav(){
+  if(!S.buffer){ return; }
+  var blob;
+  try{ blob = encodeWav(S.buffer); }
+  catch(e){
+    setRenderStats('<span class="rs err">WAV 编码失败：' + (e && e.message ? e.message : e) + '</span>');
+    return;
+  }
+  var url = URL.createObjectURL(blob);
+  var meta = S.meta || {};
+  var sec = meta.seconds || S.seconds;
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = "blockfall-bgm-t" + (meta.tier != null ? meta.tier : "x") +
+    "-" + (meta.section || "auto") + "-" + sec.toFixed(1) + "s.wav";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  /* 给下载留时间，再回收 Blob URL */
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+}
+
+/* ---------- 离线渲染的选项 ---------- */
+function buildOfflineOptions(){
+  var tierSel = $("offTier");
+  if(tierSel){
+    var html = "";
+    for(var i = 0; i < TIERS.length; i++){
+      html += '<option value="' + TIERS[i].n + '">' + TIERS[i].n + ' · ' + TIERS[i].name + '</option>';
+    }
+    tierSel.innerHTML = html;
+    tierSel.value = "2";
+  }
+  var secSel = $("offSection");
+  if(secSel){
+    var h2 = "";
+    for(var j = 0; j < SECTIONS.length; j++){
+      var s = SECTIONS[j];
+      h2 += '<option value="' + (s.key || "") + '">' + s.name + (s.key ? "（" + s.en + "）" : "") + '</option>';
+    }
+    secSel.innerHTML = h2;
+    secSel.value = "";
+  }
+  var lenBox = $("lenBtns");
+  if(lenBox){
+    var chips = lenBox.querySelectorAll("button[data-sec]");
+    for(var k = 0; k < chips.length; k++){
+      (function(btn){
+        on(btn, "click", function(){
+          S.seconds = parseInt(btn.getAttribute("data-sec"), 10) || 2;
+          var all = lenBox.querySelectorAll("button[data-sec]");
+          for(var m = 0; m < all.length; m++){
+            all[m].className = "chip" + (all[m] === btn ? " on" : "");
+          }
+        });
+      })(chips[k]);
+    }
+  }
+}
+
+/* ---------- 事件绑定 / 初始化 ---------- */
+function wireControls(){
+  on($("btnPlay"), "click", doStart);
+  on($("btnStop"), "click", doStop);
+  on($("btnPause"), "click", togglePause);
+  on($("btnRender"), "click", renderOffline);
+  on($("btnPlayBuf"), "click", playRendered);
+  on($("btnStopBuf"), "click", stopPreview);
+  on($("btnWav"), "click", downloadWav);
+  on($("btnResume"), "click", function(){
+    S.bannerSig = null;
+    doStart();
+  });
+  /* 任意点击都算用户手势：ctx 挂起时顺手尝试 resume（不主动开新声音） */
+  document.addEventListener("click", function(){
+    if(!liveReady()){ return; }
+    var d = dbg();
+    if(d.playing === true && d.ctxState === "suspended"){
+      try{ API.start(); }catch(e){}
+    }
+  });
+  window.addEventListener("resize", drawChart);
+  bindVolume();
+}
+
+function init(){
+  buildTierButtons();
+  buildSectionButtons();
+  buildLeadVarButtons();
+  buildToneButtons();
+  buildLayerRows();
+  buildTrackLights();
+  buildOfflineOptions();
+  wireControls();
+  updateTierUI();
+  updateSectionUI();
+  updateLeadVarUI();
+  updateToneUI();
+  updateFeedInfo();
+  drawChart();
+
+  if(!API){
+    setBanner("noapi", "error",
+      "没有加载到 window.BlockfallBGM：请确认本页与 ../src/shared/bgm.js 的相对路径未变，并用浏览器直接打开本页。", false);
+    var ids = ["btnPlay", "btnStop", "btnPause", "btnRender", "btnPlayBuf", "btnStopBuf", "btnWav"];
+    for(var i = 0; i < ids.length; i++){
+      var el = $(ids[i]);
+      if(el){ el.disabled = true; }
+    }
+    setText("stateTag", "引擎未加载");
+    return;
+  }
+  if(API.isSupported && !API.isSupported()){
+    setBanner("unsupported", "error",
+      "当前浏览器没有 Web Audio（AudioContext），本页无法发声，建议换 Chrome / Edge / Firefox。", false);
+  }
+
+  poll();
+  /* 任务要求：每 120ms 刷新状态面板 */
+  setInterval(poll, 120);
+}
+
+init();
+
+})();
+</script>
+
+</body>
+</html>

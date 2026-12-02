@@ -1,0 +1,100 @@
+{
+ "generatedAt": "2026-11-27T13:25:37.238Z",
+ "sections": {
+  "cases": {
+   "total": 5,
+   "fails": 2,
+   "cases": [
+    {
+     "file": "cases-dig-no-bury.json",
+     "name": "dig-no-bury",
+     "ok": false,
+     "checks": [
+      {
+       "name": "goal",
+       "ok": true,
+       "got": "dig",
+       "want": "dig"
+      },
+      {
+       "name": "coverSum 不增",
+       "ok": false,
+       "got": 9,
+       "want": 0
+      },
+      {
+       "name": "cover 不增",
+       "ok": true,
+       "got": 0,
+       "want": 0
+      }
+     ]
+    },
+    {
+     "file": "cases-dig-no-thrash.json",
+     "name": "dig-no-thrash",
+     "ok": false,
+     "checks": [
+      {
+       "name": "step1 有洞时必须 dig",
+       "ok": true,
+       "got": "dig",
+       "want": "dig"
+      },
+      {
+       "name": "step2 有洞时必须 dig",
+       "ok": false,
+       "got": "well",
+       "want": "dig"
+      },
+      {
+       "name": "step3 有洞时必须 dig",
+       "ok": true,
+       "got": "dig",
+       "want": "dig"
+      }
+     ]
+    },
+    {
+     "file": "cases-highstack-dig-cooldown.json",
+     "name": "highstack-dig-overrides-cooldown",
+     "ok": true,
+     "checks": [
+      {
+       "name": "goal",
+       "ok": true,
+       "got": "dig",
+       "want": "dig"
+      }
+     ]
+    },
+    {
+     "file": "cases-highstack-enter-dig.json",
+     "name": "highstack-enter-dig (control)",
+     "ok": true,
+     "checks": [
+      {
+       "name": "goal",
+       "ok": true,
+       "got": "dig",
+       "want": "dig"
+      }
+     ]
+    },
+    {
+     "file": "cases-highstack-no-more-height.json",
+     "name": "highstack-no-more-height",
+     "ok": true,
+     "checks": [
+      {
+       "name": "maxH 不升",
+       "ok": true,
+       "got": 0,
+       "want": 0
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
