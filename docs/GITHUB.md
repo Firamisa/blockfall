@@ -1,5 +1,27 @@
 # 用 GitHub 保存这个项目（从零开始）
 
+## 当前状态（2026-12-02 已完成发布）
+
+- 仓库地址：<https://github.com/Firamisa/blockfall>（**公开**）
+- 默认分支：main；首次提交 b22f0d3（重构完成态），随后 5f6b5cf（GitHub 步骤说明）
+- 本地 remote 已重置为不含凭据的 https://github.com/Firamisa/blockfall.git
+- 已推送内容：246 个文件 / 13.4MB（源码、测试、文档、bots 导出、dist 单文件、开发版 HTML）
+- 未推送：_debug/archive/ 下的历史归档 zip（144MB，由 .gitignore 排除，保留在本机）
+
+### 日常提交
+
+    $git = "$env:LOCALAPPDATA\dsh-git\git\cmd\git.exe"
+    & $git add -A
+    & $git commit -m "改了什么 + 验证结果"
+    & $git push
+
+推送需要凭据：本机没有保存 GitHub 登录态。最简单的方式是用 git credential manager（安装
+Git for Windows 后自带的弹窗登录），或把 PAT 临时拼进推送 URL（不要写进 .git/config）。
+如果 PAT 已吊销，需要按下面「二」重新生成一个。
+
+---
+
+
 > 本地 Git 仓库已经建好：分支 `main`，首次提交 `b22f0d3`（246 文件 / 13.4MB）。
 > `.gitignore` 已排除 `_debug/archive/`（144MB 历史归档）和浏览器临时 profile。
 > 还差一步：把本地仓库推送到 GitHub。因为这台机器没有你的 GitHub 登录态，需要你提供一个 Token。

@@ -1,5 +1,7 @@
 # 方块狂潮 · 工程结构
 
+> 版本管理：[GitHub · Firamisa/blockfall](https://github.com/Firamisa/blockfall)（main 分支）
+
 两个构建形态：
 
 | 形态 | 文件 | 用途 |
