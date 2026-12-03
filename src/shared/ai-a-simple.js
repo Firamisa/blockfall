@@ -54,6 +54,7 @@
   var W_HOLD_I_QUAD = 10;  /* 存 I 后，换出来的块落点若能让「换回 I」立即四消**且清掉垃圾行**，给该落点的额外奖励（只影响同一 hold 分支内的选择） */
   var W_BUMP = 1;         /* 表面崎岖度 */
   var W_DEAD_H = 55;      /* maxH > 15 后每行罚分 */
+  var W_HEIGHT_CLEAR = 0; /* 高堆时「消行降压」的额外奖励/行（软 PANIC：只加奖励，不强制）；0=关 */
   var W_HIGH_RISK = 420;  /* maxH ≥ 16 后每行罚分 */
   var DANGER_H = 15;
   var HIGH_DANGER_H = 16;
@@ -65,7 +66,10 @@
   /* 对战 BOT 的「挖掘搜索」思考预算：页面可传 state.thinkMs（或设 window.__battleBotThinkMs）。
      ⚠ 预算按确定性单位（展开数/层数）折算，不用墙钟 —— 同预算结果可复现。
      thinkMs 越大 → 允许搜的挖掘层数越深、beam 越宽。 */
-  var DIG_THINK_DEFAULT = 40;
+  var DIG_THINK_DEFAULT = 20;
+  /* 挖掘救援只用于「有垃圾」的局面：无垃圾/无垃圾残留时，自造洞交给普通 DIG 评估，
+     否则会为了挖自造洞把堆越挖越高（无压力堆死的主因）。0=旧行为（任何 DIG 局面都启用）。 */
+  var DIG_RESCUE_GARBAGE_ONLY = 1;
   var digLast = { used: 0, depth: 0, solved: false, expands: 0, firstHoles: -1 };
 
   /* ---------------------------------------------------------------- 几何 */
@@ -148,6 +152,14 @@
       g = keep;
     }
     return { grid: g, lines: lines, spin: spin, perfect: perfect, cells: cells };
+  }
+
+  function gridHasGarbage(g) {
+    for (var r = 0; r < TOT; r++) {
+      var row = g[r];
+      for (var c = 0; c < COLS; c++) if (row[c] === "G") return true;
+    }
+    return false;
   }
 
   /* ---------------------------------------------------------------- 盘面特征 */
@@ -334,6 +346,7 @@
     if (stAfter.maxH > DANGER_H) s -= (stAfter.maxH - DANGER_H) * W_DEAD_H;
     if (stAfter.maxH >= HIGH_DANGER_H) s -= (stAfter.maxH - HIGH_DANGER_H + 1) * W_HIGH_RISK;
     if (stAfter.maxH >= MAX_H) s -= 200000;
+    if (W_HEIGHT_CLEAR > 0 && stAfter.maxH >= DANGER_H) s += info.lines * W_HEIGHT_CLEAR;
     if (ctx.mode === "dig") return s + info.lines * W_DIG_LINE;
     var W = ctx.well;
     var occWell = false;
@@ -708,7 +721,10 @@
              实测放开条件会牺牲攻击/存活（vs CC 0.4008→0.3577），所以默认只救急。 */
           var stuck = (ctxPlan.stats.maxH >= 16 || ctxPlan.stats.cover >= 10) &&
                       (!best.first.lines || best.first.lines <= 0);
-          if (thinkMs > 0 && stuck && bestHoles >= curHoles) {
+          var hasGarbage = (state.garbage | 0) > 0 || gridHasGarbage(state.board);
+          if (DIG_RESCUE_GARBAGE_ONLY && !hasGarbage) {
+            /* 无垃圾压力：不做挖掘救援（自造洞交给普通 DIG 评估，避免越挖越高） */
+          } else if (thinkMs > 0 && stuck && bestHoles >= curHoles) {
             var digP = digSearchPlan(state, ctxPlan, thinkMs);
             if (digP && digP.length) {
               try{ window.__lastDigInfo = { depth: digLast.depth, expands: digLast.expands, solved: digLast.solved, thinkMs: digLast.used, firstHoles: digLast.firstHoles, curHoles: curHoles, bestHoles: bestHoles }; }catch(e){}

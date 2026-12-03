@@ -604,9 +604,16 @@ export function runTraining(opts) {
   const garbRng = xorshift32(((seed ^ 0x9E3779B9) >>> 0) || 1);
   const F = new Field("A", seq, garbRng, planner, eng);
   let guard = 0, waves = 0, nextWave = waveStart;
+  const trace = [];
+  function holesOf(bd) {
+    let n = 0;
+    for (let c = 0; c < COLS; c++) { let seen = false; for (let r = 0; r < TOT; r++) { if (bd[r][c]) seen = true; else if (seen) n++; } }
+    return n;
+  }
   const guardMax = maxPieces * 3 + 50;
   while (!F.dead && F.pieces < maxPieces && guard++ < guardMax) {
     F.stepPiece(null, { sideFlag: "A", vs: true });
+    trace.push({ p: F.pieces, maxH: eng.stackHeight(F.board), holes: holesOf(F.board), lines: F.lines, atk: F.atkOut });
     while (!F.dead && F.pieces >= nextWave) {
       const rows = Math.min(waveRowsCap, waveRows + Math.floor(waves / Math.max(1, waveGrowthEvery)));
       F.receiveAttack(rows);
@@ -631,6 +638,10 @@ export function runTraining(opts) {
     sentPerPiece: F.pieces ? +(F.atkSent / F.pieces).toFixed(4) : 0,
     maxH: F.maxH,
     dead: !!F.dead,
+    trace,
+    finalBoard: F.board.map(function(row){ return row.map(function(cd){ return cd ? (cd.t || "?"): "."; }).join(""); }).join("\n"),
+    finalHoles: holesOf(F.board),
+    finalMaxH: eng.stackHeight(F.board),
     waves,
     waveEvery,
     planMs: { p50: planMs.length ? +planMs[Math.floor(planMs.length * 0.5)].toFixed(1) : 0, max: planMs.length ? +planMs[planMs.length - 1].toFixed(1) : 0 },

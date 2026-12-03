@@ -610,9 +610,10 @@ try{
      两者互斥；同时给时 Nuke 优先。 */
   if(/(?:^|[#&])nuke=1/.test((location.hash || ""))){ window.__nuke = true; window.__backfire = false; }
   else if(/(?:^|[#&])backfire=1/.test((location.hash || ""))) window.__backfire = true;
+  /* 序列种子不做跨刷新持久化：刷新后回到随机（要固定序列请用 URL #seed=... 或重新填写）。
+     顺手清掉旧版本留下的持久化键，避免「刷新后又变回上次的种子」。 */
   if(!window.__backfire && !window.__nuke){
-    const __sv = parseInt(localStorage.getItem("blockfall.seed.v1") || "0", 10);
-    if(__sv > 0) bagSetSeed(__sv);
+    try{ localStorage.removeItem("blockfall.seed.v1"); }catch(e){}
   }
   const __cm = /(?:^|[#&])bfcap=(\d+)/.exec((location.hash || ""));
   if(__cm) BF_CAP_H = Math.max(0, Math.min(20, parseInt(__cm[1], 10) || 0));
@@ -5680,14 +5681,15 @@ const BF_BASE = {
 
 /* 垃圾训练的 BOT 基线（无高度上限、固定波次；离线 runTraining 生产 BOT 3 seeds n=300） */
 const GARBAGE_TRAIN_BASE = {
-  pieces: 215.7,
-  atkPerPiece: 0.483,
-  atkPer100: 48.3,
-  quadsPer100: 6.95,
-  linesPerPiece: 0.664,
-  noClearPct: 67.2,
-  avgHoles: 3.47,
-  label: "BOT 垃圾训练基线（无高度上限 · 固定波次 · 3 seeds n=300）"
+  pieces: 231.3,
+  atkPerPiece: 0.5084,
+  atkPer100: 50.84,
+  quadsPer100: 7.5,
+  linesPerPiece: 0.689,
+  noClearPct: 66.7,
+  avgHoles: 3.45,
+  avgHeight: 9.25,
+  label: "BOT 垃圾训练基线（无高度上限 · 固定波次 · 3 seeds n=300；其中 1 个种子打到 300 块上限）"
 };
 
 let bfRun = null;          // 本局跟踪状态（只在 solo Backfire 下存在）
@@ -6114,6 +6116,7 @@ function bfRunFinish(){
   const linStat = bfStatOf(endedLin.map(function(l){ return l.duration; }));
   let avgHoles = 0;
   if(bf.samples.length){ let sum = 0; for(const s of bf.samples) sum += (s.holes || 0); avgHoles = sum / bf.samples.length; }
+  const heightStat = bfStatOf(bf.samples.map(function(s){ return s.maxH || 0; }));
   const noClearCount = bf.samples.filter(function(s){ return (s.lines || 0) === 0; }).length;
   const holesNow = bfGeomHoles(board).length;
   const summary = {
@@ -6139,7 +6142,10 @@ function bfRunFinish(){
     quads: bf.quads | 0,
     quadsPer100: +((bf.quads / piecesN) * 100).toFixed(2),
     maxH: bf.maxH | 0,
-    cap: bfCapLimit(),
+    height: {
+      mean: heightStat.mean, p50: heightStat.p50, p90: heightStat.p90, max: heightStat.max
+    },
+    cap: garbageTrainMode() ? null : bfCapLimit(),
     garbageRowsAdded: bf.garbageRows | 0,
     raises: bf.raises | 0,
     raisedRows: bf.raisedRows | 0,
@@ -6199,8 +6205,10 @@ function bfEvalGrade(s){
     else tips.push("攻击/100 低于 BOT 基线 " + G.atkPer100 + "：四消/B2B 节奏还没打出来。");
     if(s.quadsPer100 >= G.quadsPer100 * 1.2) score += 1;
     if(s.linesPerPiece >= G.linesPerPiece) score += 1;
-    if(s.noClear && s.noClear.pct <= G.noClearPct + 5) score += 1;
     if(s.holes.avgPerSample <= G.avgHoles) score += 1;
+    /* 堆叠稳定性：平均高度 / p90 高度，低压力堆死的核心指标（无消行占比受打法影响，不参与评分） */
+    if(s.height && s.height.mean <= 10) score += 1;
+    else if(s.height && s.height.mean > 14) { score -= 1; tips.push("平均堆高偏高：" + s.height.mean.toFixed(1) + " 行，低压力下也容易被自己堆死。"); }
     let grade = score >= 6 ? "S" : (score >= 4 ? "A" : (score >= 2 ? "B" : "C"));
     if(!tips.length){
       tips.push(score >= 6 ? "攻击/生存都优于 BOT 基线：保持四消节奏，注意别让峰值堆高。"
@@ -6223,8 +6231,10 @@ function bfEvalGrade(s){
   if(hp > 35) tips.push("洞偏多：落块前看幽灵落点，避免盖出孤立空格。");
   if(tg <= BF_BASE.topGarbageMean) score += 2; else if(tg <= 12) score += 1; else score -= 1;
   if(tg > BF_BASE.topGarbageMean) tips.push("顶部垃圾洞清理偏慢：优先挖 / 盖后单消，别让最高洞停留太多块。");
-  if(bl <= BF_BASE.botLineageMean) score += 2; else if(bl <= 7) score += 1; else score -= 1;
-  if(bl > 7 && tips.length < 2) tips.push("自造洞链（lineage）偏长：有洞的列优先补，别用新洞盖旧洞续命。");
+  /* 自造洞 lineage 弱化：T-Spin / 挖 T 槽打法必然会自造洞，不能按纯 6-3 口径重罚。
+     只保留「明显偏长」时的轻提示；不再给 +2 高额加分。 */
+  if(bl <= BF_BASE.botLineageMean * 1.2) score += 1;
+  else if(bl > 10 && tips.length < 2) tips.push("自造洞链（lineage）偏长：T-Spin 打法会自造洞，这个指标只作参考；优先保证洞被及时清理。");
   if(dr == null){ /* 本局没有抬升 → 不参与评分 */ }
   else if(dr >= BF_BASE.digRatio) score += 2;
   else if(dr >= 85) score += 1;
@@ -6264,11 +6274,12 @@ function bfEvalCompare(s){
   };
   if(garbageTrainMode()){
     const G = GARBAGE_TRAIN_BASE;
+    add("pieces", "存活块数", s.pieces, G.pieces, "higher");
     add("atkPer100", "攻击/100", s.atkPer100, G.atkPer100, "higher");
     add("quadsPer100", "四消/100", s.quadsPer100, G.quadsPer100, "higher");
     add("linesPerPiece", "消行/块", s.linesPerPiece, G.linesPerPiece, "higher");
     add("avgHoles", "平均洞数", s.holes.avgPerSample, G.avgHoles, "lower");
-    if(s.noClear) add("noClearPct", "无消行块%", s.noClear.pct, G.noClearPct, "lower");
+    add("avgHeight", "平均高度", s.height.mean, G.avgHeight, "lower");
     return list;
   }
   add("holesPer100", "洞/100", s.holes.per100, BF_BASE.holesPer100, "lower");
@@ -6371,7 +6382,8 @@ function bfEvalShow(summary){
     bfKV(s1, "时长", fmtTime(summary.durationMs));
     bfKV(s1, "PPS", summary.pps.toFixed(2));
     bfKV(s1, "消行 / 块", bfFmtNum(summary.linesPerPiece, 2));
-    if(summary.noClear) bfKV(s1, "无消行块占比", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.noClear) bfKV(s1, "无消行块占比（打法相关）", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.height) bfKV(s1, "平均 / p90 高度", summary.height.mean.toFixed(1) + " / " + summary.height.p90.toFixed(1) + " 行（峰值 " + summary.maxH + "）");
     if(summary.pressure) bfKV(s1, "压力期 / 空窗期", summary.pressure.pieces + " / " + summary.pressure.empty + " 块（压力覆盖 " + summary.pressure.pct.toFixed(1) + "%）");
     bfKV(s1, "攻击 / 块", bfFmtNum(summary.atkPerPiece, 3));
     /* ② 压力处理 */
@@ -6480,7 +6492,7 @@ function bfEvalExportBuild(){
       lines: s.lines, linesPerPiece: s.linesPerPiece,
       atkOut: s.atkOut, atkPerPiece: s.atkPerPiece, atkPer100: s.atkPer100,
       quads: s.quads, quadsPer100: s.quadsPer100,
-      maxH: s.maxH, cap: s.cap,
+      maxH: s.maxH, height: s.height, cap: s.cap,
       garbageRowsAdded: s.garbageRowsAdded, raises: s.raises, raisedRows: s.raisedRows,
       dig: s.dig, holes: s.holes, topGarbage: s.topGarbage, botLineage: s.botLineage,
       grade: s.rating.grade, score: s.rating.score, tips: s.rating.tips,
@@ -6961,7 +6973,6 @@ function syncTuneUI(){
     seedInp.addEventListener("change", function(){
       const v = Math.max(0, Math.floor(Number(seedInp.value) || 0));
       bagSetSeed(v);
-      try{ localStorage.setItem("blockfall.seed.v1", v ? String(v) : ""); }catch(e){}
       syncSeedUI();
       toast(v ? ("序列种子 " + v + "（重开生效）") : "方块序列恢复随机", false);
       start();
