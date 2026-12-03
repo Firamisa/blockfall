@@ -51,6 +51,14 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "battledig",
+    sim: "node",
+    title: "对战 BOT 挖掘救援（时间预算→深度）",
+    args: ["tests/battle-dig.test.mjs"],
+    timeoutMs: 120000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
     id: "syntax",
     sim: "build",
     title: "三页构建语法检查",

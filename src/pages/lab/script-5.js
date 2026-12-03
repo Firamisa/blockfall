@@ -119,6 +119,8 @@
       quadsOpp: (vsStats.B.clear && vsStats.B.clear[4]) | 0,
       /* Nuke 测试台：攻击直接变自己的垃圾（规划器按 backfire 自伤口径评估） */
       backfire: !!window.__nuke,
+      /* 对战 BOT 的挖掘搜索预算（毫秒→确定性展开数/层数；0 = 关掉挖掘搜索） */
+      thinkMs: (window.__battleBotThinkMs != null) ? (window.__battleBotThinkMs | 0) : 40,
       vs: !labSolo,
       /* 对手（右侧「基准」）的信息：和屏幕右边看到的一致 */
       opp: (function(){
@@ -746,6 +748,7 @@
           '<tr><td>落块</td><td id="labAPcs">0</td><td id="labBPcs">0</td></tr>' +
         '</table>' +
         '<div class="lab-step lab-note">对战 BOT（一井四消，src/shared/ai-a-simple.js）；勾选「单人」改用经典 6-3 堆叠。</div>' +
+        '<div class="lab-step lab-imp-row"><label title="对战 BOT 遇到被埋洞/高堆时，先跑挖掘 beam 搜索；这个预算越大，允许挖的层数越深（确定性展开数，不用墙钟）">挖掘思考 <input type="number" id="labBattleThinkMs" min="0" max="500" step="10" style="width:64px;background:#111614;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 4px"> ms</label></div>' +
         '<div class="lab-step lab-imp-row">' +
           '<label><input type="checkbox" id="labAsync" checked> 异步规划</label>' +
           '<span id="labAsyncState">—</span>' +
@@ -974,6 +977,25 @@
        ⚠ 默认关：只有 URL 带 `#backfire=1`（引擎启动时读 hash）才默认勾上。
        以前这里会从 localStorage("lab.backfire") 恢复上次的选择 —— 结果是「打开页面」
        经常直接就是开着的，容易把带 Backfire 的一局当成基准。现在不再恢复、也不再写。 */
+    /* 对战 BOT 挖掘思考预算：localStorage 持久化，实时生效（每块规划时读取） */
+    var thinkInp = el_("labBattleThinkMs");
+    if(thinkInp){
+      var storedThink = null;
+      try{ storedThink = localStorage.getItem("lab.battleThinkMs"); }catch(e){}
+      window.__battleBotThinkMs = (storedThink != null && storedThink !== "") ? (parseInt(storedThink, 10) | 0) : 40;
+      if(!(window.__battleBotThinkMs >= 0)) window.__battleBotThinkMs = 40;
+      if(window.__battleBotThinkMs > 500) window.__battleBotThinkMs = 500;
+      thinkInp.value = String(window.__battleBotThinkMs);
+      thinkInp.onchange = function(){
+        var v = parseInt(thinkInp.value, 10);
+        if(!(v >= 0)) v = 0;
+        if(v > 500) v = 500;
+        window.__battleBotThinkMs = v;
+        thinkInp.value = String(v);
+        try{ localStorage.setItem("lab.battleThinkMs", String(v)); }catch(e){}
+        plan = []; previewA = null;
+      };
+    }
     var nkCb = el_("labNuke");
     if(nkCb && window.__nuke) window.__backfire = false;
     /* Nuke：攻击直接变垃圾（不经过攻击条的抵消 / 吃下队列）。 */

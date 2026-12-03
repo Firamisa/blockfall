@@ -61,6 +61,11 @@
   var DIG_HIGH_H = 12;
   var DIG_HIGH_HOLES = 2;
   var HOLD_PENALTY = 6;
+  /* 对战 BOT 的「挖掘搜索」思考预算：页面可传 state.thinkMs（或设 window.__battleBotThinkMs）。
+     ⚠ 预算按确定性单位（展开数/层数）折算，不用墙钟 —— 同预算结果可复现。
+     thinkMs 越大 → 允许搜的挖掘层数越深、beam 越宽。 */
+  var DIG_THINK_DEFAULT = 40;
+  var digLast = { used: 0, depth: 0, solved: false, expands: 0, firstHoles: -1 };
 
   /* ---------------------------------------------------------------- 几何 */
   function fits(grid, type, rot, x, y) {
@@ -420,6 +425,126 @@
     return layer[0].root;
   }
 
+  /* ---------------------------------------------------------------- 对战用的「挖掘 beam 搜索」
+     移植自挖掘挑战页的 digBotSolveSync（按块数做 beam，目标把洞清到 0）：
+       · 状态 = 盘面 + 队列下标 + hold；每层枚举所有 rot/x 硬降落点；
+       · 先到 holes===0 即返回（最少块数）；搜不到就返回「最深一层里洞/覆盖最少」的根动作；
+       · 预算是确定性的：thinkMs 越大 → depthCap/beam/maxExpands 越大（时间越充足挖得越深）。
+     只在对战 BOT 进入 DIG 模式时调用；返回的是「当前块」的可执行动作数组（含 hard）。 */
+
+  /* 从上方硬降：返回落点 y；放不下（顶部被堵）返回 -1。 */
+  function dropYAt(grid, type, rot, x) {
+    if (x < -3 || x > COLS) return -1;
+    if (!fits(grid, type, rot, x, 0)) return -1;
+    var y = 0;
+    while (fits(grid, type, rot, x, y + 1)) y++;
+    return y;
+  }
+
+  function digStateScore(st) {
+    return st.holes * 1000 + st.cover * 2 + st.maxH * 8 + st.bump * 2;
+  }
+
+  function digSearchPlan(state, ctx, thinkMs) {
+    var grid0 = state.board;
+    var next = (state.next || []).slice(0, 10);
+    var b2b0 = !!state.b2b, combo0 = state.combo | 0;
+    var maxDepth = Math.max(1, Math.min(8, 1 + Math.floor((thinkMs || DIG_THINK_DEFAULT) / 40)));
+    var beamW = Math.max(4, Math.min(24, 4 + Math.floor((thinkMs || DIG_THINK_DEFAULT) / 25)));
+    var maxExpands = Math.max(200, Math.min(20000, Math.round((thinkMs || DIG_THINK_DEFAULT) * 20)));
+    var expands = 0, solvedPlan = null, bestPlan = null, bestKey = null;
+
+    var bestFirstHoles = -1;
+    function consider(g, depth, rootPlan, firstHoles) {
+      var st = boardStats(g);
+      if (st.holes === 0) { solvedPlan = rootPlan; digLast.firstHoles = firstHoles; return true; }
+      var key = st.holes * 1000000 + st.cover * 1000 + st.maxH * 10 + st.bump;
+      if (bestKey === null || key < bestKey) { bestKey = key; bestPlan = rootPlan; bestFirstHoles = firstHoles; }
+      return false;
+    }
+
+    /* ---- 根层：当前块（含 HOLD 分支），必须用 reachSet 保证动作可执行 ---- */
+    var roots = [];
+    var cur = state.cur;
+    var reach = reachSet(grid0, cur.type, cur.rot | 0, cur.x | 0, cur.y);
+    for (var i = 0; i < reach.length; i++) {
+      var r = reach[i];
+      var sim = simPlace(grid0, cur.type, r.rot, r.x, r.y, r.lastRot, r.lastKick);
+      var st = boardStats(sim.grid);
+      if (st.maxH >= MAX_H) continue;
+      roots.push({ grid: sim.grid, q: 0, hold: state.hold || null, plan: r.plan, stats: st, score: digStateScore(st), firstHoles: st.holes });
+    }
+    if (state.canHold && cur) {
+      var held = state.hold || next[0] || null;
+      if (held && held !== cur.type) {
+        var qHold = state.hold ? 0 : 1;
+        for (var rot = 0; rot < 4; rot++) {
+          for (var x = 0; x < COLS; x++) {
+            var y = dropYAt(grid0, held, rot, x);
+            if (y < 0) continue;
+            var simH = simPlace(grid0, held, rot, x, y, false, 0);
+            var stH = boardStats(simH.grid);
+            if (stH.maxH >= MAX_H) continue;
+            /* held 的生成姿态做一遍 fitsSpawn 检查（换牌后从标准生成位出来） */
+            var sp = spawnPose(grid0, held);
+            if (!fits(grid0, held, 0, sp.x, sp.y)) continue;
+            var pathH = (function () {
+              var rs = reachSet(grid0, held, sp.rot, sp.x, sp.y);
+              for (var k = 0; k < rs.length; k++) if (rs[k].rot === rot && rs[k].x === x && rs[k].y === y) return rs[k].plan;
+              return null;
+            })();
+            if (!pathH) continue;
+            roots.push({ grid: simH.grid, q: qHold, hold: cur.type, plan: ["hold"].concat(pathH), stats: stH, score: digStateScore(stH), firstHoles: stH.holes });
+          }
+        }
+      }
+    }
+    if (!roots.length) return null;
+    expands += roots.length;
+    roots.sort(function (a, b) { return a.score - b.score; });
+    var frontier = roots.slice(0, beamW);
+    for (var fi = 0; fi < roots.length; fi++) if (consider(roots[fi].grid, 0, roots[fi].plan, roots[fi].firstHoles)) break;
+
+    /* ---- 深层：从队列里依次取块继续挖；按层数/预算 anytime 加深 ---- */
+    for (var d = 0; d < maxDepth && !solvedPlan && expands < maxExpands; d++) {
+      var layer = [];
+      for (var ld = 0; ld < frontier.length && expands < maxExpands; ld++) {
+        var F = frontier[ld];
+        var piece = next[F.q];
+        if (!piece) continue;
+        var ysp = spawnPose(F.grid, piece);
+        if (!fits(F.grid, piece, ysp.rot, ysp.x, ysp.y)) continue;   /* 顶死 */
+        for (var rot2 = 0; rot2 < 4; rot2++) {
+          for (var x2 = 0; x2 < COLS; x2++) {
+            var y2 = dropYAt(F.grid, piece, rot2, x2);
+            if (y2 < 0) continue;
+            expands++;
+            var sim2 = simPlace(F.grid, piece, rot2, x2, y2, false, 0);
+            var st2 = boardStats(sim2.grid);
+            if (st2.maxH >= MAX_H) continue;
+            var node = { grid: sim2.grid, q: F.q + 1, hold: F.hold, plan: F.plan, stats: st2, score: digStateScore(st2), firstHoles: F.firstHoles };
+            if (st2.holes === 0) { solvedPlan = F.plan; break; }
+            layer.push(node);
+          }
+          if (solvedPlan) break;
+        }
+        if (solvedPlan) break;
+      }
+      if (solvedPlan) break;
+      layer.sort(function (a, b) { return a.score - b.score; });
+      /* 逐层记录「最深一层里最好的根计划」：没挖通时也返回当前预算下最好的那一手 */
+      for (var bj = 0; bj < layer.length && bj < beamW; bj++) consider(layer[bj].grid, d + 1, layer[bj].plan, layer[bj].firstHoles);
+      if (!layer.length) break;
+      frontier = layer.slice(0, beamW);
+    }
+    digLast.used = thinkMs || DIG_THINK_DEFAULT;
+    digLast.depth = maxDepth;
+    digLast.expands = expands;
+    digLast.solved = !!solvedPlan;
+    digLast.firstHoles = solvedPlan ? digLast.firstHoles : bestFirstHoles;
+    return solvedPlan || bestPlan;
+  }
+
   /* ---------------------------------------------------------------- 兜底：直接落生成列 */
   function fallbackPlan() { return ["hard"]; }
 
@@ -457,6 +582,36 @@
       if (!roots.length) return fallbackPlan();
       var best = DEPTH <= 1 ? roots[0] : beamSearch(state, roots);
       if (!best || !best.plan || !best.plan.length) best = roots[0];
+      /* 挖掘救援：普通 2 层评估「没能减少洞」时（DIG 模式），再用挖掘 beam 搜索
+         找一个能真正挖掉洞的当前块动作；预算越大/层数越深（thinkMs → 确定性展开数/层数）。
+         普通评估已经能挖洞时不跑，避免拖慢/拖差正常对局。 */
+      try{
+        var ctxPlan = ctxOf(state.board);
+        if (ctxPlan.mode === "dig" && best && best.first) {
+          var curHoles = ctxPlan.stats.holes;
+          var bestHoles = (best.first.stats && best.first.stats.holes != null) ? best.first.stats.holes : curHoles;
+          var thinkMs = 0;
+          try{
+            thinkMs = (state.thinkMs != null) ? (state.thinkMs | 0)
+              : ((typeof window !== "undefined" && window.__battleBotThinkMs != null) ? (window.__battleBotThinkMs | 0) : DIG_THINK_DEFAULT);
+          }catch(e){ thinkMs = DIG_THINK_DEFAULT; }
+          /* 只在普通 2 层评估连「减少一个洞」都做不到时，才调用挖掘搜索；
+             这样正常对局的选择不变（避免为了挖洞牺牲攻击/堆高），只在卡死局面启用。 */
+          /* 「卡死才挖」：正常评估能消行 / 能减洞时一律走正常路径（攻击优先）；
+             只有「高堆（maxH≥16 或 cover≥10）+ 这一手消不到行 + 也减不了洞」才用挖掘救援。
+             实测放开条件会牺牲攻击/存活（vs CC 0.4008→0.3577），所以默认只救急。 */
+          var stuck = (ctxPlan.stats.maxH >= 16 || ctxPlan.stats.cover >= 10) &&
+                      (!best.first.lines || best.first.lines <= 0);
+          if (thinkMs > 0 && stuck && bestHoles >= curHoles) {
+            var digP = digSearchPlan(state, ctxPlan, thinkMs);
+            if (digP && digP.length) {
+              try{ window.__lastDigInfo = { depth: digLast.depth, expands: digLast.expands, solved: digLast.solved, thinkMs: digLast.used, firstHoles: digLast.firstHoles, curHoles: curHoles, bestHoles: bestHoles }; }catch(e){}
+              /* 只有确实比普通评估少洞（或直接挖到 0）才改用它 */
+              if (digLast.solved || (digLast.firstHoles >= 0 && digLast.firstHoles < bestHoles)) return digP;
+            }
+          }
+        }
+      }catch(e){}
       /* 调试（window.__aiSimpleDebug=1 时记录最近 200 次规划，供浏览器探针核对执行） */
       try {
         if (typeof window !== "undefined" && window.__aiSimpleDebug) {

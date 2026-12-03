@@ -32,6 +32,8 @@
      · 「切不回去」：ccFallback 后 ccOppEnabled=false，而适配器 disabled 后 enable()
        不会再重试。现在切回 Cold Clear 时调用 CCCBot.reEnable()（清禁用/初始化缓存/
        失败计数 → 重新 ensure()），再 start() 重开一局，无需刷新页面。 */
+/* 对战 BOT 挖掘搜索预算（毫秒→确定性预算）。玩家页暂用默认 40ms；导入 BOT 不受影响。 */
+try{ if(window.__battleBotThinkMs == null) window.__battleBotThinkMs = 40; }catch(e){}
 var ccOppEnabled = true;
 var oppStored = null;
 try{ oppStored = localStorage.getItem("lab.botOpp"); }catch(e){}
