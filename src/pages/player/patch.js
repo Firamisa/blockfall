@@ -33,12 +33,11 @@
        不会再重试。现在切回 Cold Clear 时调用 CCCBot.reEnable()（清禁用/初始化缓存/
        失败计数 → 重新 ensure()），再 start() 重开一局，无需刷新页面。 */
 var ccOppEnabled = true;
-var portfolioOpp = false;
 var oppStored = null;
 try{ oppStored = localStorage.getItem("lab.botOpp"); }catch(e){}
 if(oppStored === "builtin") ccOppEnabled = false;
-if(oppStored === "portfolio"){ ccOppEnabled = false; portfolioOpp = true; }
-try{ window.__portfolioBOT = !!portfolioOpp; }catch(e){}
+/* 旧存档里的 "portfolio"（已删除的策略）统一回落到「对战 BOT」 */
+if(oppStored === "portfolio") ccOppEnabled = false;
 var ccInitTried = false;      // 是否已经尝试过初始化（enable → wasm 编译）
 var ccInitError = "";         // 初始化失败原因
 var ccAutoReason = "";        // 自动回退原因（状态栏显示；用户重新选择后清空）
@@ -48,7 +47,7 @@ var ccPieceMode = 0;          // 0 = CC 接管；1 = 本块已回退内置
 var ccPieceQueue = [];        // 本块回退时的内置动作队列（块变化时清空）
 var ccPieceFallbacks = 0;     // 本局累计「本块回退内置」次数（状态栏 / 报告用）
 
-function botDefaultName(){ return ccOppEnabled ? "Cold Clear（默认）" : (portfolioOpp ? "综合 BOT（实验）" : "内置 AI"); }
+function botDefaultName(){ return ccOppEnabled ? "Cold Clear（默认）" : "对战 BOT"; }
 function ccSetText(node, txt){
   if(!node || node.textContent === txt) return;
   node.textContent = txt;
@@ -91,7 +90,7 @@ function syncBotName(){
 }
 function updateOppUi(){
   var sel = el("botOppSel");
-  if(sel) sel.value = ccOppEnabled ? "cc" : (portfolioOpp ? "portfolio" : "builtin");
+  if(sel) sel.value = ccOppEnabled ? "cc" : "builtin";
   syncBotName();
   updateCcState();
 }
@@ -232,6 +231,13 @@ function tickBot(dt){
      本块剩余动作交给内置规划器（ccTick 里的 ccPieceQueue），CC 下一块继续接管；
      只有适配器真正禁用才永久回退（ccTick 返回 false，本拍落到下面的内置路径）。 */
   if(!vsBotImpl && ccOppEnabled){ if(ccTick()) return; }
+  /* 对战 BOT（简单攻击规划器）在主线程同步规划：它不在旧 Worker 源码里（Worker 只有经典规划器），
+     所以这里直接走 DEFAULT_BOT；旧的内置调参规划器只在没有加载简单 BOT 时才会轮到。 */
+  if(!vsBotImpl && !ccOppEnabled && typeof aiASimplePlan === "function"){
+    try{ act = DEFAULT_BOT.next(BotField.toState()); }catch(e){ act = null; }
+    applyBotAction(act);
+    return;
+  }
   /* 内置 BOT 且启用异步：把状态丢给 Worker，等它算完；这期间本拍不动。
      导入的 BOT 仍走原来的同步调用（它们通常很轻，而且接口是逐动作的）。 */
   if(!vsBotImpl && botUseWorker){
@@ -462,11 +468,9 @@ reset = function(){
 function initOppUi(){
   var sel = el("botOppSel");
   if(sel){
-    sel.value = ccOppEnabled ? "cc" : (portfolioOpp ? "portfolio" : "builtin");
+    sel.value = ccOppEnabled ? "cc" : "builtin";
     sel.addEventListener("change", function(){
       var wantCc = sel.value === "cc";
-      portfolioOpp = sel.value === "portfolio";
-      try{ window.__portfolioBOT = !!portfolioOpp; }catch(e){}
       /* 用户显式选择：先清掉自动回退状态 */
       ccAutoReason = ""; ccInitError = "";
       ccPieceKey = ""; ccPieceMode = 0; ccPieceQueue = []; ccPieceFallbacks = 0;

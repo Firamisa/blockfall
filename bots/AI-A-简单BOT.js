@@ -30,10 +30,11 @@
      → 四消 = 4 行攻击 + B2B 1 行 = 5 行攻击；对手送来的垃圾波缺口列天然就是井，
      优先拿它做四消（免费深度）。I 没到位时把 I 存进 HOLD 等井深够了再用。
 
-   三个模式（每块按盘面自动切换）：
+   两个模式（每块按盘面自动切换）：
      ATTACK：没有「被埋的洞」→ 维护井、把底部 4 行（除井列）铺满，攒四消；
-     DIG   ：有被埋的洞 / 堆太高（maxH≥16 或 洞≥3 或 12 行以上且有洞）→ 优先填洞、消行降压；
-     PANIC ：maxH≥17 → 这一手只考虑能消行的落点，一手都消不掉就选落完之后最低的。
+     DIG   ：有被埋的洞 / 堆太高（maxH≥16 或 洞≥3 或 12 行以上且有洞）→ 优先填洞、消行降压。
+   注意：不再有 PANIC「只许消行」模式——纯消行可能反而挖不开洞，高堆统一交给 DIG 评估。
+   单人（六三堆叠）不用本文件：实验室「单人」走经典规划器的 6-3 井位打法。
 
    搜索：
      1) 从生成位 BFS 枚举所有可达的「静止姿态」（left/right/cw/ccw/soft 全部动作，
@@ -51,6 +52,8 @@
    依赖（引擎全局，页面和 Worker 沙箱里都有）：
      TOT, COLS, BUF, SPAWN_UP, SHAPES, occupied, kickTable, attackLines, sfxComboAttack
    对外：window.aiASimplePlan(state) → 动作数组（末尾一定是 "hard"）
+   搜索：BFS 会枚举「软降 + 横移/旋转进入屋檐/凹槽」的可达软降落点（不只出生列硬降 ghost），
+   每个可达静止落位都会作为候选；能硬降到底的落点仍优先给最短计划。
    ============================================================================ */
 (function () {
   "use strict";
@@ -61,7 +64,6 @@
   var EXPAND2 = 24;       /* 第 2 层最多展开根层前 N 个候选（控耗时） */
   var W_ATK = 100;        /* 每 1 行攻击 */
   var W_HOLE = 48;        /* 对局模式每个洞格的罚分（2026-12-03 离线调参：72→48，见 docs/bot-opt-20261203.md） */
-  var W_HOLE_SOLO = 72;   /* 单人模式保持 72（单人 3 层搜索按原值调过；两条模式分开，避免互相拖累） */
   var W_COVER = 2;        /* 每层覆盖（洞被埋深度合计） */
   var W_RUN = 16;         /* 「只缺井列」的连续行数（上限 4）每行 */
   var W_FILL = 12;        /* 底部 4 行（除井列）每填 1 格 */
@@ -79,7 +81,6 @@
   var DIG_HOLES = 3;      /* 洞 ≥ 这个数切 DIG */
   var DIG_HIGH_H = 12;
   var DIG_HIGH_HOLES = 2;
-  var PANIC_H = 17;       /* maxH ≥ 这个数只考虑能消行的一手 */
   var HOLD_PENALTY = 6;
 
   /* ---------------------------------------------------------------- 几何 */
@@ -213,7 +214,6 @@
   }
 
   /* ---------------------------------------------------------------- 井列 / 模式 */
-  var AI_SOLO = false;   /* 本次规划是否为单人模式（state.vs === false），由 aiASimplePlan 设置 */
   function ctxOf(grid) {
     var stats = boardStats(grid);
     var runs = new Array(COLS);
@@ -339,26 +339,17 @@
   /* 单人：抑制「第二口 I-only 凹槽」（排除井列、左右分计；深度 >= 2 才算债）。
      实测（n=600 seeds1-6）：I-only 平均区域数 1.21 → 0.17，四消/攻击不降；
      对局模式不吃这个罚分（垃圾波天然带凹槽，罚了反而掉攻击 0.345→0.293，见 report §4.6）。 */
-  var SOLO_I_ONLY_REG = 500;       /* 已有 I-only 凹槽（列）的每个罚分 */
-  var SOLO_I_ONLY_REG_NEW = 5000;  /* 本次落子新增 I-only 凹槽（列）的每个罚分 */
-  var SOLO_I_ONLY_MIN_DEP = 2;     /* 凹槽深度 >= 2 才算「只有 I 能填」的债 */
 
   /* ---------------------------------------------------------------- 局面评分（不含攻击） */
   function scoreBoard(ctx, gridAfter, stAfter, info) {
     var s = 0;
-    s -= stAfter.holes * (AI_SOLO ? W_HOLE_SOLO : W_HOLE);
+    s -= stAfter.holes * W_HOLE;
     s -= stAfter.cover * W_COVER;
     s -= stAfter.bump * W_BUMP;
     if (stAfter.maxH > DANGER_H) s -= (stAfter.maxH - DANGER_H) * W_DEAD_H;
     if (stAfter.maxH >= HIGH_DANGER_H) s -= (stAfter.maxH - HIGH_DANGER_H + 1) * W_HIGH_RISK;
     if (stAfter.maxH >= MAX_H) s -= 200000;
     if (ctx.mode === "dig") return s + info.lines * W_DIG_LINE;
-    if (AI_SOLO) {
-      var ioA = iOnlyFromHeights(stAfter.h, ctx.well, SOLO_I_ONLY_MIN_DEP);
-      var ioB = iOnlyFromHeights(ctx.stats.h, ctx.well, SOLO_I_ONLY_MIN_DEP);
-      s -= ioA.regions * SOLO_I_ONLY_REG;
-      if (ioA.regions > ioB.regions) s -= (ioA.regions - ioB.regions) * SOLO_I_ONLY_REG_NEW;
-    }
     var W = ctx.well;
     var occWell = false;
     for (var i = 0; i < info.cells.length; i++) if (info.cells[i][0] === W) { occWell = true; break; }
@@ -378,15 +369,6 @@
     var roots = [];
     var curStart = { rot: state.cur.rot | 0, x: state.cur.x | 0, y: state.cur.y };
     var cands = candidates(grid, state.cur.type, b2b, combo, garbage, ctx, curStart);
-    /* PANIC：高堆时只考虑能消行的一手；一手都消不掉就选落完最低的
-       单人提前到 15 行（单人数据：顶死 1/6、且死亡从 237 块推迟到 594 块） */
-    var panicH = AI_SOLO ? 15 : PANIC_H;
-    if (ctx.stats.maxH >= panicH) {
-      var clears = [];
-      for (var i = 0; i < cands.length; i++) if (cands[i].lines > 0) clears.push(cands[i]);
-      if (clears.length) cands = clears;
-      else cands = cands.slice(0, 8).sort(function (a, b) { return a.stats.maxH - b.stats.maxH; });
-    }
     for (var r0 = 0; r0 < cands.length && r0 < 64; r0++) {
       var c = cands[r0];
       roots.push({
@@ -422,11 +404,9 @@
 
   /* ---------------------------------------------------------------- beam 搜索（当前块 + 下 1 块） */
   function beamSearch(state, roots) {
-    /* 单人没有对手压力，可以多算一层、多留节点：3 层搜索 + 更宽 beam 能把
-       「等 I 期间乱堆山」的坑提前避开（单人死亡率 4/6 → 1/6）。 */
-    var depth = AI_SOLO ? 3 : DEPTH;
-    var beam = AI_SOLO ? 16 : BEAM;
-    var expand2 = AI_SOLO ? 40 : EXPAND2;
+    var depth = DEPTH;
+    var beam = BEAM;
+    var expand2 = EXPAND2;
     if (depth <= 1) return roots[0];
     var garbage = state.garbage | 0;
     var layer = [];
@@ -493,9 +473,6 @@
   /* ---------------------------------------------------------------- 对外入口 */
   function aiASimplePlan(state) {
     if (!state || !state.cur || !state.board) return fallbackPlan();
-    /* 单人模式（实验室「单人」勾选时页面给 state.vs=false）：
-       同一套策略，只把搜索加深（beamSearch 里 3 层 + beam16）并更早进 PANIC（rootsOf 里 15 行）。 */
-    AI_SOLO = (state.vs === false);
     try {
       var roots = rootsOf(state);
       if (!roots.length) return fallbackPlan();

@@ -117,11 +117,8 @@
          缺了它，「打完四消 → stack 整理 6 块」在异步路径永远不触发（同步路径读页面 vsStats，正常）。 */
       quads: (vsStats.P.clear && vsStats.P.clear[4]) | 0,
       quadsOpp: (vsStats.B.clear && vsStats.B.clear[4]) | 0,
-      /* Backfire 测试台：让规划器把「这一手自己打出的攻击」算成待受垃圾 */
-      backfire: !!(window.__backfire || window.__nuke),
-      /* 综合 BOT：每步比较通用/Backfire/VS 预设（实验室 AI-A） */
-      portfolio: !!window.__portfolioBOT,
-      /* 非单人时 AI-A 处于对战语义：让规划器走 VS 预设而不是通用生存预设 */
+      /* Nuke 测试台：攻击直接变自己的垃圾（规划器按 backfire 自伤口径评估） */
+      backfire: !!window.__nuke,
       vs: !labSolo,
       /* 对手（右侧「基准」）的信息：和屏幕右边看到的一致 */
       opp: (function(){
@@ -234,14 +231,11 @@
         if(actA) applyAct(actA);
         return;
       }
-      /* 简单攻击 BOT（新 AI-A，默认）：一井四消策略，见 src/shared/ai-a-simple.js。
-         同步规划（每块一次）；关掉这个开关就走原来的内置调参规划路径。
-         单人/对局都由这一个规划器处理：
-           · 对局（state.vs=true）：2 层 beam，攻击优先；
-           · 单人（state.vs=false）：内部切到 3 层 beam + 更宽搜索，专心把单井四消节奏堆稳。 */
+      /* AI-A = 「对战 BOT」：简单攻击规划器（一井四消，见 src/shared/ai-a-simple.js）。
+         只在【对局】生效；实验室「单人」勾选后走经典规划器的 6-3 堆叠路径（下面 else 分支）。 */
       var __simplePst = null;
       try{
-        if(window.__aiSimpleBOT !== false && typeof aiASimplePlan === "function") __simplePst = playerState();
+        if(!labSolo && typeof aiASimplePlan === "function") __simplePst = playerState();
       }catch(e){ __simplePst = null; }
       if(__simplePst){
         try{ plan = aiASimplePlan(__simplePst) || ["hard"]; }catch(e){ plan = ["hard"]; }
@@ -260,7 +254,7 @@
           window.__lastPlanCopy = lastPlanCopy.slice();
           window.__lastChoice = { simple: true, solo: (__simplePst.vs === false), plan: plan.slice(0, 6) };
         }catch(e){}
-        labLogPlan((__simplePst.vs === false) ? "simple-solo" : "simple", lastPlanCopy);
+        labLogPlan("battle", lastPlanCopy);
         previewA = null;
       } else {
       /* 异步规划：交给 Worker，算完再回来设 plan；等待期间这一拍什么都不做 */
@@ -745,16 +739,13 @@
       card.className = "card lab-side-card";
       card.id = "labCard";
       card.innerHTML =
-        '<h3>AI-A · 设置</h3>' +
+        '<h3>对战 BOT · 设置</h3>' +
         '<table class="lab-tbl">' +
           '<tr><th></th><th>AI-A</th><th>基准</th></tr>' +
           '<tr><td>攻/块</td><td id="labAEff">0.00</td><td id="labBEff">0.00</td></tr>' +
           '<tr><td>落块</td><td id="labAPcs">0</td><td id="labBPcs">0</td></tr>' +
         '</table>' +
-        '<div class="lab-step lab-imp-row">' +
-          '<label title="新的简单攻击 AI-A：一井四消 + 垃圾波四消 + 搜索加深（实现见 src/shared/ai-a-simple.js）。取消勾选则回到原来的内置调参规划器"><input type="checkbox" id="labSimpleBOT" checked> 简单攻击 BOT（新）</label>' +
-          '<label title="综合预设：每一步比较 通用 / Backfire / VS 三套规划，取统一评估最好的一手"><input type="checkbox" id="labPortfolio"> 综合 BOT</label>' +
-        '</div>' +
+        '<div class="lab-step lab-note">对战 BOT（一井四消，src/shared/ai-a-simple.js）；勾选「单人」改用经典 6-3 堆叠。</div>' +
         '<div class="lab-step lab-imp-row">' +
           '<label><input type="checkbox" id="labAsync" checked> 异步规划</label>' +
           '<span id="labAsyncState">—</span>' +
@@ -773,11 +764,10 @@
             '<button type="button" id="labStepBtn">放一块</button>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label><input type="checkbox" id="labSolo"> 单人</label>' +
+            '<label title="单人练习：使用经典规划器的 6-3 堆叠（井在第 6 列），不是对战 BOT"><input type="checkbox" id="labSolo"> 单人（6-3 堆叠）</label>' +
             '<label><input type="checkbox" id="labSameSeq"> 同序列</label>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label title="打出的攻击进入自己的攻击条（正常对局队列语义：先抵消自己的待受攻击，剩余压回攻击条）"><input type="checkbox" id="labBackfire"> Backfire</label>' +
             '<label title="Nuke：打出的攻击直接变成自己的垃圾（下一块出场前按 cap 抬起，不进攻击条队列）"><input type="checkbox" id="labNuke"> Nuke</label>' +
           '</div>' +
           '<div class="lab-note" id="labNote">AI-A 调优 · 基准（玩家页 BOT）</div>' +
@@ -792,9 +782,9 @@
       cardB.className = "card lab-side-card";
       cardB.id = "labCardB";
       cardB.innerHTML =
-        '<h3>基准 · 设置</h3>' +
+        '<h3>对手 · 设置</h3>' +
         '<div class="lab-step">' +
-          '<label>对手 AI <select id="labOppSel"><option value="base">原基准</option><option value="cc">Cold Clear</option></select></label>' +
+          '<label>对手 AI <select id="labOppSel"><option value="base">对战 BOT（镜像）</option><option value="cc">Cold Clear</option></select></label>' +
         '</div>' +
         '<div class="lab-step"><span id="labCcState">—</span></div>' +
         '<details class="lab-adv"><summary>导入 / 导出 基准</summary>' +
@@ -925,7 +915,7 @@
   function setSolo(on){
     labSolo = !!on;
     /* Backfire / Nuke 模式下单人也要真的吃垃圾（攻击打回自己 / 直接变垃圾），不能把吃垃圾关掉 */
-    var noGarbage = labSolo && !window.__backfire && !window.__nuke;
+    var noGarbage = labSolo && !window.__nuke;
     if(noGarbage){
       if(!origTakeGarbage){
         origTakeGarbage = playerTakeGarbage;
@@ -984,47 +974,15 @@
        ⚠ 默认关：只有 URL 带 `#backfire=1`（引擎启动时读 hash）才默认勾上。
        以前这里会从 localStorage("lab.backfire") 恢复上次的选择 —— 结果是「打开页面」
        经常直接就是开着的，容易把带 Backfire 的一局当成基准。现在不再恢复、也不再写。 */
-    var bfCb = el_("labBackfire");
     var nkCb = el_("labNuke");
-    if(nkCb && window.__nuke) window.__backfire = false;   // 互斥：Nuke 优先（#nuke=1 同时覆盖 #backfire=1）
-    if(bfCb){
-      window.__backfire = !!window.__backfire;     // 只认 hash
-      bfCb.checked = window.__backfire;
-      bfCb.onchange = function(){
-        window.__backfire = !!bfCb.checked;
-        if(window.__backfire){ window.__nuke = false; if(nkCb) nkCb.checked = false; }   // 互斥
-        setSolo(solo ? !!solo.checked : false);   // 重新决定是否真的吃垃圾
-        try{ start(); }catch(e){}
-      };
-    }
-    /* Nuke：攻击直接变垃圾（不经过攻击条的抵消 / 吃下队列）。与 Backfire 互斥。 */
+    if(nkCb && window.__nuke) window.__backfire = false;
+    /* Nuke：攻击直接变垃圾（不经过攻击条的抵消 / 吃下队列）。 */
     if(nkCb){
       nkCb.checked = !!window.__nuke;
-      if(nkCb.checked && bfCb){ bfCb.checked = false; window.__backfire = false; }
       nkCb.onchange = function(){
         window.__nuke = !!nkCb.checked;
-        if(window.__nuke){ window.__backfire = false; if(bfCb) bfCb.checked = false; }   // 互斥
+        if(window.__nuke) window.__backfire = false;
         setSolo(solo ? !!solo.checked : false);
-        try{ start(); }catch(e){}
-      };
-    }
-    /* 综合 BOT（portfolio）：AI-A 每步比较通用 / Backfire / VS 预设 */
-    var pfCb = el_("labPortfolio");
-    if(pfCb){
-      window.__portfolioBOT = !!window.__portfolioBOT;
-      pfCb.checked = window.__portfolioBOT;
-      pfCb.onchange = function(){
-        window.__portfolioBOT = !!pfCb.checked;
-        try{ start(); }catch(e){}
-      };
-    }
-    /* 简单攻击 BOT（新 AI-A，默认开）：关掉回退到原来的内置调参规划器 / 综合 BOT */
-    var simpleCb = el_("labSimpleBOT");
-    if(simpleCb){
-      simpleCb.checked = (window.__aiSimpleBOT !== false);
-      simpleCb.onchange = function(){
-        window.__aiSimpleBOT = !!simpleCb.checked;
-        plan = []; previewA = null;
         try{ start(); }catch(e){}
       };
     }

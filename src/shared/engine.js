@@ -99,7 +99,7 @@ const ACTIONS = [
   ["undo","撤销","练习模式：撤回上一次落块（Ctrl+Z）"],
   ["redo","重做","练习模式：恢复被撤销的落块（Ctrl+Y）"]
 ];
-const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dasCarry:"carry", dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
+const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
 
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
@@ -234,8 +234,8 @@ try{
 function overflowViewOn(){ return tune.overflowView !== false; }
 function overflowReserveOn(){ return overflowViewOn() && tune.overflowReserve === true; }
 let held = {
-  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false },
-  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false },
+  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
+  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
   active:null, soft:false
 };
 /* 横移计时用「真实按键时刻」，不用每帧累加：
@@ -259,6 +259,17 @@ function updateHeldClock(){
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
+    /* DCD：跨块接续延迟窗口内，DAS 充能冻结在接续瞬间的进度，
+       窗口结束后从同一进度继续，不把窗口时间算进按住时长。 */
+    if(st.dcdUntil){
+      if(now < st.dcdUntil){
+        st.t = st.dcdT;
+        st.charged = st.t >= st.next;
+        continue;
+      }
+      st.downAt = now - st.dcdT;
+      st.dcdUntil = 0;
+    }
     const heldMs = now - st.downAt;
     st.t = heldMs > 0 ? heldMs : 0;
     if(st.t >= st.next) st.charged = true;
@@ -350,6 +361,7 @@ function pressShift(side, evTs){
   const st = held[side];
   st.down = true; st.downAt = at; st.t = Math.max(0, gameNow() - at);
   st.next = tune.das; st.blocked = false; st.charged = false;
+  st.dcdUntil = 0; st.dcdT = 0;
   held.active = side;
   // 场上没有方块（消行 / 出块窗口里按下的）：这一下按键的 1 格留到出块时补
   st.pending = !cur;
@@ -364,6 +376,7 @@ function releaseShift(side, evTs){
   const heldMs = Math.max(0, upEv - st.downAt);
   inLogUpAt[side] = upNow;      // 记录“松开被处理”的时刻，供 !!JUMP 判断同帧松开
   st.down = false; st.pending = false;
+  st.dcdUntil = 0; st.dcdT = 0;
   inLogEnsureT0();
   ilog("KEY↑", side + " 松开 按住" + heldMs.toFixed(1) + "ms" + inEvText(upEv, upNow - upEv) + " " + inHeldText());
   if(held.active !== side) return;
@@ -374,17 +387,20 @@ function releaseShift(side, evTs){
    已充满就按 ARR 续移（出块前蓄 DAS：ARR=0 时一出场贴墙），没充满就接着蓄剩下的部分。
    只有「松开再按」才会在 pressShift 里把 t 清回 0。 */
 function rearmShift(){
+  const now = gameNow();
+  const dcd = Math.max(0, Number(tune.dcd) || 0);
   let any = null;
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
     any = k;
-    if(tune.dasCarry === "reset"){
-      /* 每块重置手感：把这块当成一次「刚按下」——计时从现在开始，先补 1 格即时位移，
-         然后重新蓄满 DAS。按住不放时，每个新块都要重新等一个 DAS。 */
-      st.downAt = gameNow(); st.t = 0; st.next = tune.das;
-      st.blocked = false; st.charged = false; st.pending = true;
-      continue;
+    /* DCD 只作用于「跨块时已经按住」的方向：出块窗口里刚按下的键（pending）
+       仍按新按下处理，不冻结它的 DAS。 */
+    if(dcd > 0 && !st.pending){
+      st.dcdUntil = now + dcd;
+      st.dcdT = st.t;
+    } else {
+      st.dcdUntil = 0; st.dcdT = 0;
     }
     if(st.blocked || st.charged || st.t >= st.next){ st.blocked = false; st.next = st.t; }
   }
@@ -419,7 +435,7 @@ function releaseWallBlock(){
 function clearInputState(){
   for(const k of ["L","R"]){
     const st = held[k];
-    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false;
+    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false; st.dcdUntil = 0; st.dcdT = 0;
   }
   held.active = null; held.soft = false;
   keyPhys = {}; downActs = {}; clearPreInput();
@@ -1564,6 +1580,7 @@ function loop(ts){
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
+    if(st.dcdUntil && gameNow() < st.dcdUntil) continue; // 跨块接续延迟：窗口内不移动、不续 ARR
     let guard = 0;
     while(held.active === k && !st.blocked && !forceLock && st.t >= st.next && guard++ < 30){
       if(!tryMove(k === "L" ? -1 : 1, 0)){ st.blocked = true; break; }
@@ -3895,11 +3912,18 @@ function botWarmClient(c){
 }
 let vsBotPlan = [];
 let vsBotImpl = null;
+/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
+   没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
 const DEFAULT_BOT = {
-  name: "内置 AI",
+  name: "对战 BOT",
   next: function(state){
     if(!state.cur) return null;
-    if(!vsBotPlan.length) vsBotPlan = botPlanActions(state);
+    if(!vsBotPlan.length){
+      try{
+        if(typeof aiASimplePlan === "function") vsBotPlan = aiASimplePlan(state) || ["hard"];
+        else vsBotPlan = botPlanActions(state) || ["hard"];
+      }catch(e){ vsBotPlan = ["hard"]; }
+    }
     return vsBotPlan.shift() || null;
   }
 };
@@ -5411,7 +5435,7 @@ function getInputLog(){
   out.push("方块狂潮 · 人机对战 输入 / 走位日志");
   out.push("时间: " + new Date().toLocaleString());
   out.push("参数: DAS " + tune.das + "ms | ARR " + tune.arr + "ms | SDF " + tune.sdf + "ms | 出现延迟 " + tune.spawnWait + "ms | 锁定 " + tune.lock + "ms / 重置 " + tune.resets + " 次");
-  out.push("横移手感: 计时=精确(按键时刻) | 跨块=" + (tune.dasCarry === "reset" ? "每块重置" : "接续"));
+  out.push("横移手感: 计时=精确(按键时刻) | 跨块接续延迟 DCD=" + (Math.max(0, Number(tune.dcd) || 0)) + "ms");
   out.push("键位: ← " + keys.left + " | → " + keys.right + " | 硬降 " + keys.hard + " | 暂存 " + keys.hold + " | 软降 " + keys.soft);
   out.push("当前: 模式 " + tune.mode + " | 落块 " + pieces + " | cur " + inCurText() + " | " + inHeldText());
   out.push("      spawnWait=" + (spawnWait === null ? "-" : spawnWait) + " clearing=" + (clearing ? "Y" : "n") + " paused=" + paused + " over=" + over);
@@ -6609,7 +6633,8 @@ function syncTuneUI(){
   el("inDas").value = tune.das; el("outDas").textContent = tune.das + "ms";
   el("inArr").value = tune.arr; el("outArr").textContent = tune.arr === 0 ? "0（即至）" : tune.arr + "ms";
   el("inSdf").value = tune.sdf; el("outSdf").textContent = tune.sdf === 0 ? "0（即落）" : tune.sdf + "ms";
-  el("inDasCarry").value = tune.dasCarry === "reset" ? "reset" : "carry";
+  const dcdVal = Math.max(0, Number(tune.dcd) || 0);
+  el("inDcd").value = dcdVal; el("outDcd").textContent = dcdVal === 0 ? "0（关闭）" : dcdVal + "ms";
     el("inLock").value = tune.lock;
   el("outLock").textContent = lockText();
   el("inReset").value = tune.resets; el("outReset").textContent = practiceMode() ? "∞（练习模式）" : (tune.resets + " 次");
@@ -6684,7 +6709,7 @@ function syncTuneUI(){
   range("inDas","das", function(v){ return v + "ms"; });
   range("inArr","arr", function(v){ return v === 0 ? "0（即至）" : v + "ms"; });
   range("inSdf","sdf", function(v){ return v === 0 ? "0（即落）" : v + "ms"; });
-  selTune("inDasCarry", "dasCarry");
+  range("inDcd","dcd", function(v){ return v === 0 ? "0（关闭）" : v + "ms"; });
     range("inLock","lock", function(v){ return v + "ms"; });
   range("inReset","resets", function(v){ return v + " 次"; });
   range("inSpawn","spawnWait", function(v){ return v + "ms"; });

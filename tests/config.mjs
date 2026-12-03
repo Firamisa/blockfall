@@ -43,6 +43,14 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "softland",
+    sim: "node",
+    title: "对战 BOT 搜索支持软降落点（屋檐下 tuck）",
+    args: ["tests/soft-landing.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
     id: "syntax",
     sim: "build",
     title: "三页构建语法检查",

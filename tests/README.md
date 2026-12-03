@@ -22,12 +22,13 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 |---|---|---|---|---|
 | bundle | `src/shared/bot/` manifest/模块完整性 | ✓ | ✓ | ✓ |
 | exports | `bots/` 与源码一致 + 沙箱里真能加载 | ✓ | ✓ | ✓ |
+| softland | 对战 BOT 搜索支持软降落点（屋檐下 tuck 回归） | ✓ | ✓ | ✓ |
 | syntax | 三页构建语法检查（`tools/build.mjs --check`） | ✓ | ✓ | ✓ |
 | solo | 旧规划器单人（`tools/sim/lab-sim.mjs`，well/dig/sequence） | 3×150 | 5×200 | 5×200 |
-| vs | 旧规划器对战预设（[VS] `botVsPlan`） | 1×40 | 2×80 | 2×80 |
+| vs | **历史/内部**：旧规划器对战预设（已无 UI 入口，保留回归） | 1×40 | 2×80 | 2×80 |
 | simple | 简单 BOT 同门对打（`ai-a-simple.js`） | 1×40 | 2×80 | 2×80 |
-| backfire | 反噬预设（BF2/BF3/BF4/BFI/BFK） | — | 2×100 | 2×100 |
-| portfolio | 综合预设 | — | 1×50 | 1×50 |
+| backfire | **历史/内部**：反噬预设（Nuke/挖掘兜底仍用其评分） | — | 2×100 | 2×100 |
+| portfolio | **历史/内部**：综合预设（已无 UI 入口） | — | 1×50 | 1×50 |
 | share | `--share` 构建 dist/ | — | — | ✓ |
 | browser | 真实 Chrome：实验室页 Worker 起来 + 对局推进 + 玩家页可加载 | — | — | ✓ |
 

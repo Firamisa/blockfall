@@ -126,8 +126,8 @@
         <label class="bot-imp"><input type="file" id="botFile" accept=".js,text/javascript">导入 BOT</label>
         <button type="button" id="botReset">还原</button>
       </div>
-      <div class="bot-imp-name" id="botName">内置 AI</div>
-      <div class="bot-imp-row"><span>对手 AI</span><select id="botOppSel"><option value="cc">Cold Clear（默认）</option><option value="builtin">内置 AI</option><option value="portfolio">综合 BOT（实验）</option></select><span id="botCcState"></span></div>
+      <div class="bot-imp-name" id="botName">对战 BOT</div>
+      <div class="bot-imp-row"><span>对手 AI</span><select id="botOppSel"><option value="cc">Cold Clear（默认）</option><option value="builtin">对战 BOT（内置）</option></select><span id="botCcState"></span></div>
       <div class="bot-imp-name" id="botAsync">规划：—</div>
       <label class="bot-imp-row" style="cursor:pointer"><input type="checkbox" id="botSameSeq"><span>同序列</span></label>
       <label class="bot-imp-row" style="cursor:pointer"><input type="checkbox" id="botAsyncCb"><span>异步规划</span></label>
@@ -201,8 +201,9 @@
         </div>
         
         <div class="field">
-          <label>跨块蓄力<i>接续：按住不放，新块出场直接接着跑（可预蓄 DAS）；每块重置：新块出场先走 1 格，再重新蓄满 DAS</i></label>
-          <select id="inDasCarry" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="carry">接续（跨块）</option><option value="reset">每块重置</option></select>
+          <label>跨块接续延迟（DAS Cut Delay, DCD）<i>跨块时保持按住方向键，新块出场后的这段时间内暂停 DAS 充能，窗口结束再从原进度继续；0 = 关闭（保持原接续手感）</i></label>
+          <input type="range" id="inDcd" min="0" max="200" step="5">
+          <output id="outDcd"></output>
         </div>
         <div class="field">
           <label>Lock Delay · 锁定延迟<i>19 级前直接用此值；20 级起取此值与高阶锁定表的较小值（M1 对应 20 级、M21 对应 40 级）</i></label>
