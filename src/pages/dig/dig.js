@@ -337,8 +337,9 @@
     if(botSt){
       if(DIG.botBusy) botSt.textContent = "BOT 计算中…";
       else if(DIG.bot) botSt.textContent = DIG.bot.solved
-        ? ("BOT：解开 · 用块 " + DIG.bot.used + (DIG.bot.strategy ? "（" + DIG.bot.strategy + "）" : ""))
-        : ("BOT：未解开（" + (DIG.bot.reason || "?") + "，用块 " + DIG.bot.used + "）");
+        ? ("BOT：解开 · 用块 " + DIG.bot.used + (DIG.bot.strategy ? "（" + DIG.bot.strategy + "）" : "") +
+           (DIG.bot.expands != null ? " · 展开 " + DIG.bot.expands : ""))
+        : ("BOT：未解开（" + (DIG.bot.reason || "?") + "，用块 " + DIG.bot.used + (DIG.bot.strategy ? "，" + DIG.bot.strategy : "") + "）");
       else botSt.textContent = "BOT：未试做";
     }
   }
@@ -506,8 +507,13 @@
     var queue = p.queue.slice();
     var beamW = Math.max(20, Math.min(800, opt.beam || 320));
     var maxPieces = Math.max(1, Math.min(24, opt.maxPieces || 20));
-    var timeLimit = opt.timeLimit || 3500;
+    /* 确定性预算：按「展开的状态数」限制，而不是墙钟时间 ——
+       同一个题面 + 同一组参数在任何机器/负载下都得到同样的结果。
+       timeLimit 只作为极端情况的保险（设得很大，正常不会触发）。 */
+    var maxExpands = Math.max(1000, Math.min(2000000, opt.maxExpands || 12000));
+    var hardTimeLimit = opt.timeLimit || 8000;
     var t0 = performance.now();
+    var expands = 0, hitBudget = false;
     var initBoard = cloneBoardSimple(p.board);
     function garbageRows(bd){
       var n = 0;
@@ -530,12 +536,26 @@
       return h * 1000 + g * 40 + b.maxH * 8 + b.bump * 2;
     }
     function signature(st){
-      return st.board.map(function(row){ return row.map(function(v){ return v || "."; }).join(""); }).join("/") +
-        "|" + st.qi + "|" + (st.hold || "-") + "|" + st.piece + "|" + (st.canHold ? 1 : 0);
+      /* 便宜的状态指纹：对盘面逐格做 FNV-1a（400 格），比拼 400 字符串快好几倍；
+         再混合队列/持有/当前块/能否换牌。碰撞概率极低（2^32 空间 + 这里只有几万状态）。 */
+      var h = 0x811c9dc5;
+      var bd = st.board;
+      for(var r=0;r<TOT;r++){
+        var row = bd[r];
+        for(var c=0;c<COLS;c++){
+          var v = row[c];
+          h ^= v ? ((v === "G" ? 71 : (v.charCodeAt ? v.charCodeAt(0) : 65)) + 1) : 0;
+          h = (h * 0x01000193) >>> 0;
+        }
+      }
+      var extra = (st.qi | 0) + "|" + (st.hold || "-") + "|" + st.piece + "|" + (st.canHold ? 1 : 0);
+      for(var i=0;i<extra.length;i++){ h ^= extra.charCodeAt(i); h = (h * 0x01000193) >>> 0; }
+      return h >>> 0;
     }
     function addState(list, st){
       if(st.topout) return false;
-      if(countHoles(st.board) === 0){ st.solved = true; return true; }
+      var h = (st.holes !== undefined) ? st.holes : countHoles(st.board);
+      if(h === 0){ st.solved = true; return true; }
       list.push(st);
       return false;
     }
@@ -547,6 +567,9 @@
       var next = [], seen = {};
       for(var fi=0; fi<frontier.length && !solved; fi++){
         var st = frontier[fi];
+        if(expands >= maxExpands){ hitBudget = true; break; }
+        if(performance.now() - t0 > hardTimeLimit){ hitBudget = true; break; }
+        expands++;
         var variants = [];
         /* 直接使用当前块 */
         variants.push({ piece: st.piece, hold: st.hold, qi: st.qi, holdUsed: false });
@@ -567,16 +590,17 @@
               var step = simpleApply(st.board, vr.piece, rot, x, y);
               if(!step) continue;
               var act = { type: vr.piece, rot: rot, x: x, y: y, lines: step.lines, hold: st.hold || null, holdUsed: !!vr.holdUsed };
-              act.holes = countHoles(step.board);
+              var childHoles = countHoles(step.board);
+              act.holes = childHoles;
               var nq = vr.qi;
               var nextPiece = queue[nq];
               var child = {
                 board: step.board, qi: nq + 1, hold: vr.hold, piece: nextPiece || null,
-                canHold: true, used: st.used + 1, actions: st.actions.concat([act]), topout: !!step.topout
+                canHold: true, used: st.used + 1, actions: st.actions.concat([act]), topout: !!step.topout, holes: childHoles
               };
               if(step.topout) continue;
-              if(countHoles(child.board) === 0){
-                solved = { solved:true, used: child.used, records: child.actions, reason:"", finalBoard: child.board };
+              if(childHoles === 0){
+                solved = { solved:true, used: child.used, records: child.actions, reason:"", finalBoard: child.board, expands: expands };
                 break;
               }
               if(child.used >= maxDepth) continue;
@@ -588,33 +612,40 @@
             }
           }
         }
-        if(performance.now() - t0 > timeLimit) break;
       }
       if(solved) break;
       next.sort(function(a,b){ return (a.score|0) - (b.score|0); });
       if(next.length > beamW) next = next.slice(0, beamW);
       frontier = next;
-      if(performance.now() - t0 > timeLimit) break;
+      if(hitBudget) break;
     }
     if(solved) return solved;
-    return { solved:false, used:maxDepth, reason:"search-limit", records:[] };
+    return { solved:false, used:maxDepth, reason: hitBudget ? "search-budget" : "search-limit", records:[], expands:expands, hitBudget:hitBudget };
   }
 
 
   function digBotBestAttemptSync(p, opts){
     /* 先尝试“最少块数”beam 搜索；搜索失败再退回 Backfire 预设（保证 BOT 仍能给出结果）。
-       opts.fast：批量评估时缩短搜索时间，单次“让 BOT 试做”用完整搜索。 */
+       opts.fast：批量评估用更小的确定性预算（结果稳定但可能不是最少）；
+       单次「让 BOT 试做」用完整预算。两者都不是墙钟时间，同参数结果可复现。 */
     var fast = !!(opts && opts.fast);
     var s = null;
-    try{ s = digBotSolveSync(p, { beam: fast ? 160 : 220, maxPieces: fast ? 16 : 18, timeLimit: fast ? 900 : 1800 }); }catch(e){ s = null; }
+    try{
+      s = digBotSolveSync(p, fast
+        ? { beam: 220, maxPieces: 18, maxExpands: 2500, timeLimit: 2500 }
+        : { beam: 220, maxPieces: 20, maxExpands: 12000, timeLimit: 6000 });
+    }catch(e){ s = null; }
     if(s && s.solved && s.used > 0){
       var lines = 0;
       for(var i=0;i<s.records.length;i++) lines += (s.records[i].lines | 0);
-      return { solved:true, used:s.used, records:s.records, reason:"", where:s.used, lines:lines, finalBoard:s.finalBoard, strategy:"挖掘搜索" };
+      return { solved:true, used:s.used, records:s.records, reason:"", where:s.used, lines:lines, finalBoard:s.finalBoard, strategy:"挖掘搜索", expands:s.expands, budgetUsed:fast ? "fast" : "full" };
     }
     try{
       var b = digBotAttemptSync(p);
-      if(b) b.strategy = "Backfire";
+      if(b){
+        b.strategy = "Backfire（回退：挖掘搜索未在预算内解开）";
+        b.searched = s || null;
+      }
       return b;
     }catch(e){ return null; }
   }
@@ -807,7 +838,9 @@
       if(viewBtn) viewBtn.classList.toggle("hide", !(DIG.bot && DIG.bot.records && DIG.bot.records.length));
       if(DIG.bot && DIG.bot.records && DIG.bot.records.length) digBotViewOpen(true);
       try{
-        toast(DIG.bot.solved ? ("BOT 搜索解开 · 用块 " + DIG.bot.used) : ("BOT 未解开（" + DIG.bot.reason + "）"), false);
+        toast(DIG.bot.solved
+          ? ("BOT 解开 · 用块 " + DIG.bot.used + (DIG.bot.strategy ? "（" + DIG.bot.strategy + "）" : ""))
+          : ("BOT 未解开（" + (DIG.bot.reason || "?") + (DIG.bot.strategy ? " · " + DIG.bot.strategy : "") + "）"), false);
       }catch(e){}
     }, 0);
   }

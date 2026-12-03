@@ -56,3 +56,24 @@ let p2 = null;
 try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r2.out); if (m) p2 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
 if (r2.code !== 0 || !p2 || !p2.ok || !p2.bot) { console.error("FAIL 玩家页加载异常：" + (r2.out.slice(-600))); process.exit(1); }
 console.log("PASS 玩家页：start()/botPlanActions 可用");
+
+/* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题）
+   ----------------------------------------------------------------------------
+   历史 bug：搜索按 performance.now() 墙钟截断，1800ms 预算刚好卡在 1679~1792ms，
+   机器一忙就「搜索失败 → 回退 Backfire」，同一种子出现 10 块/21 块两种答案。
+   现在改为确定性展开预算（maxExpands），同一题面重复跑必须一致。 */
+const digUrl = "file:///" + path.join(ROOT, "挖掘挑战.html").replace(/\\/g, "/") + "#digseed=389867270";
+const env3 = {
+  DSH_URL: digUrl, DSH_WAIT: "1200", CDP_PORT: "9419",
+  DSH_POST: '(()=>{var T=window.__digTest; if(!T) return "NO_DIG_TEST"; function run(o){var r=T.runBestSync(T.state().puzzle,o||{});return {solved:!!r.solved,used:r.used,strategy:r.strategy,expands:r.expands};} return JSON.stringify({a:run({}),b:run({}),fast:run({fast:true})});})()',
+};
+const r3 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env3, 120000);
+let p3 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r3.out); if (m) p3 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r3.code !== 0 || !p3 || typeof p3 === "string") { console.error("FAIL 挖掘挑战页加载/测试失败：" + r3.out.slice(-600)); process.exit(1); }
+const dA = p3.a, dB = p3.b, dF = p3.fast;
+if (!(dA.solved && dB.solved && dF.solved)) { console.error("FAIL 挖掘搜索未解开 seed 389867270：" + JSON.stringify(p3)); process.exit(1); }
+if (dA.used !== dB.used) { console.error("FAIL 同种子两次搜索结果不一致：" + dA.used + " vs " + dB.used); process.exit(1); }
+if (dA.used !== 10) { console.error("FAIL seed 389867270 期望 10 块，实际 " + dA.used); process.exit(1); }
+if (dF.used !== dA.used) { console.error("FAIL 快速/完整预算结果不一致：" + dF.used + " vs " + dA.used); process.exit(1); }
+console.log("PASS 挖掘挑战搜索确定性：seed 389867270 两次都 " + dA.used + " 块（" + dA.strategy + " · 展开 " + dA.expands + "）");
