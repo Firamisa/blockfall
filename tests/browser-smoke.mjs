@@ -90,3 +90,25 @@ for (const sd of Object.keys(EXPECT)) {
   if (got.fast.used !== got.a.used) { console.error("FAIL 快速/完整预算结果不一致 seed " + sd + "：" + got.fast.used + " vs " + got.a.used); process.exit(1); }
 }
 console.log("PASS 挖掘挑战搜索确定性/硬降落点模型：389867270→" + p3["389867270"].a.used + " 块 · 48050270→" + p3["48050270"].a.used + " 块（" + p3["48050270"].a.strategy + "）");
+
+/* 5) 单步模式：停住时要预规划「当前块 + 后续块」并刷新落点预览（点「放一块」后不能停在旧预览）
+   ----------------------------------------------------------------------------
+   历史 bug：单步冻结后没有规划触发，预览永远停在上一块已放下的位置。 */
+const stepUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/") + "#step=1";
+const stepPost = `(async()=>{var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function st(){var d=window.__lab.debug();return {pieces:pieces,cur:cur?cur.type:null,planLen:(d.plan||[]).length,previewLen:(d.previewA||[]).length,preview:(d.previewA||[]).map(function(p){return (p.type||"")+p.rot+"@"+p.x+","+p.y;}),step:!!document.getElementById("labStepMode").checked,stats:window.__botPreviewStats};}
+var s0=st();
+document.getElementById("labStepBtn").click(); await wait(2800);
+var s1=st();
+return JSON.stringify({s0:s0,s1:s1});})()`;
+const env4 = { DSH_URL: stepUrl, DSH_WAIT: "2500", CDP_PORT: "9420", DSH_POST: stepPost };
+const r4 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env4, 120000);
+let p4 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r4.out); if (m) p4 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r4.code !== 0 || !p4 || !p4.s0 || !p4.s1) { console.error("FAIL 单步模式测试加载失败：" + r4.out.slice(-700)); process.exit(1); }
+if (!p4.s0.step || p4.s0.pieces !== 0) { console.error("FAIL 单步模式没有停住（进入时应 pieces=0）: " + JSON.stringify(p4.s0)); process.exit(1); }
+if (!(p4.s0.previewLen >= 2 && p4.s0.planLen >= 2)) { console.error("FAIL 单步冻结时没有预规划当前块+后续块: " + JSON.stringify(p4.s0)); process.exit(1); }
+if (p4.s1.pieces !== 1) { console.error("FAIL 点一次「放一块」应只放 1 块，实际 " + p4.s1.pieces); process.exit(1); }
+if (!(p4.s1.previewLen >= 2 && p4.s1.planLen >= 2)) { console.error("FAIL 放一块后落点预览没有刷新/预规划: " + JSON.stringify(p4.s1)); process.exit(1); }
+if (p4.s0.preview.join("|") === p4.s1.preview.join("|")) { console.error("FAIL 放一块后预览没有变化（还停在旧落点）: " + JSON.stringify(p4.s1)); process.exit(1); }
+console.log("PASS 单步模式：冻结时预规划 " + p4.s0.planLen + " 动作/" + p4.s0.previewLen + " 块预览；放一块后刷新为 " + p4.s1.previewLen + " 块预览");

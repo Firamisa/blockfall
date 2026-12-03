@@ -262,9 +262,55 @@
     var __ta = cur ? { x: cur.x, rot: cur.rot } : null;
     if(__tb && __ta){ try{ botTraceAct(act, __tb, __ta, "A"); }catch(e){} }
   }
+  /* 简单 BOT：设置 plan + 井列元信息 + 落点预览（正常路径与单步冻结预览共用） */
+  function applySimplePlanPreview(pst, p){
+    plan = p || ["hard"];
+    lastPlanCopy = plan.slice();
+    try{
+      var __meta = (typeof aiASimpleMeta === "function") ? aiASimpleMeta(pst) : null;
+      if(__meta){
+        window.__simpleMeta = __meta;
+        wellA = __meta.well;
+        goalA = "well";
+      }
+    }catch(e){}
+    try{
+      window.__lastPlanCopy = lastPlanCopy.slice();
+      window.__lastChoice = { simple: true, solo: (pst.vs === false), plan: plan.slice(0, 6) };
+    }catch(e){}
+    labLogPlan("battle", lastPlanCopy);
+    try{
+      var __pvT0 = (typeof performance !== "undefined" ? performance.now() : Date.now());
+      var __pv = (typeof aiASimplePreview === "function")
+        ? aiASimplePreview(pst, 3, plan)
+        : labPreviewSimple((typeof board !== "undefined") ? board : pst.board, pst, plan);
+      previewAStats.computeMs = Math.round(((typeof performance !== "undefined" ? performance.now() : Date.now()) - __pvT0) * 10) / 10;
+      setPreviewA(__pv);
+    }catch(e){ setPreviewA(null); }
+  }
+  /* 单步模式：停住时也把「这一块 + 后续 2 块」算出来画上。
+     以前单步冻结后没人再规划，预览永远停在上一块已放下的位置（放一块后就不刷新了）。 */
+  var stepPrevUid = -1;
+  function stepFreezePreview(){
+    if(!stepMode || stepWait) return;      /* 只有真正停住（两边都完成）时才预规划 */
+    if(!running || paused || over) return;
+    if(!cur || clearing || spawnWait !== null) return;
+    if(plan && plan.length) return;
+    if(labSolo) return;                    /* 单人走经典 6-3 规划器，不在这里预规划 */
+    if(typeof aiASimplePlan !== "function") return;
+    var uid = cur.uid | 0;
+    if(uid === stepPrevUid) return;
+    var pst = null;
+    try{ pst = playerState(); }catch(e){ return; }
+    var p = null;
+    try{ p = aiASimplePlan(pst) || ["hard"]; }catch(e){ p = ["hard"]; }
+    stepPrevUid = uid;
+    applySimplePlanPreview(pst, p);
+  }
   function tick(dt){
     try{ flushPreviewA(); }catch(e){}
     if(!running || paused || over) return;
+    try{ stepFreezePreview(); }catch(e){}
     if(!stepAllowA()) return;
     tickAt -= dt;
     if(tickAt > 0) return;
@@ -287,33 +333,9 @@
         if(!labSolo && typeof aiASimplePlan === "function") __simplePst = playerState();
       }catch(e){ __simplePst = null; }
       if(__simplePst){
-        try{ plan = aiASimplePlan(__simplePst) || ["hard"]; }catch(e){ plan = ["hard"]; }
-        lastPlanCopy = plan.slice();
-        try{
-          /* 把简单 BOT 的井列 / I-only 统计交给可视化：以前简单 BOT 路径不更新 wellA，
-             棋盘上根本看不到它打算用哪一列做井。 */
-          var __meta = (typeof aiASimpleMeta === "function") ? aiASimpleMeta(__simplePst) : null;
-          if(__meta){
-            window.__simpleMeta = __meta;
-            wellA = __meta.well;
-            goalA = "well";
-          }
-        }catch(e){}
-        try{
-          window.__lastPlanCopy = lastPlanCopy.slice();
-          window.__lastChoice = { simple: true, solo: (__simplePst.vs === false), plan: plan.slice(0, 6) };
-        }catch(e){}
-        labLogPlan("battle", lastPlanCopy);
-        /* 落点可视化：用这一手真实计划推演当前块落点（只画第 1 块，实线）。
-           预测下一块要换评估器，容易和 BOT 实际选择不一致，先不画虚线。 */
-        try{
-          var __pvT0 = (typeof performance !== "undefined" ? performance.now() : Date.now());
-          var __pv = (typeof aiASimplePreview === "function")
-            ? aiASimplePreview(__simplePst, 3, plan)
-            : labPreviewSimple((typeof board !== "undefined") ? board : __simplePst.board, __simplePst, plan);
-          previewAStats.computeMs = Math.round(((typeof performance !== "undefined" ? performance.now() : Date.now()) - __pvT0) * 10) / 10;
-          setPreviewA(__pv);
-        }catch(e){ setPreviewA(null); }
+        var __simplePlan = null;
+        try{ __simplePlan = aiASimplePlan(__simplePst) || ["hard"]; }catch(e){ __simplePlan = ["hard"]; }
+        applySimplePlanPreview(__simplePst, __simplePlan);
       } else {
       /* 异步规划：交给 Worker，算完再回来设 plan；等待期间这一拍什么都不做 */
       if(labUseWorker){
@@ -1064,9 +1086,12 @@
       stepMode = !!cb.checked;
       stepWait = false;                 // 进入单步后立刻停住
       btn.disabled = !stepMode;
+      stepPrevUid = -1;                 // 重新进入单步：允许立刻预规划当前块
+      if(stepMode){ plan = []; previewA = null; }   // 清掉旧的计划/预览，冻结预览会重算
     };
     btn.onclick = function(){
       if(!cb.checked){ cb.checked = true; stepMode = true; btn.disabled = false; }
+      stepPrevUid = -1;
       stepArm();
     };
     if(solo){
