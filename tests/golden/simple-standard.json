@@ -11,9 +11,9 @@
   "--json",
   "--trace"
  ],
- "createdAt": "2026-12-03T11:17:18.564Z",
+ "createdAt": "2026-12-03T12:57:04.189Z",
  "source": {},
- "dataHash": "b0de57604f83a282",
+ "dataHash": "0c0b90d9663f3a37",
  "data": {
   "results": [
    {
@@ -2033,8 +2033,8 @@
      "garbageRises": 0,
      "b2bChainMax": 6,
      "maxH": 11,
-     "acts": 339,
-     "actsPerPiece": 4.24,
+     "acts": 340,
+     "actsPerPiece": 4.25,
      "planErrors": 0,
      "dead": false,
      "topout": false
@@ -2063,8 +2063,8 @@
      "garbageRises": 0,
      "b2bChainMax": 6,
      "maxH": 11,
-     "acts": 339,
-     "actsPerPiece": 4.24,
+     "acts": 340,
+     "actsPerPiece": 4.25,
      "planErrors": 0,
      "dead": false,
      "topout": false
@@ -2443,6 +2443,18 @@
       -1
      ],
      [
+      "Z",
+      1,
+      4,
+      33,
+      0,
+      "",
+      0,
+      0,
+      0,
+      -1
+     ],
+     [
       "I",
       3,
       -1,
@@ -2453,18 +2465,6 @@
       5,
       0,
       0
-     ],
-     [
-      "Z",
-      1,
-      4,
-      37,
-      0,
-      "",
-      0,
-      0,
-      0,
-      -1
      ],
      [
       "J",
@@ -3405,6 +3405,18 @@
       -1
      ],
      [
+      "Z",
+      1,
+      4,
+      33,
+      0,
+      "",
+      0,
+      0,
+      0,
+      -1
+     ],
+     [
       "I",
       3,
       -1,
@@ -3415,18 +3427,6 @@
       5,
       0,
       0
-     ],
-     [
-      "Z",
-      1,
-      4,
-      37,
-      0,
-      "",
-      0,
-      0,
-      0,
-      -1
      ],
      [
       "J",

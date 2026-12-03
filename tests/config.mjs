@@ -59,6 +59,14 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "holdiquad",
+    sim: "node",
+    title: "对战 BOT hold-I 两步四消前瞻（截图局面）",
+    args: ["tests/hold-i-quad.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
     id: "syntax",
     sim: "build",
     title: "三页构建语法检查",

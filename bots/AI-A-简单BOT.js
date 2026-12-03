@@ -72,6 +72,7 @@
   var W_DIG_LINE = 60;    /* DIG 模式每消 1 行 */
   var W_GARBAGE_LINE = 160; /* 有垃圾待受时每消 1 行的额外奖励（挖/抵消，按待受量最多 ×3） */
   var W_HOLD_I = 600;     /* 井深不够时把 I 存进 HOLD */
+  var W_HOLD_I_QUAD = 160; /* 存 I 后，换出来的块落点若能让「换回 I」立即四消，给该落点的额外奖励（只影响同一 hold 分支内的选择） */
   var W_BUMP = 1;         /* 表面崎岖度 */
   var W_DEAD_H = 55;      /* maxH > 15 后每行罚分 */
   var W_HIGH_RISK = 420;  /* maxH ≥ 16 后每行罚分 */
@@ -382,19 +383,42 @@
       });
     }
     /* HOLD 分支：把当前块存进 HOLD，改打换出来的那块。
-       若当前是 I 而井深还不够 4 → 鼓励把 I 存起来等井（这是四消频率的关键）。 */
+       若当前是 I 而井深还不够 4 → 鼓励把 I 存起来等井（这是四消频率的关键）。
+       ⚠ 只存 I 不看后续会踩坑：截图局面（seed 1568026501 第 19 块）里，
+       把 I 存起来后，换出来的 T 放最右边（rot3 x8）再「换回 I 竖放最左列」就能四消；
+       旧评估只看 T 这一手的 immediate 分，永远选中间那手。这里给 hold-I 分支加
+       2 步前瞻：对每个「换出来的块」落点，模拟下一块把 I 换回来、I 四消的收益。 */
     if (state.canHold && state.cur) {
       var held = state.hold || (state.next && state.next[0]) || null;
       if (held && held !== state.cur.type) {
         var qShift = state.hold ? 0 : 1;
         var hc = candidates(grid, held, b2b, combo, garbage, ctx, spawnPose(grid, held));
         var wantHoldI = (state.cur.type === "I" && state.hold !== "I" && ctx.depth < 4);
+        /* 当前块是 I、这次 hold 会把它存起来，且后面还有一块可以用来「换回 I」 */
+        var stashILook = (state.cur.type === "I" && held !== "I" && state.next && state.next[qShift]);
         for (var h0 = 0; h0 < hc.length && h0 < 32; h0++) {
           var h = hc[h0];
+          var holdScore = h.score - HOLD_PENALTY + (wantHoldI ? W_HOLD_I : 0);
+          var iQuadInfo = null;
+          if (stashILook) {
+            try{
+              var nb2 = nextB2B(b2b, h.lines, h.spin, h.perfect);
+              var nc2 = nextCombo(combo, h.lines);
+              var ctx2 = ctxOf(h.grid);
+              var iCands = candidates(h.grid, "I", nb2, nc2, garbage, ctx2, spawnPose(h.grid, "I"));
+              for (var ii = 0; ii < iCands.length; ii++) {
+                if (iCands[ii].lines === 4) { iQuadInfo = { cell: iCands[ii].cell }; break; }
+              }
+            }catch(e){ iQuadInfo = null; }
+          }
+          /* 只在同一 hold 分支内给「能接 I 四消」的落点加固定奖励，避免把未来一整个
+             I 四消的分数直接叠进来导致 hold 分支被过度高估（会掉攻击/堆高）。 */
+          if (iQuadInfo) { h.score += W_HOLD_I_QUAD; h.boardScore += W_HOLD_I_QUAD; }
           roots.push({
             plan: ["hold"].concat(h.plan), first: h, qi: qShift, ctx: ctx,
             node: { grid: h.grid, b2b: nextB2B(b2b, h.lines, h.spin, h.perfect), combo: nextCombo(combo, h.lines) },
-            score: h.score - HOLD_PENALTY + (wantHoldI ? W_HOLD_I : 0)
+            score: holdScore + (iQuadInfo ? W_HOLD_I_QUAD : 0),
+            iQuad: iQuadInfo
           });
         }
       }
