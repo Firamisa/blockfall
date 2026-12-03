@@ -6845,7 +6845,8 @@ function syncTuneUI(){
       const fixed = bagSeed();
       seedInp.value = fixed ? String(fixed) : "";              /* 只在用户设了种子时填入值 */
       const active = bagSeedActive();
-      seedInp.placeholder = fixed ? "随机" : (active ? ("本局 " + active) : "随机");  /* 随机时显示本局实际种子，不填值 */
+      seedInp.placeholder = fixed ? "随机" : (active ? String(active) : "随机");  /* 随机时只显示本局种子数字，不填值 */
+      seedInp.style.width = "130px";   /* 10 位种子也能完整显示（不依赖各页模板里的旧宽度） */
     };
     try{ window.__updateSeedUI = syncSeedUI; }catch(e){}
     seedInp.addEventListener("change", function(){

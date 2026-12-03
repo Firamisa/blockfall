@@ -61,7 +61,7 @@ try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r2.out); if (m) p2 = JSON.par
 if (r2.code !== 0 || !p2 || !p2.ok || !p2.bot) { console.error("FAIL 玩家页加载异常：" + (r2.out.slice(-600))); process.exit(1); }
 if (!p2.seedActive || p2.seedActive <= 0) { console.error("FAIL 随机模式没有生成可显示的本局序列种子: " + JSON.stringify(p2)); process.exit(1); }
 if (p2.seedFixed === 0 && p2.seedValue !== "") { console.error("FAIL 随机模式不该把本局种子直接填进输入框: " + JSON.stringify(p2)); process.exit(1); }
-if (p2.seedFixed === 0 && !/^本局 \d+$/.test(p2.seedPlaceholder || "")) { console.error("FAIL 序列种子提示文字没有显示本局种子: " + JSON.stringify(p2)); process.exit(1); }
+if (p2.seedFixed === 0 && !/^\d+$/.test(p2.seedPlaceholder || "")) { console.error("FAIL 序列种子提示文字没有只显示种子数字: " + JSON.stringify(p2)); process.exit(1); }
 console.log("PASS 玩家页：start()/botPlanActions 可用；序列种子提示=" + p2.seedPlaceholder + "（输入框值保持空）");
 
 /* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题）
