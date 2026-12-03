@@ -496,6 +496,75 @@
     try{ toast("题目 " + DIG.puzzle.seedInput + " · 清掉所有洞", false); }catch(e){}
   }
 
+  /* ---------- 落点枚举：不同模型 ----------
+     drop = 旧模型：任意 rot/x 从上方直落（等价于“出生后只横移/旋转，再硬降”的一个子集）；
+     kick = 硬降模型：从真实生成位 BFS（左右/顺逆时针/180° 旋转含踢墙，**不下软降**），
+            每个可达姿态再硬降到落点 —— 能覆盖“旋转踢墙后再硬降”的屋檐位；
+     full = kick + 软降（战斗 BOT 的口径）。 */
+  function digSpawnPose(type){
+    try{
+      if(typeof findSpawn === "function"){
+        var sp = findSpawn(type);
+        if(sp) return { rot: sp.rot | 0, x: sp.x | 0, y: sp.y | 0 };
+      }
+    }catch(e){}
+    return { rot: 0, x: type === "O" ? 4 : 3, y: BUF };
+  }
+  function digPlacements(bd, type, allowSoft){
+    var sp = digSpawnPose(type);
+    if(!simpleFits(bd, type, sp.rot, sp.x, sp.y)) return [];
+    var seen = {}, out = {}, list = [];
+    var q = [{ rot: sp.rot, x: sp.x, y: sp.y }];
+    seen[sp.rot + "," + sp.x + "," + sp.y] = 1;
+    var guard = 0;
+    function push(rot, x, y){
+      var k = rot + "," + x + "," + y;
+      if(seen[k]) return;
+      seen[k] = 1;
+      q.push({ rot: rot, x: x, y: y });
+    }
+    while(q.length && guard++ < 5000){
+      var st = q.shift();
+      var y = st.y;
+      while(simpleFits(bd, type, st.rot, st.x, y + 1)) y++;
+      var key = st.rot + "," + st.x + "," + y;
+      if(!out[key]){ out[key] = 1; list.push({ rot: st.rot, x: st.x, y: y }); }
+      if(simpleFits(bd, type, st.rot, st.x - 1, st.y)) push(st.rot, st.x - 1, st.y);
+      if(simpleFits(bd, type, st.rot, st.x + 1, st.y)) push(st.rot, st.x + 1, st.y);
+      if(allowSoft && simpleFits(bd, type, st.rot, st.x, st.y + 1)) push(st.rot, st.x, st.y + 1);
+      for(var dir = 1; dir >= -1; dir -= 2){
+        var to = (st.rot + dir + 4) % 4;
+        var table = kickTable(type)[String(st.rot) + String(to)] || [[0, 0]];
+        for(var ki = 0; ki < table.length; ki++){
+          var kk = table[ki];
+          if(simpleFits(bd, type, to, st.x + kk[0], st.y + kk[1])){ push(to, st.x + kk[0], st.y + kk[1]); break; }
+        }
+      }
+      var to2 = (st.rot + 2) % 4;
+      if(typeof KICK_180 === "object"){
+        var table2 = KICK_180[String(st.rot) + String(to2)] || KICK_180["02"] || [[0, 0]];
+        for(var k2 = 0; k2 < table2.length; k2++){
+          var kk2 = table2[k2];
+          if(simpleFits(bd, type, to2, st.x + kk2[0], st.y + kk2[1])){ push(to2, st.x + kk2[0], st.y + kk2[1]); break; }
+        }
+      }
+    }
+    return list;
+  }
+  function digPlacementList(bd, type, model){
+    if(model === "drop"){
+      var out = [];
+      for(var rot = 0; rot < 4; rot++){
+        for(var x = 0; x < COLS; x++){
+          var y = simpleDropY(bd, type, rot, x);
+          if(y >= 0) out.push({ rot: rot, x: x, y: y });
+        }
+      }
+      return out;
+    }
+    return digPlacements(bd, type, model === "full");
+  }
+
   /* ---------- 挖掘专用搜索：按“最少用块数”做 beam search（不依赖 BOT 默认权重） ----------
      状态：board + 下一块队列位置 + hold + 当前块 + 是否还能 hold。
      每次扩展所有旋转/列（含 hold 分支），BFS 深度 = 用块数；先到洞=0 即当前最少块数。
@@ -512,6 +581,7 @@
        timeLimit 只作为极端情况的保险（设得很大，正常不会触发）。 */
     var maxExpands = Math.max(1000, Math.min(2000000, opt.maxExpands || 12000));
     var hardTimeLimit = opt.timeLimit || 8000;
+    var placeModel = opt.placeModel || "kick";
     var t0 = performance.now();
     var expands = 0, hitBudget = false;
     var initBoard = cloneBoardSimple(p.board);
@@ -583,10 +653,10 @@
         }
         for(var vi=0; vi<variants.length && !solved; vi++){
           var vr = variants[vi];
-          for(var rot=0; rot<4; rot++){
-            for(var x=0; x<COLS; x++){
-              var y = simpleDropY(st.board, vr.piece, rot, x);
-              if(y < 0) continue;
+          var plist = digPlacementList(st.board, vr.piece, placeModel);
+          for(var pi=0; pi<plist.length; pi++){
+            var rot = plist[pi].rot, x = plist[pi].x, y = plist[pi].y;
+            {
               var step = simpleApply(st.board, vr.piece, rot, x, y);
               if(!step) continue;
               var act = { type: vr.piece, rot: rot, x: x, y: y, lines: step.lines, hold: st.hold || null, holdUsed: !!vr.holdUsed };

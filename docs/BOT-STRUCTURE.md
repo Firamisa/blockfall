@@ -27,7 +27,7 @@ sfxComboAttack/stackHeight/versusMode/atkTotal/vsStats`），改引擎几何/攻
 |---|---|---|---|
 | **对战 BOT** | 玩家页对手「对战 BOT」、实验室 AI-A（对局）、实验室右侧「对战 BOT（镜像）」 | `src/shared/ai-a-simple.js`（一井四消） | BFS 枚举所有可达**软降/横移/旋转落点**（含屋檐下 tuck）；2 层 beam8/expand24 |
 | **单人（6-3 堆叠）BOT** | 实验室「单人（6-3 堆叠）」勾选时 | 经典规划器 `botPlanActions` 通用路径（井列优先级 6-3 最前，历史基线 83/96） | 经典深搜：候选评估 + `botSequencePlan`（4 手）+ deep plan；sync / Worker |
-| **挖掘 BOT** | 挖掘挑战页「让 BOT 试做 / 深度评估」 | `src/pages/dig/dig.js` 专用 beam search | 按「最少用块数」搜索（beam 220，**确定性展开预算** maxExpands，失败回退反噬预设并标注） |
+| **挖掘 BOT** | 挖掘挑战页「让 BOT 试做 / 深度评估」 | `src/pages/dig/dig.js` 专用 beam search | 按「最少用块数」搜索（beam 220，**硬降+旋转踢墙/180° 落点模型**，确定性展开预算 maxExpands，失败回退反噬预设并标注） |
 | **Nuke（模式）** | 实验室实验/调试里的 Nuke 勾选（攻击直返自己） | 对战 BOT 在 Nuke 盘面下打；反噬评分保留在经典规划器里（Nuke/挖掘兜底内部使用） | 同对战 BOT |
 | **Cold Clear** | 玩家页/实验室对手选项 | 外部 wasm 引擎（MPL-2.0） | 引擎自带搜索 |
 

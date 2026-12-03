@@ -67,15 +67,21 @@ console.log("PASS 玩家页：start()/botPlanActions 可用");
 const digUrl = "file:///" + path.join(ROOT, "挖掘挑战.html").replace(/\\/g, "/") + "#digseed=389867270";
 const env3 = {
   DSH_URL: digUrl, DSH_WAIT: "1200", CDP_PORT: "9419",
-  DSH_POST: '(()=>{var T=window.__digTest; if(!T) return "NO_DIG_TEST"; function run(o){var r=T.runBestSync(T.state().puzzle,o||{});return {solved:!!r.solved,used:r.used,strategy:r.strategy,expands:r.expands};} return JSON.stringify({a:run({}),b:run({}),fast:run({fast:true})});})()',
+  /* 两种子回归：
+     - 389867270：时间截断 bug 的回归样本（必须稳定）；
+     - 48050270 ：旧落点模型（只直落）给出 11，用户有更少的硬降解；新「硬降+旋转踢墙/180」模型必须给出 7。 */
+  DSH_POST: '(()=>{var T=window.__digTest; if(!T) return "NO_DIG_TEST"; function run(p,o){var r=T.runBestSync(p,o||{});return {solved:!!r.solved,used:r.used,strategy:r.strategy,expands:r.expands};} var out={}; ["389867270","48050270"].forEach(function(sd){var p=T.load(sd); out[sd]={a:run(p,{}),b:run(p,{}),fast:run(p,{fast:true})};}); return JSON.stringify(out);})()',
 };
-const r3 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env3, 120000);
+const r3 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env3, 180000);
 let p3 = null;
 try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r3.out); if (m) p3 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
 if (r3.code !== 0 || !p3 || typeof p3 === "string") { console.error("FAIL 挖掘挑战页加载/测试失败：" + r3.out.slice(-600)); process.exit(1); }
-const dA = p3.a, dB = p3.b, dF = p3.fast;
-if (!(dA.solved && dB.solved && dF.solved)) { console.error("FAIL 挖掘搜索未解开 seed 389867270：" + JSON.stringify(p3)); process.exit(1); }
-if (dA.used !== dB.used) { console.error("FAIL 同种子两次搜索结果不一致：" + dA.used + " vs " + dB.used); process.exit(1); }
-if (dA.used !== 10) { console.error("FAIL seed 389867270 期望 10 块，实际 " + dA.used); process.exit(1); }
-if (dF.used !== dA.used) { console.error("FAIL 快速/完整预算结果不一致：" + dF.used + " vs " + dA.used); process.exit(1); }
-console.log("PASS 挖掘挑战搜索确定性：seed 389867270 两次都 " + dA.used + " 块（" + dA.strategy + " · 展开 " + dA.expands + "）");
+const EXPECT = { "389867270": 10, "48050270": 7 };
+for (const sd of Object.keys(EXPECT)) {
+  const got = p3[sd];
+  if (!got || !got.a.solved || !got.b.solved || !got.fast.solved) { console.error("FAIL 挖掘搜索未解开 seed " + sd + "：" + JSON.stringify(got)); process.exit(1); }
+  if (got.a.used !== got.b.used) { console.error("FAIL 同种子两次搜索结果不一致 seed " + sd + "：" + got.a.used + " vs " + got.b.used); process.exit(1); }
+  if (got.a.used !== EXPECT[sd]) { console.error("FAIL seed " + sd + " 期望 " + EXPECT[sd] + " 块，实际 " + got.a.used); process.exit(1); }
+  if (got.fast.used !== got.a.used) { console.error("FAIL 快速/完整预算结果不一致 seed " + sd + "：" + got.fast.used + " vs " + got.a.used); process.exit(1); }
+}
+console.log("PASS 挖掘挑战搜索确定性/硬降落点模型：389867270→" + p3["389867270"].a.used + " 块 · 48050270→" + p3["48050270"].a.used + " 块（" + p3["48050270"].a.strategy + "）");
