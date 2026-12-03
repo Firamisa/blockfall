@@ -32,6 +32,52 @@
   var planUid = -1, planStuck = 0;          // 「计划用完了但块还没锁定」的重规划计数（按块重置）
   var previewA = null, previewB = null;   // 接下来几块的落点预览（只用于画框线）
   var lastPlanCopy = [];                   // 这一块算出来的原始计划（预览推演/调试用）
+  /* 落点预览节流：落点计算有变立即更新，但「更新后 / 放置方块后」100ms 内不再刷新，
+     避免每拍/每块刷屏。pending 里的新落点在冷却结束后由 tick 补上。 */
+  var previewAHoldUntil = 0, previewAPending = null, previewAKeyShown = "";
+  var previewAStats = { applied: 0, deferred: 0, clears: 0 };
+  function previewAKeyOf(list){
+    if(!list || !list.length) return "";
+    var out = [];
+    for(var i=0;i<list.length;i++){ var p = list[i]; if(p) out.push((p.type||"") + "," + (p.rot|0) + "," + (p.x|0) + "," + (p.y|0)); }
+    return out.join("|");
+  }
+  function applyPreviewA(list){
+    previewA = list;
+    previewAKeyShown = previewAKeyOf(list);
+    previewAHoldUntil = (typeof performance !== "undefined" ? performance.now() : Date.now()) + 100;
+    previewAStats.applied++;
+    try{ window.__botPreviewRef = previewA; window.__botPreviewStats = previewAStats; }catch(e){}
+  }
+  function setPreviewA(list){
+    var key = previewAKeyOf(list);
+    if(key === previewAKeyShown) return;                 // 没变就不刷
+    var now = (typeof performance !== "undefined" ? performance.now() : Date.now());
+    if(now < previewAHoldUntil){                         // 冷却中：先记下来，冷却结束再补
+      previewAPending = list || [];
+      previewAStats.deferred++;
+      try{ window.__botPreviewStats = previewAStats; }catch(e){}
+      return;
+    }
+    if(!list || !list.length){ previewA = null; previewAKeyShown = ""; previewAStats.clears++; }
+    else applyPreviewA(list);
+    previewAPending = null;
+  }
+  function pausePreviewA(ms){
+    var now = (typeof performance !== "undefined" ? performance.now() : Date.now());
+    var until = now + (ms == null ? 100 : ms);
+    if(until > previewAHoldUntil) previewAHoldUntil = until;
+  }
+  function flushPreviewA(){
+    if(previewAPending === null) return;
+    var now = (typeof performance !== "undefined" ? performance.now() : Date.now());
+    if(now < previewAHoldUntil) return;
+    var list = previewAPending; previewAPending = null;
+    var key = previewAKeyOf(list);
+    if(key === previewAKeyShown) return;
+    if(!list || !list.length){ previewA = null; previewAKeyShown = ""; previewAStats.clears++; }
+    else applyPreviewA(list);
+  }
 
   /* ---------- 一局开始：两侧固定默认基因；AI-A 用新脑，AI-B 用现有评估 ---------- */
   function beginGenes(){
@@ -210,13 +256,14 @@
       case "cw": tryRotate(1); break;
       case "ccw": tryRotate(-1); break;
       case "soft": tryMove(0, 1); break;
-      case "hard": hardDrop(); break;
+      case "hard": hardDrop(); pausePreviewA(100); break;   /* 放置后 100ms 内不刷新落点可视化 */
       case "hold": doHold(); break;
     }
     var __ta = cur ? { x: cur.x, rot: cur.rot } : null;
     if(__tb && __ta){ try{ botTraceAct(act, __tb, __ta, "A"); }catch(e){} }
   }
   function tick(dt){
+    try{ flushPreviewA(); }catch(e){}
     if(!running || paused || over) return;
     if(!stepAllowA()) return;
     tickAt -= dt;
@@ -257,7 +304,12 @@
           window.__lastChoice = { simple: true, solo: (__simplePst.vs === false), plan: plan.slice(0, 6) };
         }catch(e){}
         labLogPlan("battle", lastPlanCopy);
-        previewA = null;
+        /* 落点可视化：用这一手真实计划推演当前块落点（只画第 1 块，实线）。
+           预测下一块要换评估器，容易和 BOT 实际选择不一致，先不画虚线。 */
+        try{
+          var __pv = labPreviewSimple((typeof board !== "undefined") ? board : __simplePst.board, __simplePst, plan);
+          setPreviewA(__pv);
+        }catch(e){ setPreviewA(null); }
       } else {
       /* 异步规划：交给 Worker，算完再回来设 plan；等待期间这一拍什么都不做 */
       if(labUseWorker){
@@ -515,6 +567,49 @@
       }
       return list;
     }catch(e){ return list; }
+  }
+  /* 简单攻击 BOT 的落点预览：按真实当前姿态（x/y/rot）和计划动作逐步推演，
+     hold 时换成换出来的块的标准生成位；旋转/踢墙用引擎同款 kickTable（第一个合法偏移）。 */
+  function labPreviewSimple(board, st, plan){
+    if(!st || !st.cur) return [];
+    var acts = (plan || []).slice();
+    if(!acts.length) return [];
+    var bd = board.map(function(row){ return row.slice(); });
+    var type = st.cur.type, rot = st.cur.rot | 0, x = st.cur.x | 0, y = st.cur.y;
+    var q = (st.next || []).slice(), holdNow = st.hold || null;
+    if(acts[0] === "hold"){
+      var h = holdNow || q[0];
+      if(!h) return [];
+      if(!holdNow) q = q.slice(1);
+      type = h; rot = 0; x = (h === "O") ? 4 : 3; y = BUF;
+      acts = acts.slice(1);
+    }
+    if(!acts.length) return [];
+    for(var i=0;i<acts.length;i++){
+      var a = acts[i];
+      if(a === "left" || a === "right"){
+        var dx = a === "left" ? -1 : 1;
+        if(botFitsBoard(bd, type, rot, x + dx, y)) x += dx;
+      } else if(a === "cw" || a === "ccw"){
+        var to = (rot + (a === "cw" ? 1 : 3)) % 4;
+        var table = null;
+        try{ table = kickTable(type)[String(rot) + String(to)]; }catch(e){ table = null; }
+        if(!table) table = [[0, 0]];
+        for(var k = 0; k < table.length; k++){
+          var off = table[k];
+          if(botFitsBoard(bd, type, to, x + off[0], y + off[1])){
+            x += off[0]; y += off[1]; rot = to;
+            break;
+          }
+        }
+      } else if(a === "soft"){
+        if(botFitsBoard(bd, type, rot, x, y + 1)) y++;
+      } else if(a === "hard"){
+        while(botFitsBoard(bd, type, rot, x, y + 1)) y++;
+        break;
+      }
+    }
+    return [{ type: type, rot: rot, x: x, y: y }];
   }
   var clientA = null, clientB = null, pendingA = false, pendingB = false;
   var lastWorkerWx = null, lastWorkerWxB = null;   // Worker 回报的井列/目标/基因（调试用）
@@ -1296,6 +1391,7 @@
     label.style.top = (oy + 4) + "px";
   }
   function paint(){
+    try{ flushPreviewA(); }catch(e){}
     if(!el_("labCard")) return;
     try{ if(window.__labPlaceCardB) window.__labPlaceCardB(); }catch(e){}
     function eff(s){ return (s.atk / Math.max(1, s.pieces)).toFixed(2); }
