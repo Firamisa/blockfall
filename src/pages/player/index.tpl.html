@@ -67,6 +67,7 @@
         <button class="btn" id="ovModeVersus">人机对战</button>
         <button class="btn" id="ovModeBackfire">反噬练习</button>
         <button class="btn" id="ovModeNuke">核弹练习</button>
+        <button class="btn" id="ovModeGarbage">垃圾训练</button>
       </div>
       <button class="btn primary" id="ovBtn">开始游戏</button>
     </div>
@@ -266,7 +267,7 @@
         </div>
         <div class="field">
           <label>序列种子<i>填一个整数：每次重开都用这条完全相同的方块序列（同种子 = 同序列，方便复现和对比）；留空 = 每局随机。也可以直接在网址后面加 #seed=123</i></label>
-          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:110px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
+          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:130px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
         </div>
         <div class="field">
           <label>旋转系统 SRS+<i>开启时 I 块的踢墙表左右对称（顺时针与逆时针两侧一致）；关闭则用原版 SRS 的 I 块踢墙表</i></label>

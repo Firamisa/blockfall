@@ -53,7 +53,7 @@ console.log("PASS 实验室页：flags=" + parsed.flags + " worker=" + parsed.wo
 const playerUrl = "file:///" + path.join(ROOT, "方块狂潮.html").replace(/\\/g, "/");
 const env2 = Object.assign({}, env, {
   DSH_URL: playerUrl, DSH_WAIT: "1500", CDP_PORT: "9418",
-  DSH_POST: 'JSON.stringify({ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)})',
+  DSH_POST: 'JSON.stringify((function(){var base={ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)}; try{ pickMode("backfire"); window.__garbageTrain=true; start(); var gtBtn=!!document.getElementById("ovModeGarbage"); pieces=10; window.__garbageTrainStep(); var st=window.__garbageTrainState(); playerGarbagePending=4; spawn(null,false); var g=0; for(var r=0;r<TOT;r++){ var has=false; for(var c=0;c<COLS;c++){ if(board[r][c]&&board[r][c].t==="G"){ has=true; break; } } if(has) g++; } bfEvalOpen(); base.gt={mode:tune.mode,active:garbageTrainMode(),btn:gtBtn,waves:st.waves,atk:st.atkQueue.length,gRows:g,title:(document.getElementById("bfEvalTitle")||{}).textContent}; }catch(e){ base.gt="ERR:"+((e&&e.message)||e); } return base; })())',
 });
 const r2 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env2, 120000);
 let p2 = null;
@@ -62,7 +62,13 @@ if (r2.code !== 0 || !p2 || !p2.ok || !p2.bot) { console.error("FAIL 玩家页�
 if (!p2.seedActive || p2.seedActive <= 0) { console.error("FAIL 随机模式没有生成可显示的本局序列种子: " + JSON.stringify(p2)); process.exit(1); }
 if (p2.seedFixed === 0 && p2.seedValue !== "") { console.error("FAIL 随机模式不该把本局种子直接填进输入框: " + JSON.stringify(p2)); process.exit(1); }
 if (p2.seedFixed === 0 && !/^\d+$/.test(p2.seedPlaceholder || "")) { console.error("FAIL 序列种子提示文字没有只显示种子数字: " + JSON.stringify(p2)); process.exit(1); }
-console.log("PASS 玩家页：start()/botPlanActions 可用；序列种子提示=" + p2.seedPlaceholder + "（输入框值保持空）");
+if (!p2.gt || typeof p2.gt === "string") { console.error("FAIL 玩家页垃圾训练模式初始化失败: " + JSON.stringify(p2)); process.exit(1); }
+if (!p2.gt.btn || !p2.gt.active) { console.error("FAIL 玩家页缺少垃圾训练入口/未启用: " + JSON.stringify(p2.gt)); process.exit(1); }
+if (!(p2.gt.waves >= 1) || !(p2.gt.atk >= 1)) { console.error("FAIL 玩家页垃圾训练没有按块数产生波次: " + JSON.stringify(p2.gt)); process.exit(1); }
+if (p2.gt.gRows !== 4) { console.error("FAIL 玩家页垃圾训练没有抬起垃圾行: " + JSON.stringify(p2.gt)); process.exit(1); }
+if (!/垃圾训练/.test(p2.gt.title || "")) { console.error("FAIL 玩家页垃圾训练评估卡标题不对: " + JSON.stringify(p2.gt)); process.exit(1); }
+console.log("PASS 玩家页：start()/botPlanActions 可用；序列种子提示=" + p2.seedPlaceholder +
+  "（输入框值保持空）；垃圾训练 波" + p2.gt.waves + " 抬 4 行，评估卡=" + p2.gt.title);
 
 /* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题）
    ----------------------------------------------------------------------------

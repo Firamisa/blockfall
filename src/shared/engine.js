@@ -108,6 +108,9 @@ function versusMode(){ return tune.mode === "versus"; }
 function soloBackfireMode(){ return tune.mode === "backfire"; }
 /* 核弹练习：攻击「直接」变成自己的待抬垃圾（不进攻击条的正常抵消 / 吃下队列） */
 function soloNukeMode(){ return tune.mode === "nuke"; }
+/* 垃圾训练：单人 + 按块数固定波次注入垃圾（复用 Backfire 的单场地/队列语义，但不回弹攻击）。
+   通过 window.__garbageTrain 标记启用；不对应独立 tune.mode，避免复制一整套布局/模式代码。 */
+function garbageTrainMode(){ return !!window.__garbageTrain && soloBackfireMode(); }
 /* 零重力规则：练习模式、人机对战、单人反噬练习 / 核弹练习都固定 0G、锁定与重置无限 */
 function endlessRules(){ return practiceMode() || versusMode() || soloBackfireMode() || soloNukeMode(); }
 function resetLimit(){ return endlessRules() ? Infinity : Math.max(0, Number(tune.resets) || 0); }
@@ -749,9 +752,11 @@ function spawn(type, fromHold, preRot){
      0 消行时吃下最老一波 → playerGarbagePending；这里再按 cap 限制抬升量，
      多余行保留在 pending 队列（正常对局语义，不再像旧实现那样直接丢弃）。 */
   if(backfirePending > 0){ playerGarbagePending += backfirePending; backfirePending = 0; }
+  /* 垃圾训练：到达波次块数就先 enqueue 一波攻击（真实队列语义：消行可抵消、0 消行才吃下） */
+  if(garbageTrainMode()){ try{ garbageTrainStep(); }catch(e){} }
   if((versusMode() || soloBackfireMode() || soloNukeMode()) && playerGarbagePending > 0){
     const capMode = soloBackfireMode() || soloNukeMode() ||
-      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke));
+      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke || !!window.__garbageTrain));
     let g = playerGarbagePending;
     if(capMode){
       const capH = bfCapLimit();
@@ -1369,7 +1374,10 @@ function applyScore(n, spin, fullRows){
     if(n > 0){
       const atk = attackLines(n, spin, isB2B, perfect, extraAtk);
       if(atk > 0){
-        if(nuke) backfirePending += atk;
+        if(garbageTrainMode()){
+          /* 垃圾训练：攻击只用来抵消待受垃圾，剩余不发回自己（没有对手可发） */
+          try{ cancelAtk(playerAtk, atk); }catch(e){}
+        } else if(nuke) backfirePending += atk;
         else applyBackfireAttack(atk);
         if(bf){ bf.atkOut += atk; bfEv.atk += atk; }
         try{ window.__bfPush = (window.__bfPush || 0) + 1; }catch(e){}
@@ -1417,6 +1425,7 @@ function reset(){
   if(soloBackfireMode() || soloNukeMode()) bfRunReset(); else bfRunClear();
   /* 单人反噬/核弹练习：开局往攻击条放 N 波待受攻击（默认 2 波 × 4 行）；不再预铺开局垃圾行 */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfSoloInitPressure(); }catch(e){} }
+  if(garbageTrainMode()){ try{ garbageTrainReset(); }catch(e){} }
   ensureQueue();
   spawn(null, false);
 }
@@ -1471,7 +1480,7 @@ function finish(){
     "得分 " + score + " · 消行 " + lines + " · 等级 " + level + " · T-Spin " + tspins + " 次" +
     " · 落块 " + pieces + " · 用时 " + fmtTime(playMs) + " · PPS " + pps.toFixed(2) +
     (record ? "　★ 新纪录" : "") +
-    (ranked ? "" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）"))), "再来一局");
+    (ranked ? "" : (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局");
   /* 单人反噬练习：本局结束 → 在场地遮罩上显示「本局表现评估卡」（含洞指标 / 评级 / 导出 JSON） */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfEvalOpen(); }catch(e){ try{ console.warn("bfEvalOpen", e); }catch(_){} } }
   bgmEndMusic();
@@ -3317,7 +3326,7 @@ function updateHud(){
   put(["hScore", "sScore"], score);
   put(["hLines", "sLines"], lines);
   put(["hLevel", "sLevel"], level);
-  el("sMode").textContent = versusMode() ? "人机对战" : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")));
+  el("sMode").textContent = versusMode() ? "人机对战" : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))));
   el("sSpeed").textContent = gravityText();
   el("sTime").textContent = fmtTime(playMs);
   el("sPps").textContent = ppsNow().toFixed(2);
@@ -3362,7 +3371,7 @@ function renderTuneHints(){
   if(!hint) return; // 游玩界面已不再重复展示手感参数（都在设置里）
   hint.textContent = "";
   const tips = [
-    ["模式", soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))],
+    ["模式", garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")))],
     ["重力", gravityText() + (speedG() >= 20 ? " · 20G（1200 格/秒）" : "")],
     ["DAS", tune.das + "ms"],
     ["ARR", tune.arr === 0 ? "即至" : tune.arr + "ms"],
@@ -5577,6 +5586,9 @@ function refreshModeButtons(){
   if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode());
   const nkBtn = el("ovModeNuke");
   if(nkBtn) nkBtn.classList.toggle("on", soloNukeMode());
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.classList.toggle("on", garbageTrainMode());
+  if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode() && !garbageTrainMode());
   document.body.classList.toggle("versus", versusMode());
   document.body.classList.toggle("solo-bf", soloBackfireMode());
   document.body.classList.toggle("solo-nuke", soloNukeMode());
@@ -5612,6 +5624,7 @@ function showOverlay(title, text, btn, mode){
   alignOverlayToField();
 }
 function pickMode(m){
+  window.__garbageTrain = false;
   tune.mode = (m === "practice" || m === "versus" || m === "backfire" || m === "nuke") ? m : "marathon";
   saveTune();
   refreshModeButtons();
@@ -5633,6 +5646,8 @@ el("ovModeVersus").addEventListener("click", function(){ pickMode("versus"); bee
   if(bfBtn) bfBtn.addEventListener("click", function(){ pickMode("backfire"); beep(560,.05,"triangle",.04); start(); });
   const nkBtn = el("ovModeNuke");
   if(nkBtn) nkBtn.addEventListener("click", function(){ pickMode("nuke"); beep(500,.05,"triangle",.04); start(); });
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.addEventListener("click", function(){ pickMode("backfire"); window.__garbageTrain = true; beep(540,.05,"triangle",.04); start(); });
 })();
 
 /* ==========================================================================
@@ -5967,6 +5982,7 @@ function bfTrackGapRows(bf, hole, g){
 /* 单人反噬/核弹练习：开局往攻击条里放 N 波待受攻击（默认 3 波 × 4 行 = 12 行），开局就能吃垃圾 */
 function bfSoloInitPressure(){
   const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
   if(!bf || !tune.bfTrainingPressure) return 0;
   const waves = Math.max(0, Math.min(8, Math.floor(Number(tune.bfStartWaves) || 0)));
   for(let i=0;i<waves;i++) playerAtk.push(4);
@@ -5974,9 +5990,42 @@ function bfSoloInitPressure(){
   bf.startRows = waves * 4;
   return waves;
 }
+/* ---------- 垃圾训练波次（玩家页「垃圾训练」模式） ----------
+   第 10 块后每 12 块一波攻击（4 行，每 6 波 +1，封顶 6 行）；波次进 playerAtk，
+   消行正常抵消、0 消行才吃下、下一块出块前抬起。默认参数与实验室/离线跑分一致。 */
+let gtWaves = 0, gtNextAt = 10;
+function garbageTrainReset(){
+  gtWaves = 0; gtNextAt = 10;
+  try{ playerAtk = []; playerGarbagePending = 0; backfirePending = 0; }catch(e){}
+  try{ window.__garbageTrainInfo = { waves: 0, nextAt: gtNextAt, lastRows: 0 }; }catch(e){}
+}
+function garbageTrainStep(){
+  if(!garbageTrainMode()) return 0;
+  let added = 0;
+  while(pieces >= gtNextAt){
+    const rows = Math.min(6, 4 + Math.floor(gtWaves / 6));
+    try{ playerAtk.push(rows); }catch(e){}
+    gtWaves++; added += rows;
+    gtNextAt += 12;
+    try{ window.__garbageTrainInfo = { waves: gtWaves, nextAt: gtNextAt, lastRows: rows, pieces: pieces }; }catch(e){}
+    try{ toast("垃圾训练 · 第 " + gtWaves + " 波：" + rows + " 行", false); }catch(e){}
+  }
+  if(added) { try{ updateHud(); }catch(e){} }
+  return added;
+}
+try{
+  window.__garbageTrainStep = garbageTrainStep;
+  window.__garbageTrainReset = garbageTrainReset;
+  window.__garbageTrainState = function(){
+    return { waves: gtWaves, nextAt: gtNextAt, active: garbageTrainMode(), pieces: pieces,
+      atkQueue: (playerAtk || []).slice(), pending: playerGarbagePending | 0 };
+  };
+}catch(e){}
+
 /* 方块放置后：如果场上垃圾行 < 4，就补一波 4 行「攻击」进待受队列（不是直接铺垃圾） */
 function bfSoloMaybeAfterLockWave(){
   const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
   if(!bf || !tune.bfTrainingPressure) return 0;
   if(!bf.pendingWaveCheck) return 0;
   bf.pendingWaveCheck = false;
@@ -6258,10 +6307,12 @@ function bfEvalShow(summary){
   const card = el("bfEval");
   if(!card) return false;
   const title = el("bfEvalTitle"), sub = el("bfEvalSub"), gradeEl = el("bfEvalGrade"), body = el("bfEvalBody");
-  if(title) title.textContent = (summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估";
+  if(title) title.textContent = garbageTrainMode() ? "垃圾训练 · 本局评估" : ((summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估");
   if(sub){
     sub.textContent = "落块 " + summary.pieces + " · 消行 " + summary.lines + " · 用时 " + fmtTime(summary.durationMs) +
-      " · PPS " + summary.pps.toFixed(2) + " · 反噬上限 " + summary.cap;
+      " · PPS " + summary.pps.toFixed(2) + (garbageTrainMode()
+        ? (" · 垃圾训练 波" + gtWaves + " · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 3))
+        : (" · 反噬上限 " + summary.cap));
   }
   if(gradeEl){
     gradeEl.textContent = summary.rating.grade;
@@ -6327,6 +6378,13 @@ function bfEvalShow(summary){
     tbl.appendChild(tbody);
     s4.appendChild(tbl);
     s4.appendChild(bfNode("p", "bf-note", summary.diffText));
+    if(garbageTrainMode()){
+      const basePieces = 143.7, baseAtk = 0.4152, baseHoles = 3.22;
+      s4.appendChild(bfNode("p", "bf-note",
+        "垃圾训练 BOT 基线（同波次/同 3 seeds，离线）：存活 " + basePieces.toFixed(1) + " 块 · 攻击/块 " + baseAtk.toFixed(4) +
+        " · 平均洞 " + baseHoles.toFixed(2) + "。本局：存活 " + summary.pieces + " 块 · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 4) +
+        " · 平均洞 " + summary.holes.avgPerSample.toFixed(2) + "。"));
+    }
     s4.appendChild(bfNode("p", "bf-note", "绿色 = 优于 AI 基线，红色 = 差于基线，灰色 = 持平 / 无数据。" +
       "「自造洞 lineage」原 hole-audit2 口径是 cover 为普通方块的洞（AI 视角叫 BOT 自造洞）。" +
       "AI 基线是 BF5 直返（即 Nuke）口径；反噬练习（队列语义）与它的压力模型略不同，仅作参照。"));
@@ -6363,7 +6421,11 @@ function bfEvalExportBuild(){
   return {
     v: 1,
     game: "blockfall",
-    mode: s.mode || "backfire",
+    mode: garbageTrainMode() ? "garbage" : (s.mode || "backfire"),
+    garbTrain: garbageTrainMode() ? {
+      waves: gtWaves, nextAt: gtNextAt,
+      botBaseline: { pieces: 143.7, atkPerPiece: 0.4152, avgHoles: 3.22, note: "离线 runTraining，3 seeds n=300" }
+    } : undefined,
     exportedAt: new Date().toISOString(),
     baseline: BF_BASE,
     summary: {
@@ -6389,7 +6451,7 @@ function bfEvalExport(){
     const blob = new Blob([txt], { type: "application/json;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "blockfall-backfire-eval-" + bfTsName() + ".json";
+    a.download = (garbageTrainMode() ? "blockfall-garbage-train-" : "blockfall-backfire-eval-") + bfTsName() + ".json";
     document.body.appendChild(a);
     a.click();
     a.remove();
