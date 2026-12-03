@@ -5678,6 +5678,18 @@ const BF_BASE = {
   label: "AI BF5 · Nuke/直返口径 · 6 seeds n=1000 · bfCap 14"
 };
 
+/* 垃圾训练的 BOT 基线（无高度上限、固定波次；离线 runTraining 生产 BOT 3 seeds n=300） */
+const GARBAGE_TRAIN_BASE = {
+  pieces: 215.7,
+  atkPerPiece: 0.483,
+  atkPer100: 48.3,
+  quadsPer100: 6.95,
+  linesPerPiece: 0.664,
+  noClearPct: 67.2,
+  avgHoles: 3.47,
+  label: "BOT 垃圾训练基线（无高度上限 · 固定波次 · 3 seeds n=300）"
+};
+
 let bfRun = null;          // 本局跟踪状态（只在 solo Backfire 下存在）
 let bfEv = null;           // 两次采样之间发生的事件（raise / lock / clear）
 let bfLastEval = null;     // 最近一次评估 summary（导出 JSON / 自检用）
@@ -6153,7 +6165,7 @@ function bfRunFinish(){
       mean: linStat.mean, p50: linStat.p50, p90: linStat.p90, max: linStat.max,
       ended: linStat.n, total: tr.botLineages.length, inherited: tr.botInherit | 0
     },
-    baseline: BF_BASE,
+    baseline: garbageTrainMode() ? GARBAGE_TRAIN_BASE : BF_BASE,
     samples: bf.samples.slice(-3000)
   };
   summary.rating = bfEvalGrade(summary);
@@ -6175,6 +6187,27 @@ function bfRunFinish(){
    建议最多 2 条，按优先级：生存 → 洞多 → 垃圾最高洞 → 缺口 → 攻击过高。 */
 function bfEvalGrade(s){
   const tips = [];
+  /* 垃圾训练：和 BOT 同波次基线比（BF5 基线是 Nuke/直返口径，攻击/四消不具可比性） */
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    let score = 0;
+    if(s.pieces >= G.pieces * 1.5) score += 2;
+    else if(s.pieces >= G.pieces) score += 1;
+    else tips.push("存活低于 BOT 基线（" + G.pieces + " 块）：先稳堆、别为了四消留太高。");
+    if(s.atkPer100 >= G.atkPer100 * 1.5) score += 2;
+    else if(s.atkPer100 >= G.atkPer100) score += 1;
+    else tips.push("攻击/100 低于 BOT 基线 " + G.atkPer100 + "：四消/B2B 节奏还没打出来。");
+    if(s.quadsPer100 >= G.quadsPer100 * 1.2) score += 1;
+    if(s.linesPerPiece >= G.linesPerPiece) score += 1;
+    if(s.noClear && s.noClear.pct <= G.noClearPct + 5) score += 1;
+    if(s.holes.avgPerSample <= G.avgHoles) score += 1;
+    let grade = score >= 6 ? "S" : (score >= 4 ? "A" : (score >= 2 ? "B" : "C"));
+    if(!tips.length){
+      tips.push(score >= 6 ? "攻击/生存都优于 BOT 基线：保持四消节奏，注意别让峰值堆高。"
+        : "已接近 BOT 基线：优先降洞/减少无消行块，再提攻击。");
+    }
+    return { grade: grade, score: score, tips: tips.slice(0, 2) };
+  }
   const isBf = s.mode !== "nuke";
   const hp = s.holes.per100, tg = s.topGarbage.mean, bl = s.botLineage.mean;
   const dr = (s.dig.totalRatio != null ? s.dig.totalRatio : s.dig.ratio), atk = s.atkPer100, q = s.quadsPer100;
@@ -6229,6 +6262,15 @@ function bfEvalCompare(s){
     list.push({ key: key, label: label, value: ok ? value : null, base: base, dir: dir,
       better: better, pct: pct == null ? null : +pct.toFixed(1), fmt: fmt || "num" });
   };
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    add("atkPer100", "攻击/100", s.atkPer100, G.atkPer100, "higher");
+    add("quadsPer100", "四消/100", s.quadsPer100, G.quadsPer100, "higher");
+    add("linesPerPiece", "消行/块", s.linesPerPiece, G.linesPerPiece, "higher");
+    add("avgHoles", "平均洞数", s.holes.avgPerSample, G.avgHoles, "lower");
+    if(s.noClear) add("noClearPct", "无消行块%", s.noClear.pct, G.noClearPct, "lower");
+    return list;
+  }
   add("holesPer100", "洞/100", s.holes.per100, BF_BASE.holesPer100, "lower");
   add("topGarbage", "垃圾最高洞", s.topGarbage.mean, BF_BASE.topGarbageMean, "lower");
   add("botLineage", "自造洞 lineage", s.botLineage.mean, BF_BASE.botLineageMean, "lower");
@@ -6247,7 +6289,8 @@ function bfEvalDiffText(list){
     if(x.better === null || Math.abs(x.pct) < 0.5) return x.label + " 持平";
     return x.label + (x.better ? " 好 " : " 差 ") + Math.abs(x.pct).toFixed(0) + "%";
   });
-  return "对比 " + BF_BASE.label + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
+  const baseLabel = garbageTrainMode() ? GARBAGE_TRAIN_BASE.label : BF_BASE.label;
+  return "对比 " + baseLabel + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
 }
 
 /* ---------- 评估卡 DOM ---------- */
@@ -6381,10 +6424,10 @@ function bfEvalShow(summary){
     s4.appendChild(tbl);
     s4.appendChild(bfNode("p", "bf-note", summary.diffText));
     if(garbageTrainMode()){
-      const basePieces = 143.7, baseAtk = 0.4152, baseHoles = 3.22;
+      const G = GARBAGE_TRAIN_BASE;
       s4.appendChild(bfNode("p", "bf-note",
-        "垃圾训练 BOT 基线（同波次/同 3 seeds，离线）：存活 " + basePieces.toFixed(1) + " 块 · 攻击/块 " + baseAtk.toFixed(4) +
-        " · 平均洞 " + baseHoles.toFixed(2) + "。本局：存活 " + summary.pieces + " 块 · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 4) +
+        "垃圾训练 BOT 基线（同波次/无高度上限，离线 3 seeds n=300）：存活 " + G.pieces.toFixed(1) + " 块 · 攻击/块 " + G.atkPerPiece.toFixed(4) +
+        " · 平均洞 " + G.avgHoles.toFixed(2) + "。本局：存活 " + summary.pieces + " 块 · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 4) +
         " · 平均洞 " + summary.holes.avgPerSample.toFixed(2) + "。"));
     }
     s4.appendChild(bfNode("p", "bf-note", "绿色 = 优于 AI 基线，红色 = 差于基线，灰色 = 持平 / 无数据。" +
@@ -6426,7 +6469,9 @@ function bfEvalExportBuild(){
     mode: garbageTrainMode() ? "garbage" : (s.mode || "backfire"),
     garbTrain: garbageTrainMode() ? {
       waves: gtWaves, nextAt: gtNextAt,
-      botBaseline: { pieces: 143.7, atkPerPiece: 0.4152, avgHoles: 3.22, note: "离线 runTraining，3 seeds n=300" }
+      botBaseline: { pieces: GARBAGE_TRAIN_BASE.pieces, atkPerPiece: GARBAGE_TRAIN_BASE.atkPerPiece,
+        atkPer100: GARBAGE_TRAIN_BASE.atkPer100, quadsPer100: GARBAGE_TRAIN_BASE.quadsPer100,
+        avgHoles: GARBAGE_TRAIN_BASE.avgHoles, note: "离线 runTraining（无高度上限、同固定波次），3 seeds n=300" }
     } : undefined,
     exportedAt: new Date().toISOString(),
     baseline: BF_BASE,
