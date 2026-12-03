@@ -755,8 +755,10 @@ function spawn(type, fromHold, preRot){
   /* 垃圾训练：到达波次块数就先 enqueue 一波攻击（真实队列语义：消行可抵消、0 消行才吃下） */
   if(garbageTrainMode()){ try{ garbageTrainStep(); }catch(e){} }
   if((versusMode() || soloBackfireMode() || soloNukeMode()) && playerGarbagePending > 0){
-    const capMode = soloBackfireMode() || soloNukeMode() ||
-      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke || !!window.__garbageTrain));
+    /* 垃圾训练不设高度上限：玩家页要测真实水平，垃圾行必须完整抬起（顶死即结束）。
+       只有反噬/核弹练习才用 bfCap 保护。 */
+    const capMode = !garbageTrainMode() && (soloBackfireMode() || soloNukeMode() ||
+      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke)));
     let g = playerGarbagePending;
     if(capMode){
       const capH = bfCapLimit();
@@ -6311,7 +6313,7 @@ function bfEvalShow(summary){
   if(sub){
     sub.textContent = "落块 " + summary.pieces + " · 消行 " + summary.lines + " · 用时 " + fmtTime(summary.durationMs) +
       " · PPS " + summary.pps.toFixed(2) + (garbageTrainMode()
-        ? (" · 垃圾训练 波" + gtWaves + " · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 3))
+        ? (" · 垃圾训练 波" + gtWaves + " · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 3) + " · 无高度上限")
         : (" · 反噬上限 " + summary.cap));
   }
   if(gradeEl){

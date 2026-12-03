@@ -53,7 +53,7 @@ console.log("PASS 实验室页：flags=" + parsed.flags + " worker=" + parsed.wo
 const playerUrl = "file:///" + path.join(ROOT, "方块狂潮.html").replace(/\\/g, "/");
 const env2 = Object.assign({}, env, {
   DSH_URL: playerUrl, DSH_WAIT: "1500", CDP_PORT: "9418",
-  DSH_POST: 'JSON.stringify((function(){var base={ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)}; try{ pickMode("backfire"); window.__garbageTrain=true; start(); var gtBtn=!!document.getElementById("ovModeGarbage"); pieces=10; window.__garbageTrainStep(); var st=window.__garbageTrainState(); playerGarbagePending=4; spawn(null,false); var g=0; for(var r=0;r<TOT;r++){ var has=false; for(var c=0;c<COLS;c++){ if(board[r][c]&&board[r][c].t==="G"){ has=true; break; } } if(has) g++; } bfEvalOpen(); base.gt={mode:tune.mode,active:garbageTrainMode(),btn:gtBtn,waves:st.waves,atk:st.atkQueue.length,gRows:g,title:(document.getElementById("bfEvalTitle")||{}).textContent}; }catch(e){ base.gt="ERR:"+((e&&e.message)||e); } return base; })())',
+  DSH_POST: 'JSON.stringify((function(){var base={ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)}; try{ pickMode("backfire"); window.__garbageTrain=true; start(); var gtBtn=!!document.getElementById("ovModeGarbage"); pieces=10; window.__garbageTrainStep(); var st=window.__garbageTrainState(); playerGarbagePending=4; spawn(null,false); var g=0; for(var r=0;r<TOT;r++){ var has=false; for(var c=0;c<COLS;c++){ if(board[r][c]&&board[r][c].t==="G"){ has=true; break; } } if(has) g++; } /* 无高度保护：把场地堆到 18 行（>bfCap 默认14），再给 4 行 pending —— 应完整抬起，而不是被 cap 截掉 */ for(var r0=0;r0<TOT;r0++){ for(var c0=0;c0<COLS;c0++) board[r0][c0]=0; } for(var r1=22;r1<TOT;r1++){ for(var c1=0;c1<9;c1++) board[r1][c1]={t:"L",id:1}; } playerGarbagePending=4; spawn(null,false); var capRemoved=(playerGarbagePending===0); bfEvalOpen(); base.gt={mode:tune.mode,active:garbageTrainMode(),btn:gtBtn,waves:st.waves,atk:st.atkQueue.length,gRows:g,title:(document.getElementById("bfEvalTitle")||{}).textContent,capRemoved:capRemoved,pendingAfter:playerGarbagePending}; }catch(e){ base.gt="ERR:"+((e&&e.stack)||(e&&e.message)||e); } return base; })())',
 });
 const r2 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env2, 120000);
 let p2 = null;
@@ -67,8 +67,9 @@ if (!p2.gt.btn || !p2.gt.active) { console.error("FAIL 玩家页缺少垃圾训�
 if (!(p2.gt.waves >= 1) || !(p2.gt.atk >= 1)) { console.error("FAIL 玩家页垃圾训练没有按块数产生波次: " + JSON.stringify(p2.gt)); process.exit(1); }
 if (p2.gt.gRows !== 4) { console.error("FAIL 玩家页垃圾训练没有抬起垃圾行: " + JSON.stringify(p2.gt)); process.exit(1); }
 if (!/垃圾训练/.test(p2.gt.title || "")) { console.error("FAIL 玩家页垃圾训练评估卡标题不对: " + JSON.stringify(p2.gt)); process.exit(1); }
+if (p2.gt.capRemoved !== true) { console.error("FAIL 垃圾训练仍受高度保护（pending 没完整抬起）: " + JSON.stringify(p2.gt)); process.exit(1); }
 console.log("PASS 玩家页：start()/botPlanActions 可用；序列种子提示=" + p2.seedPlaceholder +
-  "（输入框值保持空）；垃圾训练 波" + p2.gt.waves + " 抬 4 行，评估卡=" + p2.gt.title);
+  "（输入框值保持空）；垃圾训练 波" + p2.gt.waves + " · 无高度上限（pending=" + p2.gt.pendingAfter + "），评估卡=" + p2.gt.title);
 
 /* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题）
    ----------------------------------------------------------------------------
