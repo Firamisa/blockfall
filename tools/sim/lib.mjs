@@ -419,7 +419,8 @@ export class Field {
       garbageWaves: this.atkQueue.slice(),
       garbageOppWaves: opp ? opp.atkQueue.slice() : [],
       backfire: false,
-      vs: true,
+      /* o.vs === false 时按单人模式给状态（simple BOT 的 AI_SOLO 分支 / 无对手） */
+      vs: (typeof o.vs === "boolean" ? o.vs : true),
       portfolio: !!o.portfolio,
       opp: opp ? {
         board: opp.board.map((row) => row.slice()),
@@ -555,6 +556,33 @@ export function makeScriptPlanner(file, opt = {}) {
   const box = makeBotSandbox({ plannerPath: path.resolve(ROOT, file) });
   box.api.setGene(box.api.geneDefault);
   return { name: opt.name || path.basename(file), plan(state) { const r = box.plan(state, "A"); return (r && r.plan) ? r.plan : ["hard"]; } };
+}
+
+/* ------------------------------------------------------------------ 单人一局（无对手/无垃圾）
+   给「简单 BOT 单人模式」做回归/参数实验用：state.vs=false（触发 AI_SOLO 分支），
+   连续走块直到顶死或达到 maxPieces。 */
+export function runSolo(opts) {
+  const { seed, planner, eng, maxPieces = 600 } = opts;
+  const seq = new SharedSeq(seed);
+  const garbRng = xorshift32(((seed ^ 0x9E3779B9) >>> 0) || 1);
+  const F = new Field("A", seq, garbRng, planner, eng);
+  let guard = 0;
+  const guardMax = maxPieces * 3 + 50;
+  while (!F.dead && F.pieces < maxPieces && guard++ < guardMax) {
+    F.stepPiece(null, { sideFlag: "A", vs: false });
+  }
+  const planMs = F.planMs.slice().sort((a, b) => a - b);
+  return {
+    seed,
+    pieces: F.pieces,
+    quads: F.clear[4] | 0,
+    clear: F.clear.slice(),
+    lines: F.lines,
+    spinClears: F.spinClears,
+    maxH: F.maxH,
+    dead: !!F.dead,
+    planMs: { p50: planMs.length ? +planMs[Math.floor(planMs.length * 0.5)].toFixed(1) : 0, max: planMs.length ? +planMs[planMs.length - 1].toFixed(1) : 0 },
+  };
 }
 
 /* ------------------------------------------------------------------ 一局对战

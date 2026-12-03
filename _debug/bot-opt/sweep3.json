@@ -1,0 +1,38 @@
+[
+ {
+  "name": "base",
+  "cfg": {}
+ },
+ {
+  "name": "e32",
+  "cfg": {
+   "EXPAND2": 32
+  }
+ },
+ {
+  "name": "e40",
+  "cfg": {
+   "EXPAND2": 40
+  }
+ },
+ {
+  "name": "e40h40",
+  "cfg": {
+   "EXPAND2": 40,
+   "W_HOLE": 40
+  }
+ },
+ {
+  "name": "e40h56",
+  "cfg": {
+   "EXPAND2": 40,
+   "W_HOLE": 56
+  }
+ },
+ {
+  "name": "h40",
+  "cfg": {
+   "W_HOLE": 40
+  }
+ }
+]

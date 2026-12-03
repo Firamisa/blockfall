@@ -60,7 +60,8 @@
   var BEAM = 8;           /* 每层保留几条路线 */
   var EXPAND2 = 24;       /* 第 2 层最多展开根层前 N 个候选（控耗时） */
   var W_ATK = 100;        /* 每 1 行攻击 */
-  var W_HOLE = 72;        /* 每个洞格 */
+  var W_HOLE = 48;        /* 对局模式每个洞格的罚分（2026-12-03 离线调参：72→48，见 docs/bot-opt-20261203.md） */
+  var W_HOLE_SOLO = 72;   /* 单人模式保持 72（单人 3 层搜索按原值调过；两条模式分开，避免互相拖累） */
   var W_COVER = 2;        /* 每层覆盖（洞被埋深度合计） */
   var W_RUN = 16;         /* 「只缺井列」的连续行数（上限 4）每行 */
   var W_FILL = 12;        /* 底部 4 行（除井列）每填 1 格 */
@@ -345,7 +346,7 @@
   /* ---------------------------------------------------------------- 局面评分（不含攻击） */
   function scoreBoard(ctx, gridAfter, stAfter, info) {
     var s = 0;
-    s -= stAfter.holes * W_HOLE;
+    s -= stAfter.holes * (AI_SOLO ? W_HOLE_SOLO : W_HOLE);
     s -= stAfter.cover * W_COVER;
     s -= stAfter.bump * W_BUMP;
     if (stAfter.maxH > DANGER_H) s -= (stAfter.maxH - DANGER_H) * W_DEAD_H;

@@ -3,7 +3,7 @@
  "id": "simple",
  "mode": "fast",
  "args": [
-  "C:\\Users\\Firamisa\\OneDrive\\文档\\deepseek-harness\\方块狂潮-20261122-121123\\_debug\\vs-sim.mjs",
+  "C:\\Users\\Firamisa\\OneDrive\\文档\\deepseek-harness\\方块狂潮-20261122-121123\\tools\\sim\\vs-sim.mjs",
   "--a=simple",
   "--b=simple",
   "--seeds=1",
@@ -11,7 +11,7 @@
   "--json",
   "--trace"
  ],
- "createdAt": "2026-12-02T01:45:28.632Z",
+ "createdAt": "2026-12-03T09:51:26.773Z",
  "source": {},
  "dataHash": "a449c833e0a97fec",
  "data": {

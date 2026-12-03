@@ -1,0 +1,661 @@
+{
+  "summary": {
+    "a": "simple",
+    "b": "cc",
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "n": 600,
+    "A": {
+      "pieces": 98.63,
+      "atkOut": 39.5,
+      "atkSent": 31.75,
+      "taken": 36.88,
+      "atkPerPiece": 0.3718,
+      "sentPerPiece": 0.2873,
+      "maxH": 21,
+      "actsPerPiece": 4.39,
+      "wins": 0,
+      "deaths": 8,
+      "caps": 0
+    },
+    "B": {
+      "pieces": 98.63,
+      "atkOut": 58.13,
+      "atkSent": 44.63,
+      "taken": 18.25,
+      "atkPerPiece": 0.5904,
+      "sentPerPiece": 0.4756,
+      "maxH": 12.25,
+      "actsPerPiece": 5.15,
+      "wins": 8,
+      "deaths": 0,
+      "caps": 0
+    }
+  },
+  "results": [
+    {
+      "seed": 1,
+      "winner": "B",
+      "rounds": 67,
+      "A": {
+        "pieces": 66,
+        "lines": 31,
+        "clear": [
+          0,
+          18,
+          3,
+          1,
+          1
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 16,
+        "atkSent": 8,
+        "canceled": 8,
+        "taken": 23,
+        "garbageRises": 7,
+        "atkPerPiece": 0.2424,
+        "sentPerPiece": 0.1212,
+        "b2bChainMax": 0,
+        "maxH": 22,
+        "acts": 279,
+        "actsPerPiece": 4.23,
+        "planMs": {
+          "p50": 72.63,
+          "max": 212.08
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 66,
+        "lines": 25,
+        "clear": [
+          0,
+          1,
+          4,
+          0,
+          4
+        ],
+        "spinClears": 3,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 3,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 33,
+        "atkSent": 31,
+        "canceled": 2,
+        "taken": 6,
+        "garbageRises": 3,
+        "atkPerPiece": 0.5,
+        "sentPerPiece": 0.4697,
+        "b2bChainMax": 2,
+        "maxH": 10,
+        "acts": 369,
+        "actsPerPiece": 5.59,
+        "planMs": {
+          "p50": 4.93,
+          "max": 18.73
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 2,
+      "winner": "B",
+      "rounds": 57,
+      "A": {
+        "pieces": 56,
+        "lines": 23,
+        "clear": [
+          0,
+          5,
+          1,
+          0,
+          4
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 21,
+        "atkSent": 19,
+        "canceled": 2,
+        "taken": 17,
+        "garbageRises": 5,
+        "atkPerPiece": 0.375,
+        "sentPerPiece": 0.3393,
+        "b2bChainMax": 2,
+        "maxH": 21,
+        "acts": 230,
+        "actsPerPiece": 4.11,
+        "planMs": {
+          "p50": 96.98,
+          "max": 188.08
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 56,
+        "lines": 24,
+        "clear": [
+          0,
+          0,
+          2,
+          0,
+          5
+        ],
+        "spinClears": 1,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 1,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 29,
+        "atkSent": 19,
+        "canceled": 10,
+        "taken": 9,
+        "garbageRises": 2,
+        "atkPerPiece": 0.5179,
+        "sentPerPiece": 0.3393,
+        "b2bChainMax": 4,
+        "maxH": 10,
+        "acts": 253,
+        "actsPerPiece": 4.52,
+        "planMs": {
+          "p50": 4.77,
+          "max": 6.06
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 3,
+      "winner": "B",
+      "rounds": 198,
+      "A": {
+        "pieces": 197,
+        "lines": 116,
+        "clear": [
+          0,
+          27,
+          8,
+          3,
+          16
+        ],
+        "spinClears": 1,
+        "spinDetail": {
+          "s1": 1,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 93,
+        "atkSent": 85,
+        "canceled": 8,
+        "taken": 59,
+        "garbageRises": 17,
+        "atkPerPiece": 0.4721,
+        "sentPerPiece": 0.4315,
+        "b2bChainMax": 2,
+        "maxH": 21,
+        "acts": 879,
+        "actsPerPiece": 4.46,
+        "planMs": {
+          "p50": 88.53,
+          "max": 177.78
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 197,
+        "lines": 110,
+        "clear": [
+          0,
+          7,
+          11,
+          3,
+          18
+        ],
+        "spinClears": 4,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 4,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 115,
+        "atkSent": 67,
+        "canceled": 48,
+        "taken": 37,
+        "garbageRises": 18,
+        "atkPerPiece": 0.5838,
+        "sentPerPiece": 0.3401,
+        "b2bChainMax": 3,
+        "maxH": 13,
+        "acts": 949,
+        "actsPerPiece": 4.82,
+        "planMs": {
+          "p50": 4.81,
+          "max": 6.28
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 4,
+      "winner": "B",
+      "rounds": 59,
+      "A": {
+        "pieces": 58,
+        "lines": 24,
+        "clear": [
+          0,
+          6,
+          0,
+          2,
+          3
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 17,
+        "atkSent": 4,
+        "canceled": 13,
+        "taken": 19,
+        "garbageRises": 6,
+        "atkPerPiece": 0.2931,
+        "sentPerPiece": 0.069,
+        "b2bChainMax": 1,
+        "maxH": 22,
+        "acts": 258,
+        "actsPerPiece": 4.45,
+        "planMs": {
+          "p50": 101.37,
+          "max": 184.04
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 58,
+        "lines": 20,
+        "clear": [
+          0,
+          0,
+          6,
+          0,
+          2
+        ],
+        "spinClears": 5,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 5,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 34,
+        "atkSent": 32,
+        "canceled": 2,
+        "taken": 2,
+        "garbageRises": 1,
+        "atkPerPiece": 0.5862,
+        "sentPerPiece": 0.5517,
+        "b2bChainMax": 3,
+        "maxH": 11,
+        "acts": 323,
+        "actsPerPiece": 5.57,
+        "planMs": {
+          "p50": 4.91,
+          "max": 6.27
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 5,
+      "winner": "B",
+      "rounds": 176,
+      "A": {
+        "pieces": 175,
+        "lines": 118,
+        "clear": [
+          0,
+          38,
+          14,
+          4,
+          10
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 79,
+        "atkSent": 64,
+        "canceled": 15,
+        "taken": 73,
+        "garbageRises": 27,
+        "atkPerPiece": 0.4514,
+        "sentPerPiece": 0.3657,
+        "b2bChainMax": 0,
+        "maxH": 22,
+        "acts": 813,
+        "actsPerPiece": 4.65,
+        "planMs": {
+          "p50": 83.75,
+          "max": 180.61
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 175,
+        "lines": 102,
+        "clear": [
+          0,
+          11,
+          19,
+          3,
+          11
+        ],
+        "spinClears": 11,
+        "spinDetail": {
+          "s1": 3,
+          "s2": 8,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 112,
+        "atkSent": 88,
+        "canceled": 24,
+        "taken": 40,
+        "garbageRises": 22,
+        "atkPerPiece": 0.64,
+        "sentPerPiece": 0.5029,
+        "b2bChainMax": 3,
+        "maxH": 15,
+        "acts": 905,
+        "actsPerPiece": 5.17,
+        "planMs": {
+          "p50": 4.81,
+          "max": 9.85
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 6,
+      "winner": "B",
+      "rounds": 90,
+      "A": {
+        "pieces": 89,
+        "lines": 52,
+        "clear": [
+          0,
+          18,
+          5,
+          0,
+          6
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 34,
+        "atkSent": 24,
+        "canceled": 10,
+        "taken": 35,
+        "garbageRises": 10,
+        "atkPerPiece": 0.382,
+        "sentPerPiece": 0.2697,
+        "b2bChainMax": 1,
+        "maxH": 22,
+        "acts": 373,
+        "actsPerPiece": 4.19,
+        "planMs": {
+          "p50": 70.36,
+          "max": 188.33
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 89,
+        "lines": 44,
+        "clear": [
+          0,
+          3,
+          7,
+          1,
+          6
+        ],
+        "spinClears": 5,
+        "spinDetail": {
+          "s1": 1,
+          "s2": 4,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 53,
+        "atkSent": 45,
+        "canceled": 8,
+        "taken": 16,
+        "garbageRises": 7,
+        "atkPerPiece": 0.5955,
+        "sentPerPiece": 0.5056,
+        "b2bChainMax": 3,
+        "maxH": 12,
+        "acts": 482,
+        "actsPerPiece": 5.42,
+        "planMs": {
+          "p50": 4.8,
+          "max": 7.12
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 7,
+      "winner": "B",
+      "rounds": 107,
+      "A": {
+        "pieces": 106,
+        "lines": 62,
+        "clear": [
+          0,
+          13,
+          7,
+          5,
+          5
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 40,
+        "atkSent": 34,
+        "canceled": 6,
+        "taken": 42,
+        "garbageRises": 15,
+        "atkPerPiece": 0.3774,
+        "sentPerPiece": 0.3208,
+        "b2bChainMax": 0,
+        "maxH": 16,
+        "acts": 466,
+        "actsPerPiece": 4.4,
+        "planMs": {
+          "p50": 111.89,
+          "max": 180.17
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 106,
+        "lines": 61,
+        "clear": [
+          0,
+          7,
+          6,
+          2,
+          9
+        ],
+        "spinClears": 2,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 2,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 57,
+        "atkSent": 48,
+        "canceled": 9,
+        "taken": 25,
+        "garbageRises": 13,
+        "atkPerPiece": 0.5377,
+        "sentPerPiece": 0.4528,
+        "b2bChainMax": 2,
+        "maxH": 13,
+        "acts": 517,
+        "actsPerPiece": 4.88,
+        "planMs": {
+          "p50": 4.77,
+          "max": 6.79
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    },
+    {
+      "seed": 8,
+      "winner": "B",
+      "rounds": 43,
+      "A": {
+        "pieces": 42,
+        "lines": 20,
+        "clear": [
+          0,
+          3,
+          1,
+          1,
+          3
+        ],
+        "spinClears": 0,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 0,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 16,
+        "atkSent": 16,
+        "canceled": 0,
+        "taken": 27,
+        "garbageRises": 9,
+        "atkPerPiece": 0.381,
+        "sentPerPiece": 0.381,
+        "b2bChainMax": 1,
+        "maxH": 22,
+        "acts": 194,
+        "actsPerPiece": 4.62,
+        "planMs": {
+          "p50": 86.25,
+          "max": 184.91
+        },
+        "planErrors": 0,
+        "dead": true,
+        "topout": true
+      },
+      "B": {
+        "pieces": 42,
+        "lines": 24,
+        "clear": [
+          0,
+          2,
+          5,
+          0,
+          3
+        ],
+        "spinClears": 3,
+        "spinDetail": {
+          "s1": 0,
+          "s2": 3,
+          "s3": 0,
+          "mini": 0
+        },
+        "atkOut": 32,
+        "atkSent": 27,
+        "canceled": 5,
+        "taken": 11,
+        "garbageRises": 4,
+        "atkPerPiece": 0.7619,
+        "sentPerPiece": 0.6429,
+        "b2bChainMax": 4,
+        "maxH": 14,
+        "acts": 218,
+        "actsPerPiece": 5.19,
+        "planMs": {
+          "p50": 4.88,
+          "max": 8.14
+        },
+        "planErrors": 0,
+        "dead": false,
+        "topout": false
+      }
+    }
+  ]
+}

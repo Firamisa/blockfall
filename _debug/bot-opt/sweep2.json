@@ -1,0 +1,91 @@
+[
+ {
+  "name": "base2",
+  "cfg": {}
+ },
+ {
+  "name": "depth3",
+  "cfg": {
+   "DEPTH": 3
+  }
+ },
+ {
+  "name": "beam12",
+  "cfg": {
+   "BEAM": 12
+  }
+ },
+ {
+  "name": "beam16",
+  "cfg": {
+   "BEAM": 16
+  }
+ },
+ {
+  "name": "expand40",
+  "cfg": {
+   "EXPAND2": 40
+  }
+ },
+ {
+  "name": "d3b12",
+  "cfg": {
+   "DEPTH": 3,
+   "BEAM": 12
+  }
+ },
+ {
+  "name": "d3e40",
+  "cfg": {
+   "DEPTH": 3,
+   "EXPAND2": 40
+  }
+ },
+ {
+  "name": "hole40",
+  "cfg": {
+   "W_HOLE": 40
+  }
+ },
+ {
+  "name": "hole56",
+  "cfg": {
+   "W_HOLE": 56
+  }
+ },
+ {
+  "name": "hole64",
+  "cfg": {
+   "W_HOLE": 64
+  }
+ },
+ {
+  "name": "hole56cov3",
+  "cfg": {
+   "W_HOLE": 56,
+   "W_COVER": 3
+  }
+ },
+ {
+  "name": "hole56hp2",
+  "cfg": {
+   "W_HOLE": 56,
+   "HOLD_PENALTY": 2
+  }
+ },
+ {
+  "name": "hole56hp2cov3",
+  "cfg": {
+   "W_HOLE": 56,
+   "HOLD_PENALTY": 2,
+   "W_COVER": 3
+  }
+ },
+ {
+  "name": "hole56d3",
+  "cfg": {
+   "W_HOLE": 56,
+   "DEPTH": 3
+  }
+ }
+]

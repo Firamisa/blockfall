@@ -1,0 +1,12 @@
+[
+ {
+  "name": "solo-base",
+  "cfg": {}
+ },
+ {
+  "name": "solo-h48",
+  "cfg": {
+   "W_HOLE": 48
+  }
+ }
+]

@@ -1,0 +1,176 @@
+[
+ {
+  "name": "gar80",
+  "cfg": {
+   "W_GARBAGE_LINE": 80
+  }
+ },
+ {
+  "name": "gar240",
+  "cfg": {
+   "W_GARBAGE_LINE": 240
+  }
+ },
+ {
+  "name": "gar320",
+  "cfg": {
+   "W_GARBAGE_LINE": 320
+  }
+ },
+ {
+  "name": "gar480",
+  "cfg": {
+   "W_GARBAGE_LINE": 480
+  }
+ },
+ {
+  "name": "digline30",
+  "cfg": {
+   "W_DIG_LINE": 30
+  }
+ },
+ {
+  "name": "digline90",
+  "cfg": {
+   "W_DIG_LINE": 90
+  }
+ },
+ {
+  "name": "digline120",
+  "cfg": {
+   "W_DIG_LINE": 120
+  }
+ },
+ {
+  "name": "hole96",
+  "cfg": {
+   "W_HOLE": 96
+  }
+ },
+ {
+  "name": "hole56",
+  "cfg": {
+   "W_HOLE": 56
+  }
+ },
+ {
+  "name": "cover3",
+  "cfg": {
+   "W_COVER": 3
+  }
+ },
+ {
+  "name": "cover4",
+  "cfg": {
+   "W_COVER": 4
+  }
+ },
+ {
+  "name": "run24",
+  "cfg": {
+   "W_RUN": 24
+  }
+ },
+ {
+  "name": "run10",
+  "cfg": {
+   "W_RUN": 10
+  }
+ },
+ {
+  "name": "fill16",
+  "cfg": {
+   "W_FILL": 16
+  }
+ },
+ {
+  "name": "fill20",
+  "cfg": {
+   "W_FILL": 20
+  }
+ },
+ {
+  "name": "occwell1800",
+  "cfg": {
+   "W_OCC_WELL": 1800
+  }
+ },
+ {
+  "name": "occwell3400",
+  "cfg": {
+   "W_OCC_WELL": 3400
+  }
+ },
+ {
+  "name": "b2b200",
+  "cfg": {
+   "W_BREAK_B2B": 200
+  }
+ },
+ {
+  "name": "b2b500",
+  "cfg": {
+   "W_BREAK_B2B": 500
+  }
+ },
+ {
+  "name": "riskh600",
+  "cfg": {
+   "W_HIGH_RISK": 600
+  }
+ },
+ {
+  "name": "riskh250",
+  "cfg": {
+   "W_HIGH_RISK": 250
+  }
+ },
+ {
+  "name": "dead80",
+  "cfg": {
+   "W_DEAD_H": 80
+  }
+ },
+ {
+  "name": "holdi800",
+  "cfg": {
+   "W_HOLD_I": 800
+  }
+ },
+ {
+  "name": "holdi400",
+  "cfg": {
+   "W_HOLD_I": 400
+  }
+ },
+ {
+  "name": "bump2",
+  "cfg": {
+   "W_BUMP": 2
+  }
+ },
+ {
+  "name": "dig2",
+  "cfg": {
+   "DIG_HOLES": 2
+  }
+ },
+ {
+  "name": "panic16",
+  "cfg": {
+   "PANIC_H": 16
+  }
+ },
+ {
+  "name": "holdpen12",
+  "cfg": {
+   "HOLD_PENALTY": 12
+  }
+ },
+ {
+  "name": "holdpen2",
+  "cfg": {
+   "HOLD_PENALTY": 2
+  }
+ }
+]

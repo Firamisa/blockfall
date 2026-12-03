@@ -1,0 +1,31 @@
+[
+ {
+  "name": "base",
+  "cfg": {}
+ },
+ {
+  "name": "h32",
+  "cfg": {
+   "W_HOLE": 32
+  }
+ },
+ {
+  "name": "h40",
+  "cfg": {
+   "W_HOLE": 40
+  }
+ },
+ {
+  "name": "h48",
+  "cfg": {
+   "W_HOLE": 48
+  }
+ },
+ {
+  "name": "h40cov1",
+  "cfg": {
+   "W_HOLE": 40,
+   "W_COVER": 1
+  }
+ }
+]

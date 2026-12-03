@@ -1,0 +1,41 @@
+[
+ {
+  "name": "h48",
+  "cfg": {
+   "W_HOLE": 48
+  }
+ },
+ {
+  "name": "h56",
+  "cfg": {
+   "W_HOLE": 56
+  }
+ },
+ {
+  "name": "h64",
+  "cfg": {
+   "W_HOLE": 64
+  }
+ },
+ {
+  "name": "h48gar320",
+  "cfg": {
+   "W_HOLE": 48,
+   "W_GARBAGE_LINE": 320
+  }
+ },
+ {
+  "name": "h48risk600",
+  "cfg": {
+   "W_HOLE": 48,
+   "W_HIGH_RISK": 600
+  }
+ },
+ {
+  "name": "h48holdi800",
+  "cfg": {
+   "W_HOLE": 48,
+   "W_HOLD_I": 800
+  }
+ }
+]

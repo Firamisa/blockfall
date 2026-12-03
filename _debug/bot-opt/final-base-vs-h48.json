@@ -1,0 +1,168 @@
+{
+ "all": [
+  {
+   "cfg": {},
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "n": 500,
+   "opp": "cc",
+   "A": {
+    "pieces": 106.8,
+    "atkPerPiece": 0.3693,
+    "sentPerPiece": 0.2661,
+    "taken": 37.7,
+    "maxH": 21.7,
+    "planP50": 88
+   },
+   "B": {
+    "pieces": 106.8,
+    "atkPerPiece": 0.5706,
+    "taken": 18.33,
+    "dead": 0
+   },
+   "wins": 0,
+   "fitness": 36.402,
+   "results": [
+    {
+     "seed": 1,
+     "winner": "B",
+     "apc": 0.2424,
+     "sent": 8,
+     "pieces": 66,
+     "bTaken": 6
+    },
+    {
+     "seed": 2,
+     "winner": "B",
+     "apc": 0.375,
+     "sent": 19,
+     "pieces": 56,
+     "bTaken": 9
+    },
+    {
+     "seed": 3,
+     "winner": "B",
+     "apc": 0.4721,
+     "sent": 85,
+     "pieces": 197,
+     "bTaken": 37
+    },
+    {
+     "seed": 4,
+     "winner": "B",
+     "apc": 0.2931,
+     "sent": 4,
+     "pieces": 58,
+     "bTaken": 2
+    },
+    {
+     "seed": 5,
+     "winner": "B",
+     "apc": 0.4514,
+     "sent": 64,
+     "pieces": 175,
+     "bTaken": 40
+    },
+    {
+     "seed": 6,
+     "winner": "B",
+     "apc": 0.382,
+     "sent": 24,
+     "pieces": 89,
+     "bTaken": 16
+    }
+   ],
+   "name": "base",
+   "wallMs": 61595
+  },
+  {
+   "cfg": {
+    "W_HOLE": 48
+   },
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "n": 500,
+   "opp": "cc",
+   "A": {
+    "pieces": 142,
+    "atkPerPiece": 0.4008,
+    "sentPerPiece": 0.316,
+    "taken": 52,
+    "maxH": 20.8,
+    "planP50": 93.8
+   },
+   "B": {
+    "pieces": 142,
+    "atkPerPiece": 0.591,
+    "taken": 25.33,
+    "dead": 0
+   },
+   "wins": 0,
+   "fitness": 49.253,
+   "results": [
+    {
+     "seed": 1,
+     "winner": "B",
+     "apc": 0.41,
+     "sent": 67,
+     "pieces": 200,
+     "bTaken": 43
+    },
+    {
+     "seed": 2,
+     "winner": "B",
+     "apc": 0.375,
+     "sent": 19,
+     "pieces": 56,
+     "bTaken": 9
+    },
+    {
+     "seed": 3,
+     "winner": "B",
+     "apc": 0.487,
+     "sent": 83,
+     "pieces": 193,
+     "bTaken": 42
+    },
+    {
+     "seed": 4,
+     "winner": "B",
+     "apc": 0.3353,
+     "sent": 26,
+     "pieces": 170,
+     "bTaken": 12
+    },
+    {
+     "seed": 5,
+     "winner": "B",
+     "apc": 0.4016,
+     "sent": 44,
+     "pieces": 127,
+     "bTaken": 25
+    },
+    {
+     "seed": 6,
+     "winner": "B",
+     "apc": 0.3962,
+     "sent": 31,
+     "pieces": 106,
+     "bTaken": 21
+    }
+   ],
+   "name": "h48",
+   "wallMs": 86969
+  }
+ ]
+}
