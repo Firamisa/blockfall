@@ -112,3 +112,21 @@ if (p4.s1.pieces !== 1) { console.error("FAIL 点一次「放一块」应只放 
 if (!(p4.s1.previewLen >= 2 && p4.s1.planLen >= 2)) { console.error("FAIL 放一块后落点预览没有刷新/预规划: " + JSON.stringify(p4.s1)); process.exit(1); }
 if (p4.s0.preview.join("|") === p4.s1.preview.join("|")) { console.error("FAIL 放一块后预览没有变化（还停在旧落点）: " + JSON.stringify(p4.s1)); process.exit(1); }
 console.log("PASS 单步模式：冻结时预规划 " + p4.s0.planLen + " 动作/" + p4.s0.previewLen + " 块预览；放一块后刷新为 " + p4.s1.previewLen + " 块预览");
+
+/* 6) 单人垃圾训练模式：不依赖对手，固定波次按块数触发 */
+const trainUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/") + "#garbagetrain=1&seed=12345";
+const env5 = {
+  DSH_URL: trainUrl, DSH_WAIT: "8000", CDP_PORT: "9421",
+  DSH_POST: 'JSON.stringify({train:!!window.__garbageTrain,solo:!!labSolo,pieces:pieces,botPieces:BotField.pieces,taken:vsStats.P.taken,info:window.__trainInfo||null,status:(document.getElementById("labTrainState")||{}).textContent,preview:(window.__botPreviewRef||[]).length})',
+};
+const r5 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env5, 120000);
+let p5 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r5.out); if (m) p5 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r5.code !== 0 || !p5 || !p5.train) { console.error("FAIL 垃圾训练模式没有启用：" + r5.out.slice(-700)); process.exit(1); }
+if (!p5.solo) { console.error("FAIL 垃圾训练应自动切单人: " + JSON.stringify(p5)); process.exit(1); }
+if (p5.botPieces !== p5.pieces) { console.error("FAIL 垃圾训练时右侧对手没有冻结: " + JSON.stringify(p5)); process.exit(1); }
+if (!(p5.pieces >= 10)) { console.error("FAIL 垃圾训练对局没有推进: " + JSON.stringify(p5)); process.exit(1); }
+if (!p5.info || !(p5.info.waves >= 1)) { console.error("FAIL 没有产生垃圾训练波次: " + JSON.stringify(p5)); process.exit(1); }
+if (!(p5.taken > 0)) { console.error("FAIL 训练波次没有吃下垃圾行: " + JSON.stringify(p5)); process.exit(1); }
+if (!/垃圾训练/.test(p5.status || "")) { console.error("FAIL 状态栏没有显示垃圾训练: " + JSON.stringify(p5)); process.exit(1); }
+console.log("PASS 单人垃圾训练：pieces=" + p5.pieces + " waves=" + p5.info.waves + " taken=" + p5.taken + " status=" + p5.status);

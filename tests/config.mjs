@@ -67,6 +67,14 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "training",
+    sim: "node",
+    title: "确定性单人垃圾训练（无对手/CC，同 seed 可复现）",
+    args: ["tests/training.test.mjs"],
+    timeoutMs: 120000,
+    modes: ["standard", "full"],
+  },
+  {
     id: "syntax",
     sim: "build",
     title: "三页构建语法检查",

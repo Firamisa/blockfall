@@ -585,6 +585,58 @@ export function runSolo(opts) {
   };
 }
 
+/* ------------------------------------------------------------------ 单人垃圾训练（确定性对战压力）
+   给「对战 BOT 优化」用的可复现环境：单人一块场地，按**块数**触发固定波次垃圾，
+   完全不依赖对手/CC（CC 的搜索步数不固定，会污染 A/B）。
+   - 波次：第 waveStart 块之后，每 waveEvery 块 enqueue 一波 attack（默认 4 行；
+     每 waveGrowthEvery 波 +1 行，封顶 waveRowsCap）；
+   - 伤害结算完全走 Field 的真实对战语义：消行抵消 atkQueue、0 消行吃最老一波、
+     下一块出块前抬起；垃圾缺口列由 seed 派生的 garbRng 决定（同 seed 同结果）；
+   - 不模拟对手的消行/攻击，只给「固定 incoming」——适合比较 BOT 的
+     攻击/存活/挖垃圾能力。
+   返回字段与 runSolo 对齐（tuner 可直接用）。 */
+export function runTraining(opts) {
+  const {
+    seed, planner, eng, maxPieces = 600,
+    waveEvery = 12, waveStart = 10, waveRows = 4, waveGrowthEvery = 6, waveRowsCap = 6,
+  } = opts;
+  const seq = new SharedSeq(seed);
+  const garbRng = xorshift32(((seed ^ 0x9E3779B9) >>> 0) || 1);
+  const F = new Field("A", seq, garbRng, planner, eng);
+  let guard = 0, waves = 0, nextWave = waveStart;
+  const guardMax = maxPieces * 3 + 50;
+  while (!F.dead && F.pieces < maxPieces && guard++ < guardMax) {
+    F.stepPiece(null, { sideFlag: "A", vs: true });
+    while (!F.dead && F.pieces >= nextWave) {
+      const rows = Math.min(waveRowsCap, waveRows + Math.floor(waves / Math.max(1, waveGrowthEvery)));
+      F.receiveAttack(rows);
+      waves++;
+      nextWave += waveEvery;
+    }
+  }
+  const planMs = F.planMs.slice().sort((a, b) => a - b);
+  return {
+    seed,
+    pieces: F.pieces,
+    quads: F.clear[4] | 0,
+    clear: F.clear.slice(),
+    lines: F.lines,
+    spinClears: F.spinClears,
+    atkOut: F.atkOut,
+    atkSent: F.atkSent,
+    canceled: F.canceled,
+    taken: F.taken,
+    garbageRises: F.garbageRises,
+    atkPerPiece: F.pieces ? +(F.atkOut / F.pieces).toFixed(4) : 0,
+    sentPerPiece: F.pieces ? +(F.atkSent / F.pieces).toFixed(4) : 0,
+    maxH: F.maxH,
+    dead: !!F.dead,
+    waves,
+    waveEvery,
+    planMs: { p50: planMs.length ? +planMs[Math.floor(planMs.length * 0.5)].toFixed(1) : 0, max: planMs.length ? +planMs[planMs.length - 1].toFixed(1) : 0 },
+  };
+}
+
 /* ------------------------------------------------------------------ 一局对战
    两侧同一条序列；每轮各走一块（页面领先节流会把两侧块数压差 ≤2，所以逐块对齐近似足够）。
    攻击搬运：A 消行 pushAttack 后剩余（atkSent 增量）→ B.receiveAttack；反之亦然。

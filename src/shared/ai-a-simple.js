@@ -51,7 +51,7 @@
   var W_DIG_LINE = 60;    /* DIG 模式每消 1 行 */
   var W_GARBAGE_LINE = 160; /* 有垃圾待受时每消 1 行的额外奖励（挖/抵消，按待受量最多 ×3） */
   var W_HOLD_I = 600;     /* 井深不够时把 I 存进 HOLD */
-  var W_HOLD_I_QUAD = 160; /* 存 I 后，换出来的块落点若能让「换回 I」立即四消，给该落点的额外奖励（只影响同一 hold 分支内的选择） */
+  var W_HOLD_I_QUAD = 10;  /* 存 I 后，换出来的块落点若能让「换回 I」立即四消**且清掉垃圾行**，给该落点的额外奖励（只影响同一 hold 分支内的选择） */
   var W_BUMP = 1;         /* 表面崎岖度 */
   var W_DEAD_H = 55;      /* maxH > 15 后每行罚分 */
   var W_HIGH_RISK = 420;  /* maxH ≥ 16 后每行罚分 */
@@ -374,7 +374,8 @@
         var hc = candidates(grid, held, b2b, combo, garbage, ctx, spawnPose(grid, held));
         var wantHoldI = (state.cur.type === "I" && state.hold !== "I" && ctx.depth < 4);
         /* 当前块是 I、这次 hold 会把它存起来，且后面还有一块可以用来「换回 I」 */
-        var stashILook = (state.cur.type === "I" && held !== "I" && state.next && state.next[qShift]);
+        var stashILook = (state.cur.type === "I" && held !== "I" &&
+                         state.next && state.next[qShift] && ctx.well < 0);
         for (var h0 = 0; h0 < hc.length && h0 < 32; h0++) {
           var h = hc[h0];
           var holdScore = h.score - HOLD_PENALTY + (wantHoldI ? W_HOLD_I : 0);

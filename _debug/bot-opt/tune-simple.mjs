@@ -14,13 +14,40 @@
    ---------------------------------------------------------------------------- */
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT, makeEngineBox, makeCcPlannerAdapter, makeCurrentPlanner, runGame, runSolo } from "../../tools/sim/lib.mjs";
+import { ROOT, makeEngineBox, makeCcPlannerAdapter, makeCurrentPlanner, runGame, runSolo, runTraining } from "../../tools/sim/lib.mjs";
 import { makeBotSandbox } from "../../tools/sim/sandbox.mjs";
 
 const arg = (k, d = "") => { const m = process.argv.find((a) => a.startsWith("--" + k + "=")); return m ? m.split("=").slice(1).join("=") : d; };
 const has = (k) => process.argv.includes("--" + k);
 const PROD = path.join(ROOT, "src/shared/ai-a-simple.js");
 const BASE_TEXT = fs.readFileSync(PROD, "utf8");
+
+/* 盘面质量指标（每个块规划前采样一次）：洞数/覆盖/1 格宽深凹槽区域数 */
+function boardMetrics(bd) {
+  const TOT = bd.length, COLS = bd[0].length;
+  const h = [];
+  let holes = 0, cover = 0;
+  for (let c = 0; c < COLS; c++) {
+    let seen = false, colH = 0, prev = 0;
+    for (let r = 0; r < TOT; r++) {
+      if (bd[r][c]) { if (!seen) { seen = true; colH = TOT - r; } prev++; }
+      else if (seen) { holes++; cover += prev; }
+    }
+    h.push(colH);
+  }
+  /* 1 格宽、深度 >=2 的「只有 I 能填」竖槽（两侧同高有块；排除最深/最空的井列） */
+  let io = 0;
+  for (let c = 0; c < COLS; c++) {
+    let depth = 0;
+    for (let r = TOT - 1; r >= 0; r--) {
+      if (bd[r][c]) { if (depth >= 2) io++; break; }
+      const l = c === 0 ? true : !!bd[r][c - 1];
+      const rt = c === COLS - 1 ? true : !!bd[r][c + 1];
+      if (l && rt) depth++;
+    }
+  }
+  return { holes, cover, io, maxH: Math.max(...h) };
+}
 
 function makeSimpleVariant(cfg) {
   let text = BASE_TEXT;
@@ -32,9 +59,18 @@ function makeSimpleVariant(cfg) {
   const box = makeBotSandbox({ plannerText: text });
   const fn = box.api.eval("aiASimplePlan");
   if (typeof fn !== "function") throw new Error("variant 没导出 aiASimplePlan");
+  const metrics = { samples: 0, holes: 0, cover: 0, io: 0, maxH: 0 };
   return {
     name: "simple" + (cfg && Object.keys(cfg).length ? JSON.stringify(cfg) : ""),
-    plan(state) { const r = fn(state); return (r && r.length) ? r : ["hard"]; },
+    metrics,
+    plan(state) {
+      try {
+        const m = boardMetrics(state.board);
+        metrics.samples++; metrics.holes += m.holes; metrics.cover += m.cover;
+        metrics.io += m.io; metrics.maxH += m.maxH;
+      } catch (e) {}
+      const r = fn(state); return (r && r.length) ? r : ["hard"];
+    },
   };
 }
 
@@ -52,6 +88,12 @@ const SEEDS = parseSeeds(arg("seeds", "1-2"));
 const N = parseInt(arg("n", "300"), 10);
 const OPP = arg("opp", "cc");
 const CC_MIN = parseInt(arg("cc-min", "2000"), 10);
+/* 垃圾训练参数（--opp=training 时生效） */
+const WAVE_EVERY = parseInt(arg("wave-every", "12"), 10);
+const WAVE_START = parseInt(arg("wave-start", "10"), 10);
+const WAVE_ROWS = parseInt(arg("wave-rows", "4"), 10);
+const WAVE_GROWTH = parseInt(arg("wave-growth-every", "6"), 10);
+const WAVE_CAP = parseInt(arg("wave-cap", "6"), 10);
 const JSON_OUT = has("json");
 const eng = makeEngineBox();
 
@@ -59,7 +101,12 @@ async function runOne(seed, cfg) {
   const plannerA = makeSimpleVariant(cfg);
   if (OPP === "solo") {
     const r = runSolo({ seed, planner: plannerA, eng, maxPieces: N });
-    return { seed, winner: r.dead ? "dead" : "cap", A: { ...r, atkPerPiece: 0, sentPerPiece: 0, taken: 0, dead: r.dead }, B: {} };
+    return { seed, winner: r.dead ? "dead" : "cap", A: { ...r, atkPerPiece: 0, sentPerPiece: 0, taken: 0, dead: r.dead, metrics: plannerA.metrics }, B: {} };
+  }
+  if (OPP === "training") {
+    const r = runTraining({ seed, planner: plannerA, eng, maxPieces: N,
+      waveEvery: WAVE_EVERY, waveStart: WAVE_START, waveRows: WAVE_ROWS, waveGrowthEvery: WAVE_GROWTH, waveRowsCap: WAVE_CAP });
+    return { seed, winner: r.dead ? "dead" : "cap", A: { ...r, metrics: plannerA.metrics }, B: {} };
   }
   let plannerB;
   if (OPP === "cc") plannerB = await makeCcPlannerAdapter({ minNodes: CC_MIN });
@@ -67,7 +114,7 @@ async function runOne(seed, cfg) {
   else if (OPP === "current") plannerB = makeCurrentPlanner({ mode: "A", portfolio: false });
   else throw new Error("未知 opp: " + OPP);
   const r = runGame({ seed, plannerA, plannerB, eng, maxPieces: N });
-  return { seed, winner: r.winner, A: r.A, B: r.B };
+  return { seed, winner: r.winner, A: { ...r.A, metrics: plannerA.metrics }, B: r.B };
 }
 
 async function evalCfg(cfg) {
@@ -82,8 +129,11 @@ async function evalCfg(cfg) {
     taken: +avg((r) => r.A.taken).toFixed(1),
     maxH: +avg((r) => r.A.maxH).toFixed(1),
     planP50: +avg((r) => (r.A.planMs && r.A.planMs.p50) || 0).toFixed(1),
+    holesAvg: +avg((r) => { const m = r.A.metrics; return m && m.samples ? m.holes / m.samples : 0; }).toFixed(2),
+    ioAvg: +avg((r) => { const m = r.A.metrics; return m && m.samples ? m.io / m.samples : 0; }).toFixed(2),
+    coverAvg: +avg((r) => { const m = r.A.metrics; return m && m.samples ? m.cover / m.samples : 0; }).toFixed(1),
   };
-  const B = OPP === "solo" ? { pieces: 0, atkPerPiece: 0, taken: 0, dead: 0 } : {
+  const B = (OPP === "solo" || OPP === "training") ? { pieces: 0, atkPerPiece: 0, taken: 0, dead: 0 } : {
     pieces: +avg((r) => r.B.pieces).toFixed(1),
     atkPerPiece: +avg((r) => r.B.atkPerPiece).toFixed(4),
     taken: +avg((r) => r.B.taken).toFixed(2),
@@ -92,7 +142,10 @@ async function evalCfg(cfg) {
   const wins = rows.filter((r) => r.winner === "A").length;
   /* 综合分：对对手造成的垃圾行（B.taken）+ 自己发出的攻击（含被抵消前的量）权重；
      存活块数给一点点（避免为了贪攻击立刻死）。 */
-  const fitness = +(avg((r) => r.B.taken) + 0.5 * avg((r) => r.A.atkSent) + 0.01 * avg((r) => r.A.pieces)).toFixed(3);
+  /* training：无对手可伤害 → 用「攻击产出 + 存活」做综合分（固定垃圾压力下比较 BOT 强弱） */
+  const fitness = OPP === "training"
+    ? +(0.5 * avg((r) => r.A.atkOut) + 0.02 * avg((r) => r.A.pieces) + 0.05 * avg((r) => (r.A.metrics && r.A.metrics.samples) ? r.A.metrics.holes / r.A.metrics.samples : 0)).toFixed(3)
+    : +(avg((r) => r.B.taken) + 0.5 * avg((r) => r.A.atkSent) + 0.01 * avg((r) => r.A.pieces)).toFixed(3);
   return { cfg: cfg || {}, seeds: SEEDS, n: N, opp: OPP, A, B, wins, fitness, results: rows.map((r) => ({ seed: r.seed, winner: r.winner, apc: +r.A.atkPerPiece.toFixed(4), sent: r.A.atkSent, pieces: r.A.pieces, bTaken: r.B.taken })) };
 }
 
@@ -112,7 +165,7 @@ for (const c of configs) {
   if (JSON_OUT) console.log(JSON.stringify(r));
   else console.log(r.name.padEnd(22) + " fit=" + String(r.fitness).padStart(7) +
     " atk/pc=" + r.A.atkPerPiece + " sent=" + (r.A.sentPerPiece * r.A.pieces).toFixed(1) +
-    " pieces=" + r.A.pieces + " quads=" + (r.A.quads || 0) + " dead=" + (r.A.dead ? 1 : 0) + " maxH=" + r.A.maxH + " plan=" + r.A.planP50 + "ms" +
+    " pieces=" + r.A.pieces + " quads=" + (r.A.quads || 0) + " dead=" + (r.A.dead ? 1 : 0) + " maxH=" + r.A.maxH + " holes=" + r.A.holesAvg + " io=" + r.A.ioAvg + " plan=" + r.A.planP50 + "ms" +
     "  (opp atk/pc=" + r.B.atkPerPiece + ") " + r.wallMs + "ms");
 }
 if (JSON_OUT && out.length > 1) console.log(JSON.stringify({ all: out }));

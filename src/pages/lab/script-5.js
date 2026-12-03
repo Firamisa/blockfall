@@ -167,7 +167,7 @@
       backfire: !!window.__nuke,
       /* 对战 BOT 的挖掘搜索预算（毫秒→确定性展开数/层数；0 = 关掉挖掘搜索） */
       thinkMs: (window.__battleBotThinkMs != null) ? (window.__battleBotThinkMs | 0) : 40,
-      vs: !labSolo,
+      vs: (!labSolo || !!window.__garbageTrain),
       /* 对手（右侧「基准」）的信息：和屏幕右边看到的一致 */
       opp: (function(){
         var ob = [];
@@ -330,7 +330,7 @@
          只在【对局】生效；实验室「单人」勾选后走经典规划器的 6-3 堆叠路径（下面 else 分支）。 */
       var __simplePst = null;
       try{
-        if(!labSolo && typeof aiASimplePlan === "function") __simplePst = playerState();
+        if((!labSolo || window.__garbageTrain) && typeof aiASimplePlan === "function") __simplePst = playerState();
       }catch(e){ __simplePst = null; }
       if(__simplePst){
         var __simplePlan = null;
@@ -807,12 +807,41 @@
     }catch(_){}
     updateOppUi();
   }
+  /* ---------- 单人垃圾训练：固定波次、按块数触发、不依赖对手/CC ----------
+     把波次 push 进 playerAtk（A 的真实待受攻击队列）：消行会正常抵消，0 消行时
+     最老一波进 playerGarbagePending、下一块出块前抬起；缺口列用引擎 garbRand（种子决定）。
+     默认参数（离线校准到接近 vs CC 的存活/压力）：
+       第 10 块后开始，每 12 块一波；每波 4 行，每 6 波 +1 行，封顶 6 行。 */
+  var TRAIN_WAVE_START = 10, TRAIN_WAVE_EVERY = 12, TRAIN_WAVE_ROWS = 4,
+      TRAIN_WAVE_GROWTH = 6, TRAIN_WAVE_CAP = 6;
+  var trainWaves = 0, trainNextAt = TRAIN_WAVE_START, trainLastPieces = -1;
+  function garbageTrainReset(){
+    trainWaves = 0; trainNextAt = TRAIN_WAVE_START; trainLastPieces = -1;
+    try{ window.__trainInfo = { waves: 0, nextAt: trainNextAt }; }catch(e){}
+  }
+  function garbageTrainStep(){
+    if(!window.__garbageTrain) return;
+    if(pieces < trainLastPieces) garbageTrainReset();      /* 新一局 / 重开 */
+    trainLastPieces = pieces;
+    while(pieces >= trainNextAt){
+      var rows = Math.min(TRAIN_WAVE_CAP, TRAIN_WAVE_ROWS + Math.floor(trainWaves / TRAIN_WAVE_GROWTH));
+      try{ playerAtk.push(rows); }catch(e){}
+      trainWaves++;
+      trainNextAt += TRAIN_WAVE_EVERY;
+      try{ window.__trainInfo = { waves: trainWaves, nextAt: trainNextAt, lastRows: rows, pieces: pieces }; }catch(e){}
+    }
+  }
   /* 单步模式也要管住右侧：否则左边停住、右边还在跑，截图就对不上 */
   var origTickBot = tickBot;
   tickBot = function(dt){
     if(labSolo){
-      /* 单人：右侧不推进，但把块数同步给 A，别让「对手领先 2 块」的限速把 A 卡住 */
-      try{ BotField.pieces = pieces; playerAtk.length = 0; playerGarbagePending = 0; }catch(e){}
+      /* 单人：右侧不推进，但把块数同步给 A，别让「对手领先 2 块」的限速把 A 卡住。
+         普通单人清空垃圾；垃圾训练则保留/注入固定波次（不依赖右侧 BOT）。 */
+      try{
+        BotField.pieces = pieces;
+        if(window.__garbageTrain){ garbageTrainStep(); }
+        else { playerAtk.length = 0; playerGarbagePending = 0; }
+      }catch(e){}
       return;
     }
     if(!stepAllowB()) return;
@@ -890,6 +919,10 @@
           '<div class="lab-step lab-imp-row">' +
             '<label title="单人练习：使用经典规划器的 6-3 堆叠（井在第 6 列），不是对战 BOT"><input type="checkbox" id="labSolo"> 单人（6-3 堆叠）</label>' +
             '<label><input type="checkbox" id="labSameSeq"> 同序列</label>' +
+          '</div>' +
+          '<div class="lab-step lab-imp-row">' +
+            '<label title="单人固定垃圾训练（不依赖对手/CC）：第10块后每12块一波4行，每6波+1行、封顶6行；消行可抵消，0消行下一块抬起"><input type="checkbox" id="labGarbageTrain"> 垃圾训练</label>' +
+            '<span id="labTrainState">—</span>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
             '<label title="Nuke：打出的攻击直接变成自己的垃圾（下一块出场前按 cap 抬起，不进攻击条队列）"><input type="checkbox" id="labNuke"> Nuke</label>' +
@@ -1038,8 +1071,9 @@
   var origTakeGarbage = null;
   function setSolo(on){
     labSolo = !!on;
-    /* Backfire / Nuke 模式下单人也要真的吃垃圾（攻击打回自己 / 直接变垃圾），不能把吃垃圾关掉 */
-    var noGarbage = labSolo && !window.__nuke;
+    /* Backfire / Nuke 模式下单人也要真的吃垃圾（攻击打回自己 / 直接变垃圾），不能把吃垃圾关掉；
+       垃圾训练模式下垃圾由固定波次注入，也必须保留真实的抵消/吃下语义。 */
+    var noGarbage = labSolo && !window.__nuke && !window.__garbageTrain;
     if(noGarbage){
       if(!origTakeGarbage){
         origTakeGarbage = playerTakeGarbage;
@@ -1097,6 +1131,23 @@
     if(solo){
       solo.onchange = function(){ setSolo(solo.checked); };
     }
+    /* 垃圾训练：单人 + 固定波次垃圾（不依赖对手/CC） */
+    var gtCb = el_("labGarbageTrain");
+    if(gtCb){
+      gtCb.checked = !!window.__garbageTrain;
+      gtCb.onchange = function(){
+        window.__garbageTrain = !!gtCb.checked;
+        if(window.__garbageTrain){
+          if(solo && !solo.checked) solo.checked = true;
+          setSolo(true);
+          garbageTrainReset();
+          try{ playerAtk.length = 0; playerGarbagePending = 0; }catch(e){}
+        } else {
+          setSolo(solo ? !!solo.checked : false);
+        }
+        try{ start(); }catch(e){}
+      };
+    }
     /* Backfire：打出的攻击进入自己的攻击条（自我攻击）。单人模式下也真的吃垃圾。
        ⚠ 默认关：只有 URL 带 `#backfire=1`（引擎启动时读 hash）才默认勾上。
        以前这里会从 localStorage("lab.backfire") 恢复上次的选择 —— 结果是「打开页面」
@@ -1138,6 +1189,8 @@
       const h = (typeof location !== "undefined" && location.hash) || "";
       if(/(?:^|[#&])step=1/.test(h)){ cb.checked = true; cb.onchange(); }
       if(solo && /(?:^|[#&])solo=1/.test(h)){ solo.checked = true; solo.onchange(); }
+      var gtHash = el_("labGarbageTrain");
+      if(gtHash && /(?:^|[#&])garbagetrain=1/.test(h)){ gtHash.checked = true; if(gtHash.onchange) gtHash.onchange(); }
     }catch(e){}
     /* 同序列：两侧拿同一条 bag 序列（第 N 块完全相同）。切换后重开一局，两侧队列才会重建。 */
     var sameSeqCb = el_("labSameSeq");
@@ -1431,6 +1484,8 @@
       var goalLabel = ({ well: "建井", dig: "挖掘", stack: "进攻/整理" })[goalA] || goalA;
       note.textContent = "AI-A 目标: " + goalLabel + " · 井列 " +
         (wellA >= 0 ? wellA : "—") + " / 基准 井列 " + (wellB >= 0 ? wellB : "—");
+      if(window.__garbageTrain) note.textContent += " · 垃圾训练 波" + trainWaves + "（下一波第 " + trainNextAt + " 块）";
+      setT("labTrainState", window.__garbageTrain ? ("垃圾训练 波" + trainWaves + " · 下一波 " + trainNextAt + " 块") : "—");
     }
     try{
       updateViz("vizA", board, wellA, goalA, previewA);

@@ -23,6 +23,8 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 | bundle | `src/shared/bot/` manifest/模块完整性 | ✓ | ✓ | ✓ |
 | exports | `bots/` 与源码一致 + 沙箱里真能加载 | ✓ | ✓ | ✓ |
 | softland | 对战 BOT 搜索支持软降落点（屋檐下 tuck 回归） | ✓ | ✓ | ✓ |
+| holdiquad | hold-I 两步四消前瞻（截图局面） | ✓ | ✓ | ✓ |
+| training | 确定性单人垃圾训练（无对手/CC，同 seed 可复现） | — | ✓ | ✓ |
 | syntax | 三页构建语法检查（`tools/build.mjs --check`） | ✓ | ✓ | ✓ |
 | solo | 旧规划器单人（`tools/sim/lab-sim.mjs`，well/dig/sequence） | 3×150 | 5×200 | 5×200 |
 | vs | **历史/内部**：旧规划器对战预设（已无 UI 入口，保留回归） | 1×40 | 2×80 | 2×80 |
