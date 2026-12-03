@@ -307,7 +307,11 @@
         /* 落点可视化：用这一手真实计划推演当前块落点（只画第 1 块，实线）。
            预测下一块要换评估器，容易和 BOT 实际选择不一致，先不画虚线。 */
         try{
-          var __pv = labPreviewSimple((typeof board !== "undefined") ? board : __simplePst.board, __simplePst, plan);
+          var __pvT0 = (typeof performance !== "undefined" ? performance.now() : Date.now());
+          var __pv = (typeof aiASimplePreview === "function")
+            ? aiASimplePreview(__simplePst, 3, plan)
+            : labPreviewSimple((typeof board !== "undefined") ? board : __simplePst.board, __simplePst, plan);
+          previewAStats.computeMs = Math.round(((typeof performance !== "undefined" ? performance.now() : Date.now()) - __pvT0) * 10) / 10;
           setPreviewA(__pv);
         }catch(e){ setPreviewA(null); }
       } else {

@@ -26,7 +26,7 @@ const env = {
   DSH_WAIT: "9000",
   DSH_LOG: "1",
   CDP_PORT: "9417",
-  DSH_POST: 'JSON.stringify({flags:(typeof BOT_FLAG_NAMES!=="undefined")?BOT_FLAG_NAMES.length:-1,worker:(typeof botWorkersReady!=="undefined")?botWorkersReady:null,pieces:(typeof pieces!=="undefined")?pieces:-1,bot:(typeof BotField!=="undefined")?BotField.pieces:-1,workerErrs:(window.__botWorkerLog||[]).length,digThinkInput:!!document.getElementById("labBattleThinkMs"),digThinkVal:(typeof window.__battleBotThinkMs!=="undefined")?window.__battleBotThinkMs:null,previewApplied:(window.__botPreviewStats&&window.__botPreviewStats.applied)||0,previewA:(window.__botPreviewRef&&window.__botPreviewRef.length)||0})',
+  DSH_POST: 'JSON.stringify({flags:(typeof BOT_FLAG_NAMES!=="undefined")?BOT_FLAG_NAMES.length:-1,worker:(typeof botWorkersReady!=="undefined")?botWorkersReady:null,pieces:(typeof pieces!=="undefined")?pieces:-1,bot:(typeof BotField!=="undefined")?BotField.pieces:-1,workerErrs:(window.__botWorkerLog||[]).length,digThinkInput:!!document.getElementById("labBattleThinkMs"),digThinkVal:(typeof window.__battleBotThinkMs!=="undefined")?window.__battleBotThinkMs:null,previewApplied:(window.__botPreviewStats&&window.__botPreviewStats.applied)||0,previewA:(window.__botPreviewRef&&window.__botPreviewRef.length)||0,previewLen:(window.__lab&&window.__lab.debug)?((window.__lab.debug().previewA||[]).length||0):0,previewMs:(window.__botPreviewStats&&window.__botPreviewStats.computeMs)||0})',
 };
 const r = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env, 120000);
 let parsed = null;
@@ -46,19 +46,23 @@ if (parsed.workerErrs > 0) { console.error("FAIL Worker 有错误日志: " + JSO
 if (!parsed.digThinkInput) { console.error("FAIL 实验室缺少对战 BOT 挖掘思考预算输入框"); process.exit(1); }
 if (!(parsed.digThinkVal >= 0)) { console.error("FAIL 对战 BOT 挖掘预算全局未初始化: " + JSON.stringify(parsed)); process.exit(1); }
 if (!(parsed.previewApplied > 0)) { console.error("FAIL 对战 BOT 落点预览没有生效: " + JSON.stringify(parsed)); process.exit(1); }
+if (!(parsed.previewLen >= 2)) { console.error("FAIL 落点预览只画了当前块（应含后续块）: " + JSON.stringify(parsed)); process.exit(1); }
 console.log("PASS 实验室页：flags=" + parsed.flags + " worker=" + parsed.worker + " 左侧=" + parsed.pieces + " 右侧=" + parsed.bot);
 
 /* 3) 玩家页能加载（不启动对局，只验证脚本无语法/加载错误） */
 const playerUrl = "file:///" + path.join(ROOT, "方块狂潮.html").replace(/\\/g, "/");
 const env2 = Object.assign({}, env, {
   DSH_URL: playerUrl, DSH_WAIT: "1500", CDP_PORT: "9418",
-  DSH_POST: 'JSON.stringify({ok:(typeof start==="function"),bot:(typeof botPlanActions==="function")})',
+  DSH_POST: 'JSON.stringify({ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)})',
 });
 const r2 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env2, 120000);
 let p2 = null;
 try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r2.out); if (m) p2 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
 if (r2.code !== 0 || !p2 || !p2.ok || !p2.bot) { console.error("FAIL 玩家页加载异常：" + (r2.out.slice(-600))); process.exit(1); }
-console.log("PASS 玩家页：start()/botPlanActions 可用");
+if (!p2.seedActive || p2.seedActive <= 0) { console.error("FAIL 随机模式没有生成可显示的本局序列种子: " + JSON.stringify(p2)); process.exit(1); }
+if (p2.seedFixed === 0 && p2.seedValue !== "") { console.error("FAIL 随机模式不该把本局种子直接填进输入框: " + JSON.stringify(p2)); process.exit(1); }
+if (p2.seedFixed === 0 && !/^本局 \d+$/.test(p2.seedPlaceholder || "")) { console.error("FAIL 序列种子提示文字没有显示本局种子: " + JSON.stringify(p2)); process.exit(1); }
+console.log("PASS 玩家页：start()/botPlanActions 可用；序列种子提示=" + p2.seedPlaceholder + "（输入框值保持空）");
 
 /* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题）
    ----------------------------------------------------------------------------

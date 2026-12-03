@@ -551,6 +551,9 @@ function fits(type, rot, x, y){
    它们一次消行调多少次取决于帧数 —— 共用一条流的话，同样是种子 5，第二袋就不一样了。
    单独一条流以后，实际对局里「同种子同序列」才真的成立，回放和 A/B 才有意义。 */
 let bagSeedIn = 0, bagSeedState = 0;
+/* 没填种子（随机模式）时，每局开始生成一个随机种子，并真的用它驱动洗袋/垃圾列：
+   这样设置里显示的「本局种子」是可复现的（把该值填回输入框即可重放同一序列）。 */
+let randomSeedForRun = 0;
 /* 垃圾行的「空缺列」也要跟种子走：否则同一种子每局吃到的垃圾列不同，
    回放/对比就没法复现。这里用**独立的**随机流（种子派生），
    不和方块队列共用，避免"吃垃圾"改变方块顺序。 */
@@ -560,7 +563,7 @@ function garbSetSeed(s){
   garbSeedState = v || 0;
 }
 function garbRand(){
-  if(!bagSeedIn) return Math.random();
+  if(!garbSeedState) return Math.random();
   let x = garbSeedState || 1;
   x ^= x << 13; x >>>= 0;
   x ^= x >>> 17;
@@ -576,8 +579,15 @@ function bagSetSeed(s){
      "同一个种子"会跑出不同开局（实测种子 5 一次 L,J,I… 另一次 T,O,T…）。 */
   try{ bag = []; queue = []; }catch(e){}
 }
-function bagSeedReset(){ bagSeedState = bagSeedIn; garbSetSeed(bagSeedIn); }
+function bagSeedReset(){
+  if(!bagSeedIn) randomSeedForRun = ((Math.random() * 0xffffffff) >>> 0) || 1;
+  const s = bagSeedIn || randomSeedForRun;
+  bagSeedState = s;
+  garbSetSeed(s);
+}
 function bagSeed(){ return bagSeedIn; }
+/* 当前这一局实际生效的种子：用户填了就用用户的，否则用本局生成的随机种子（供设置面板显示） */
+function bagSeedActive(){ return bagSeedIn || randomSeedForRun; }
 function bagRand(){
   if(!bagSeedState) return Math.random();
   let x = bagSeedState;
@@ -605,6 +615,7 @@ try{
   if(__cm) BF_CAP_H = Math.max(0, Math.min(20, parseInt(__cm[1], 10) || 0));
   window.__bagSetSeed = bagSetSeed;          // 控制台 / 测试入口
   window.__bagSeed = bagSeed;
+  window.__bagSeedActive = bagSeedActive;
 }catch(e){}
 /* 当前生效的反噬上限：hash 覆盖优先，否则读 tune.bfCap（默认 14，夹在 8~20） */
 function bfCapLimit(){
@@ -1388,7 +1399,8 @@ function reset(){
   board = [];
   for(let r=0;r<TOT;r++) board.push(new Array(COLS).fill(0));
   bag = []; queue = []; queueEnd = []; holdType = null; canHold = true;
-  bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始
+  bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始；随机模式则生成本局种子
+  try{ if(window.__updateSeedUI) window.__updateSeedUI(); }catch(e){}
   if(labSameSeq) seqReset();   // 新局：两侧游标归零，从同一条 bag 序列重新开始
   score = 0; lines = 0; level = 1; combo = -1; b2b = false; tspins = 0;
   b2bChain = 0; lastClear = { spin:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
@@ -6829,7 +6841,13 @@ function syncTuneUI(){
      留空 = 用 Math.random 每局随机。改完立刻按新种子重开一局。 */
   const seedInp = el("inBagSeed");
   if(seedInp){
-    const syncSeedUI = function(){ seedInp.value = bagSeed() ? String(bagSeed()) : ""; };
+    const syncSeedUI = function(){
+      const fixed = bagSeed();
+      seedInp.value = fixed ? String(fixed) : "";              /* 只在用户设了种子时填入值 */
+      const active = bagSeedActive();
+      seedInp.placeholder = fixed ? "随机" : (active ? ("本局 " + active) : "随机");  /* 随机时显示本局实际种子，不填值 */
+    };
+    try{ window.__updateSeedUI = syncSeedUI; }catch(e){}
     seedInp.addEventListener("change", function(){
       const v = Math.max(0, Math.floor(Number(seedInp.value) || 0));
       bagSetSeed(v);

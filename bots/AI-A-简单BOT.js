@@ -595,6 +595,87 @@
     return iOnlyFromHeights(ctx.stats.h, ctx.well, 2);
   }
 
+  /* ---------------------------------------------------------------- 落点预览（实验室可视化用）
+     返回当前块 + 后续 count-1 块「按本 BOT 自己的评估」会放的位置：
+       · 第 1 块严格按传入的真实计划推演（与 aiASimplePlan 的结果一致）；
+       · 后续块用 candidates() 的单步最优（与本 BOT 的候选评估同口径），
+         不跑完整 beam，避免预览拖慢规划；
+       · 只读 state，不改任何全局/盘面。 */
+  function aiASimplePreview(state, count, plan) {
+    if (!state || !state.cur || !state.board) return [];
+    count = count | 0;
+    if (count < 1) count = 1;
+    if (count > 4) count = 4;
+    var acts = (plan || []).slice();
+    if (!acts.length) return [];
+    var bd = cloneGrid(state.board);
+    var out = [];
+    var type = state.cur.type, rot = state.cur.rot | 0, x = state.cur.x | 0, y = state.cur.y;
+    var hold = state.hold || null, next = (state.next || []).slice();
+    var b2b = !!state.b2b, combo = state.combo | 0, garbage = state.garbage | 0;
+    /* 第一块：hold 动作先换牌，再从标准生成位推演计划 */
+    if (acts[0] === "hold") {
+      var h = hold || next[0];
+      if (!h) return [];
+      if (!hold) next = next.slice(1);
+      type = h;
+      rot = 0;
+      var sp = spawnPose(bd, h);
+      x = sp.x; y = sp.y;
+      hold = state.cur.type;
+      acts = acts.slice(1);
+    }
+    if (!acts.length) return [];
+    var lastRot = false;
+    for (var i = 0; i < acts.length; i++) {
+      var a = acts[i];
+      if (a === "left" || a === "right") {
+        var dx = a === "left" ? -1 : 1;
+        if (fits(bd, type, rot, x + dx, y)) x += dx;
+      } else if (a === "cw" || a === "ccw") {
+        var to = (rot + (a === "cw" ? 1 : 3)) % 4;
+        var table = null;
+        try { table = kickTable(type)[String(rot) + String(to)]; } catch (e) { table = null; }
+        if (!table) table = [[0, 0]];
+        for (var k = 0; k < table.length; k++) {
+          var off = table[k];
+          if (fits(bd, type, to, x + off[0], y + off[1])) {
+            x += off[0]; y += off[1]; rot = to; lastRot = true;
+            break;
+          }
+        }
+      } else if (a === "soft") {
+        if (fits(bd, type, rot, x, y + 1)) y++;
+      } else if (a === "hard") {
+        while (fits(bd, type, rot, x, y + 1)) y++;
+        break;
+      }
+    }
+    out.push({ type: type, rot: rot, x: x, y: y });
+    var sim = simPlace(bd, type, rot, x, y, lastRot, 0);
+    bd = sim.grid;
+    b2b = nextB2B(b2b, sim.lines, sim.spin, sim.perfect);
+    combo = nextCombo(combo, sim.lines);
+
+    /* 后续块：本 BOT 单步候选第一名（不跑 beam，预览要轻） */
+    for (var n = 1; n < count; n++) {
+      var piece = next[0];
+      if (!piece) break;
+      var ctx = ctxOf(bd);
+      var sp2 = spawnPose(bd, piece);
+      var cands = candidates(bd, piece, b2b, combo, garbage, ctx, sp2);
+      if (!cands.length) break;
+      var c = cands[0];
+      out.push({ type: piece, rot: c.cell.rot, x: c.cell.x, y: c.cell.y });
+      var sim2 = simPlace(bd, piece, c.cell.rot, c.cell.x, c.cell.y, c.lastRot || false, c.lastKick || 0);
+      bd = sim2.grid;
+      b2b = nextB2B(b2b, sim2.lines, sim2.spin, sim2.perfect);
+      combo = nextCombo(combo, sim2.lines);
+      next = next.slice(1);
+    }
+    return out;
+  }
+
   /* ---------------------------------------------------------------- 对外入口 */
   function aiASimplePlan(state) {
     if (!state || !state.cur || !state.board) return fallbackPlan();
@@ -660,6 +741,8 @@
   try { globalThis.aiASimplePlan = aiASimplePlan; } catch (e) {}
   try { window.aiASimpleMeta = aiASimpleMeta; } catch (e) {}
   try { globalThis.aiASimpleMeta = aiASimpleMeta; } catch (e) {}
+  try { window.aiASimplePreview = aiASimplePreview; } catch (e) {}
+  try { globalThis.aiASimplePreview = aiASimplePreview; } catch (e) {}
 })();
 
 /* ====================== 简单规划器源码结束 ====================== */
