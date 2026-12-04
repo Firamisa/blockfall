@@ -118,6 +118,7 @@ export class Field {
     this.combo = -1;
     this.b2bChain = 0;
     this.b2bChainMax = 0;
+    this.comboMax = 0;
     this.lastAction = "spawn";
     this.lastKick = 0;
     this.dead = false;
@@ -344,6 +345,7 @@ export class Field {
       if (this.b2bChain > this.b2bChainMax) this.b2bChainMax = this.b2bChain;
       this.b2b = hard;
       this.combo++;
+      if (this.combo > this.comboMax) this.comboMax = this.combo;
     }
     this.lastLock = {
       type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: n,
@@ -579,6 +581,8 @@ export function runSolo(opts) {
     clear: F.clear.slice(),
     lines: F.lines,
     spinClears: F.spinClears,
+    comboMax: F.comboMax | 0,
+    b2bChainMax: F.b2bChainMax | 0,
     maxH: F.maxH,
     dead: !!F.dead,
     planMs: { p50: planMs.length ? +planMs[Math.floor(planMs.length * 0.5)].toFixed(1) : 0, max: planMs.length ? +planMs[planMs.length - 1].toFixed(1) : 0 },
@@ -629,6 +633,8 @@ export function runTraining(opts) {
     clear: F.clear.slice(),
     lines: F.lines,
     spinClears: F.spinClears,
+    comboMax: F.comboMax | 0,
+    b2bChainMax: F.b2bChainMax | 0,
     atkOut: F.atkOut,
     atkSent: F.atkSent,
     canceled: F.canceled,
@@ -691,7 +697,7 @@ export function runGame(opts) {
     atkOut: f.atkOut, atkSent: f.atkSent, canceled: f.canceled, taken: f.taken,
     garbageRises: f.garbageRises, atkPerPiece: f.pieces ? +(f.atkOut / f.pieces).toFixed(4) : 0,
     sentPerPiece: f.pieces ? +(f.atkSent / f.pieces).toFixed(4) : 0,
-    b2bChainMax: f.b2bChainMax || 0, maxH: f.maxH,
+    b2bChainMax: f.b2bChainMax || 0, comboMax: f.comboMax || 0, maxH: f.maxH,
     acts: f.acts, actsPerPiece: f.pieces ? +(f.acts / f.pieces).toFixed(2) : 0,
     planMs: msOf(f), planErrors: f.planErrors.length,
     dead: f.dead, topout: f.dead,

@@ -47,7 +47,7 @@
   var W_RUN = 16;         /* 「只缺井列」的连续行数（上限 4）每行 */
   var W_FILL = 12;        /* 底部 4 行（除井列）每填 1 格 */
   var W_OCC_WELL = 2600;  /* 非四消地占用井列 */
-  var W_BREAK_B2B = 320;  /* 消 1~3 行（断 B2B）额外罚分 */
+  var W_BREAK_B2B = 0;    /* 普通消行（断 B2B）的额外罚分：0 = 放开，允许打 Combo 增加攻击；四消仍靠攻击值优先 */
   var W_TS_SINGLE_BAD = 400;   /* 会堵洞/占井/增加覆盖的 TSS/Mini 额外罚分 */
   var W_TS_SINGLE_CLEAN = 0;   /* 干净的 TSS/Mini（不新造洞、不占井、不增加覆盖）不额外罚：TSS 也有不堵洞的解法 */
   var W_DIG_LINE = 60;    /* DIG 模式每消 1 行 */

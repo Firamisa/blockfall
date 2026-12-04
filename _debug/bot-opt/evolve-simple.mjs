@@ -22,12 +22,12 @@ import { makeEngineBox, runTraining } from "../../tools/sim/lib.mjs";
 
 const BASE = fs.readFileSync(path.join(ROOT, "src/shared/ai-a-simple.js"), "utf8");
 const PARAMS = [
-  { k: "W_HOLE", min: 32, max: 90, step: 1 },
-  { k: "W_COVER", min: 0, max: 8, step: 0.5 },
+  { k: "W_HOLE", min: 48, max: 90, step: 1 },
+  { k: "W_COVER", min: 2, max: 8, step: 0.5 },
   { k: "W_RUN", min: 6, max: 30, step: 1 },
   { k: "W_FILL", min: 4, max: 24, step: 1 },
   { k: "W_OCC_WELL", min: 1800, max: 3200, step: 100 },
-  { k: "W_BREAK_B2B", min: 80, max: 480, step: 20 },
+  { k: "W_BREAK_B2B", min: 0, max: 320, step: 20 },
   { k: "W_DEAD_H", min: 30, max: 120, step: 5 },
   { k: "W_HIGH_RISK", min: 200, max: 800, step: 20 },
   { k: "DIG_HOLES", min: 2, max: 5, step: 1 },
@@ -103,6 +103,8 @@ function aggMetrics(runs) {
     deadAny: runs.some(r => r.dead),
     atkPerPiece: +avg(r => r.pieces ? r.atkOut / r.pieces : 0).toFixed(4),
     quadsPer100: +avg(r => r.pieces ? 100 * (r.clear[4] || 0) / r.pieces : 0).toFixed(2),
+    comboMax: Math.max(0, ...runs.map(r => r.comboMax | 0)),
+    ordinaryClears: +avg(r => ((r.clear[1] || 0) + (r.clear[2] || 0) + (r.clear[3] || 0))).toFixed(1),
     linesPerPiece: +avg(r => r.pieces ? r.lines / r.pieces : 0).toFixed(3),
     avgHoles: +(holes.reduce((a, b) => a + b, 0) / n).toFixed(2),
     hp90, hmax: hs.length ? hs[hs.length - 1] : 0,
@@ -127,16 +129,19 @@ function evaluate(cfg) {
 function fitness(m, cfg) {
   const surv = k => Math.max(0, Math.min(1, m[k].piecesMin / ENVS[k].maxPieces));
   const avgSurv = k => Math.max(0, Math.min(1, m[k].piecesAvg / ENVS[k].maxPieces));
-  let f = 120 * surv("none") + 180 * surv("low") + 80 * avgSurv("low") + 80 * avgSurv("std");
-  f -= 8 * m.low.avgHoles + 3 * Math.max(0, m.low.hp90 - 12) + 2 * Math.max(0, m.low.hmax - 18);
-  f -= 3 * m.none.avgHoles + 1 * Math.max(0, m.none.hp90 - 12);
-  f -= 4 * m.std.avgHoles;
-  f += 40 * m.std.atkPerPiece + 2 * m.std.quadsPer100;
+  /* 堆叠稳定：存活是门槛，洞/高度是主罚分 */
+  let f = 120 * surv("none") + 180 * surv("low") + 70 * avgSurv("low") + 80 * avgSurv("std");
+  f -= 14 * m.none.avgHoles + 12 * m.low.avgHoles + 10 * m.std.avgHoles;
+  f -= 3 * Math.max(0, m.none.hp90 - 10) + 3 * Math.max(0, m.low.hp90 - 12) + 2 * Math.max(0, m.std.hp90 - 12);
+  /* 攻击：普通消行/Combo 放开；四消为主，攻击/Combo 为辅 */
+  f += 8 * m.none.quadsPer100 + 10 * m.low.quadsPer100 + 12 * m.std.quadsPer100;
+  f += 25 * m.std.atkPerPiece + 10 * m.low.atkPerPiece;
+  f += 1.5 * m.std.comboMax + 0.5 * m.low.comboMax;
   /* 正则：不要离默认值太远，降低过拟合 */
   if (cfg && DEFAULTS) {
     let l1 = 0;
     for (const p of PARAMS) l1 += Math.abs((cfg[p.k] ?? 0) - DEFAULTS[p.k]) / (p.max - p.min);
-    f -= 35 * (l1 / PARAMS.length);
+    f -= 40 * (l1 / PARAMS.length);
   }
   return +f.toFixed(4);
 }

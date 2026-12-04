@@ -188,8 +188,8 @@ let BOT_BAND_HOLE_W = 20;   // 四消带（井底往4 行）里出现洞：每�
                             /* 试过 90/110/140/180，在"真·固定序下与 40 逐块完全一致（6 个种子）保持 40
                                之前"140 更好"是随机序列造成的假象*/
 let BOT_NO_ORD_MAXH = 8;   // 「不许普通消行」只在堆这个值时生效；更高就允许自救（离线调参结果）
-let BOT_NO_ORD_W = 20;      // 井的健康时打普通消行（1~3 行）：扣多少
-let BOT_NO_ORD_HARD = 1;
+let BOT_NO_ORD_W = 0;       // 普通消行（1~3 行）惩罚：0 = 放开，允许打 Combo；四消仍优先
+let BOT_NO_ORD_HARD = 0;    // 0 = 不再硬禁普通消行
 /* [fix3/diag A] 换牌支线里「I 要留给四消」的硬禁（IswapBlockedB）只在「直接落这一块还有干净落点」时生效。
    旧行为：只要井没就绪（iPot<1）就禁止换 I → 直接落全造洞时无路可走（14 个失败种子里 12 个是这条）。
    0 = 旧行为，1 = 修好后行为。 */
@@ -198,7 +198,7 @@ let BOT_ISWAP_GUARD = 1;
    整段禁令跳过 → 高位时主动打普通单消。1 = 始终先剔除 1~3 行消、只有剔完没候选才回退。 */
 let BOT_NO_ORD_ALLH = 1;
 /* [fix3/diag C] 根层「直接落有干净候选时，hold 支线第一手也不许造洞」。0 = 旧行为。 */
-let BOT_HOLD_CLEAN_ROOT = 1;    // AI-A 纯四消：普通消行直接剔除（堆高 > BOT_NO_ORD_MAXH 时放行）
+let BOT_HOLD_CLEAN_ROOT = 0;    // 0 = 不再在序列根层剔除普通消行（放开 Combo）
 let BOT_UNFILLABLE_W = 12; // 「Next 窗口里没有块型能填」的洞：每格扣多少（I 不算，井列不算）
 let BOT_NARROW_HOLE_W = 0;  // 1 格的洞（只有 I/J/L 竖着能填）每格额外罚多少
 let BOT_FLEX_ONLY_SZO = 0; // 1 = 只统S/Z/O（已改为下面的新口径
