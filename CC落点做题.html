@@ -104,6 +104,14 @@
         <label>种子 <input id="quizSeed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
         <button class="btn" id="quizGen">生成新题</button>
       </div>
+      <div class="quiz-moderow">
+        <label>题型
+          <select id="quizMode">
+            <option value="tspin" selected>T-Spin 4 块题</option>
+            <option value="single">单块落点题</option>
+          </select>
+        </label>
+      </div>
       <div class="quiz-status" id="quizStatus">正在等待引擎…</div>
       <div class="quiz-result" id="quizResult"></div>
       <div class="quiz-actions">

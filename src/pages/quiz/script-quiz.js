@@ -5,6 +5,7 @@
   var Q = FIXED.slice();
   var seedVal = 0, generating = false;
   var idx = 0, q = null, phase = "idle", lock = null, result = null, uid = 200000, cellUid = 400000;
+  var mode = "tspin", piecesToPlay = 1, locks = [];
   var results = [];
   var $ = function(id){ return document.getElementById(id); };
   function labelRank(r, n){
@@ -45,7 +46,7 @@
   }
   function setProgress(){
     var p=$("quizProgress");
-    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + seedVal + " · 第 " + q.pieces + " 块";
+    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + seedVal + " · 第 " + q.pieces + " 块" + ((q.piecesToPlay || 1) > 1 ? " · T-Spin 4块" : "");
   }
   async function generateQuestions(seed){
     seed = seed >>> 0 || 1;
@@ -56,10 +57,12 @@
     setNextEnabled(false);
     try{
       await window.CCTopK.init();
-      var qs = await window.QuizSeedGen.generate(seed, 30);
+      var sel = $("quizMode"); mode = sel ? sel.value : mode;
+      var want = 30;
+      var qs = await window.QuizSeedGen.generate(seed, want, mode);
       Q = qs; seedVal = seed; idx = 0; results.length = 0;
       load(0);
-      setStatus("种子 " + seed + " · 已生成 " + Q.length + " 题。落子前隐藏 BOT/CC；空格硬降。");
+      setStatus("种子 " + seed + " · 已生成 " + Q.length + " 题（" + (mode === "tspin" ? "T-Spin 4 块" : "单块") + "）" + (Q.length < want ? "，本种子实际可用的 T-Spin 事件不足 " + want + " 题" : "") + "。落子前隐藏 BOT/CC；空格硬降。");
     }catch(e){
       Q = FIXED.slice(); seedVal = seed; idx = 0;
       load(0);
@@ -74,9 +77,10 @@
   function load(i){
     if(!Q.length){ setStatus("题库为空"); return; }
     idx = ((i % Q.length) + Q.length) % Q.length;
-    q = Q[idx]; phase = "play"; lock = null; result = null;
+    q = Q[idx]; phase = "play"; lock = null; result = null; locks = [];
+    piecesToPlay = q.piecesToPlay || ((q.mode === "tspin") ? 4 : 1);
     clearResult(); setNextEnabled(false); setProgress();
-    setStatus("落子前隐藏 BOT/CC。用游戏键位放一块：←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。");
+    setStatus((piecesToPlay > 1 ? "T-Spin 4 块题：还需放 " + piecesToPlay + " 块，目标做出 T-Spin。" : "单块题：落子后按 CC 排名判定。") + " ←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。" + (q.garbage ? "（当前待受垃圾 " + q.garbage + " 行）" : ""));
     try{
       tune.mode = "practice";                 /* 0G：给思考时间，不自动下落 */
       running = true; paused = false; over = false;
@@ -91,6 +95,12 @@
       playerAtk.length = 0; botAtk.length = 0; playerGarbagePending = 0;
       window.__labInputOff = false;
       window.__labQuizOnLock = function(pl){
+        if(phase !== "play") return;
+        locks.push(pl);
+        if(locks.length < piecesToPlay){
+          setStatus("已放 " + locks.length + " / " + piecesToPlay + " 块，还需 " + (piecesToPlay - locks.length) + " 块。");
+          return;
+        }
         lock = pl;
         /* 等 lockPiece 写完盘面再结算，避免跟消行动画抢状态 */
         setTimeout(function(){ if(phase === "play") finalize(); }, 0);
@@ -101,7 +111,9 @@
   }
 
   function finalize(){
-    if(!q || phase !== "play" || !lock) return;
+    if(!q || phase !== "play") return;
+    if((q.piecesToPlay || 1) > 1 || q.mode === "tspin"){ finalizeTspin(); return; }
+    if(!lock) return;
     phase = "reveal";
     try{ paused = true; window.__labInputOff = true; }catch(e){}
     var cells = cellsFor(lock.type, lock.rot, lock.x, lock.y);
@@ -125,6 +137,56 @@
     show("user");
   }
 
+  function finalizeTspin(){
+    if(!q || phase !== "play") return;
+    phase = "reveal";
+    try{ paused = true; window.__labInputOff = true; }catch(e){}
+    var userTs=0, userTsLines=0, lockList=[];
+    for(var i=0;i<locks.length;i++){
+      var l=locks[i];
+      var spin = !!(l.spin && l.spin.spin);
+      var isTs = spin && l.type === "T";
+      if(isTs){ userTs++; userTsLines += (l.lines|0); }
+      lockList.push({ type:l.type, rot:l.rot, x:l.x, y:l.y, lines:l.lines|0, tspin:isTs, mini:!!(l.spin && l.spin.mini) });
+    }
+    var b4=q.bot4 || {ts:0,lines:0,moves:[]};
+    var verdict;
+    if(userTs > b4.ts) verdict = "你更好";
+    else if(userTs < b4.ts) verdict = "BOT 更好";
+    else if(userTs === 0) verdict = "双方都没做出 T-Spin";
+    else verdict = "同为 T-Spin x" + userTs;
+    result = { mode:"tspin", verdict:verdict, userTs:userTs, userTsLines:userTsLines, bot4:b4, locks:lockList, target:q.target };
+    results.push({ idx:idx, seed:q.seed, pieces:q.pieces, mode:"tspin", verdict:verdict,
+      userTs:userTs, userTsLines:userTsLines, userLocks:lockList, bot4:b4, target:q.target,
+      question:{ cur:q.cur, hold:q.hold, next:q.next } });
+    renderTspinResult();
+    setNextEnabled(true);
+    setStatus("CC 判定：" + verdict + "。可点下一题。");
+  }
+  function renderTspinResult(){
+    var r=$("quizResult"); if(!r || !result) return;
+    var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
+    var html = '<div class="quiz-verdict ' + cls + '">CC 判定：' + result.verdict + '</div>';
+    html += '<div class="quiz-rank">你的 T-Spin：<b>' + result.userTs + '</b> 次（共 ' + result.userTsLines + ' 行）</div>';
+    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + result.bot4.ts + '</b> 次（共 ' + (result.bot4.lines|0) + ' 行）</div>';
+    if(result.target){
+      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 T-Spin（' + result.target.lines + ' 行），本应从第 ' + result.target.snapshotPieces + ' 块开始做。</div>';
+    }
+    html += '<div class="quiz-locks"><b>你的 4 块：</b>';
+    for(var i=0;i<result.locks.length;i++){
+      var l=result.locks[i];
+      html += '<div>' + (i+1) + '. ' + l.type + ' · ' + (l.tspin ? ('T-Spin' + (l.lines ? ' ' + l.lines + '行' : '')) : '普通') + '</div>';
+    }
+    html += '</div>';
+    html += '<div class="quiz-locks"><b>BOT 的 4 块：</b>';
+    var moves=result.bot4.moves||[];
+    for(var j=0;j<moves.length;j++){
+      var m=moves[j];
+      html += '<div>' + (j+1) + '. ' + m.type + ' · ' + (m.tspin ? ('T-Spin' + (m.lines ? ' ' + m.lines + '行' : '')) : '普通') + '</div>';
+    }
+    html += '</div>';
+    r.innerHTML = html;
+  }
   function renderResult(){
     var r=$("quizResult"); if(!r) return;
     var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
@@ -188,10 +250,20 @@
     if(generating) return;
     generateQuestions(readSeedInput());
   });
+  var modeSel = $("quizMode");
+  if(modeSel){
+    mode = modeSel.value || mode;
+    modeSel.onchange = function(){
+      mode = modeSel.value || "tspin";
+      if(!generating) generateQuestions(seedVal || readSeedInput());
+    };
+  }
   var seedInput = $("quizSeed");
   if(seedInput) seedInput.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); if(!generating) generateQuestions(readSeedInput()); } });
   try{
-    window.__quizState = function(){ return { idx: idx, phase: phase, seed: seedVal, q: q ? { seed:q.seed, pieces:q.pieces } : null, lock: lock, result: result, pieces: (typeof pieces !== "undefined" ? pieces : -1) }; };
+    window.__quizState = function(){ return { idx: idx, phase: phase, seed: seedVal, mode: mode, piecesToPlay: piecesToPlay,
+      q: q ? { seed:q.seed, pieces:q.pieces, mode:q.mode } : null, locks: locks.slice(), lock: lock, result: result,
+      pieces: (typeof pieces !== "undefined" ? pieces : -1) }; };
     window.__quizGenerate = function(s){ generateQuestions(s >>> 0); };
     window.__quizLoad = load;
     window.__quizNext = next;

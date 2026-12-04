@@ -177,7 +177,7 @@
     return false;
   }
   /* CC 完整打一局垃圾测试，记录第 15 块之后的局面；返回快照数组。 */
-  function runCCGarbageGame(seed, snapshots, wantPieces, dbg){
+  function runCCGarbageGame(seed, snapshots, wantPieces, dbg, events){
     var rnd=rng32(seed ^ 0x9e3779b9), bag=makeBag(rnd);
     var board=emptyBoard(), hold=null, queue=[], pieces=0;
     for(var i=0;i<8;i++) queue.push(bag());
@@ -204,7 +204,7 @@
       var cc;
       try{
         cc=window.CCTopK.query(state,24,pending).map(function(c){
-          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
+          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, lines:c.lines, tspin:c.tspin, cells:ccCells(c) };
         });
       }catch(e){ dbg.ccErr++; break; }
       if(!cc || !cc.length) break;
@@ -225,6 +225,17 @@
         top=cand; break;
       }
       if(!top){ dbg.dead++; break; }
+      if(top.tspin>0){
+        dbg.tspinTop++;
+        if(top.lines>0 && pieces>=19 && events){
+          var snapForQ=null;
+          for(var sfix=snapshots.length-1;sfix>=0;sfix--) if(snapshots[sfix].pieces===pieces-4){ snapForQ=snapshots[sfix]; break; }
+          if(snapForQ){
+            events.push({ pieces:pieces, ts:top.tspin, lines:top.lines, snapshotPieces:pieces-4,
+              type:window.CCTopK.TYPES[top.piece], cells:top.cells, snap:snapForQ });
+          }
+        }
+      }
       var topType=window.CCTopK.TYPES[top.piece];
       var lines=applyCCMove(board, topType, top.cells);
       if(lines<0){ dbg.dead++; break; }
@@ -263,14 +274,94 @@
     }
     return out;
   }
-  async function generate(seed, count){
+  function tsFilled(board,r,c){
+    if(r<0||r>=40||c<0||c>=10) return true;
+    return !!board[r][c];
+  }
+  function detectTSpin(boardBefore, type, rot, x, y, lines){
+    if(type!=="T" || lines<=0) return false;
+    var cr=y+1, cc=x+1;
+    var corners=[[cr-1,cc-1],[cr-1,cc+1],[cr+1,cc-1],[cr+1,cc+1]];
+    var n=0; for(var i=0;i<4;i++) if(tsFilled(boardBefore,corners[i][0],corners[i][1])) n++;
+    return n>=3;
+  }
+  function simulateBot4(snap){
+    var board=snap.board.map(function(row){ return row.slice(); });
+    var hold=snap.hold, queue=snap.next.slice(), current=snap.cur.type;
+    var moves=[], ts=0, lines=0;
+    for(var i=0;i<4;i++){
+      if(!current) break;
+      var state={
+        board:boardChars(board), cur:spawn(current), hold:hold, next:queue.slice(),
+        pieces:i, canHold:true, garbage:0, garbageOpp:0, garbageWaves:[], garbageOppWaves:[],
+        lines:0,b2b:false,combo:0,quads:0,quadsOpp:0,backfire:false,vs:true,
+      };
+      var plan=null;
+      try{ plan=aiASimplePlan(state); }catch(e){ plan=null; }
+      if(!plan || !plan.length) plan=["hard"];
+      var before=board.map(function(row){ return row.slice(); });
+      var res=executePlan(board,current,hold,queue,plan);
+      if(!res || !res.placement) break;
+      var isTs=detectTSpin(before,res.placement.type,res.placement.rot,res.placement.x,res.placement.y,res.placement.lines||0);
+      if(isTs){ ts++; }
+      lines += res.placement.lines||0;
+      moves.push({ type:res.placement.type, rot:res.placement.rot, x:res.placement.x, y:res.placement.y,
+        cells:res.placement.cells, lines:res.placement.lines||0, tspin:isTs, plan:plan.slice() });
+      hold=res.hold;
+      current=queue.shift();
+    }
+    return { ts:ts, lines:lines, moves:moves };
+  }
+  async function generateTspin(seed, count){
+    seed=(seed>>>0)||1;
+    count=Math.max(1,Math.min(count||12,30));
+    await window.CCTopK.init();
+    var dbg={ok:0,games:0,ccErr:0,dead:0,tsEvents:0,botTs:0};
+    var events=[];
+    for(var g=0;g<4 && events.length<count;g++){
+      var gameSnaps=[], gameEvents=[];
+      runCCGarbageGame((seed + g*104729)>>>0, gameSnaps, 200, dbg, gameEvents);
+      dbg.games++;
+      for(var i=0;i<gameEvents.length;i++){
+        var ev=gameEvents[i];
+        if(ev.snap) events.push(ev);
+      }
+    }
+    dbg.tsEvents=events.length;
+    if(events.length<count) events=events.slice(0,events.length);
+    if(!events.length) throw new Error("没有可用的 T-Spin 事件 " + JSON.stringify(dbg));
+    /* 固定随机抽取 */
+    var rnd=rng32(seed ^ 0x2c9277b5);
+    for(var i2=events.length-1;i2>0;i2--){ var j2=(rnd()%(i2+1))|0; var t2=events[i2]; events[i2]=events[j2]; events[j2]=t2; }
+    var out=[];
+    for(var oi=0; oi<events.length && out.length<count; oi++){
+      var ev=events[oi], snap=ev.snap;
+      var bot4=simulateBot4(snap);
+      if(!bot4 || bot4.moves.length<4) continue;
+      if(bot4.ts>0) dbg.botTs++;
+      out.push({
+        seed:seed, step:out.length+1, pieces:snap.pieces, piecesToPlay:4, mode:"tspin",
+        cur:snap.cur, hold:snap.hold, next:snap.next, canHold:true,
+        beforeChars:snap.board, stats:snap.stats, garbage:snap.garbage,
+        target:{ eventPiece:ev.pieces, ts:ev.ts, lines:ev.lines, type:ev.type, cells:ev.cells, snapshotPieces:ev.snapshotPieces },
+        bot4:bot4,
+      });
+      dbg.ok++;
+    }
+    if(!out.length) throw new Error("T-Spin 题生成失败 " + JSON.stringify(dbg));
+    window.QuizSeedGen._debug=dbg;
+    return out;
+  }
+  async function generate(seed, count, mode){
+    if(mode === "tspin") return await generateTspin(seed, count);
     seed=(seed>>>0)||1;
     await window.CCTopK.init();
     count=Math.max(1,Math.min(count||30,40));
-    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0,badTop:0,holdNull:0,snap:0};
+    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0,badTop:0,holdNull:0,snap:0,tspinTop:0,tspinHistory:0,events:0};
     var snapshots=[];
+    var events=[];
     for(var g=0; g<4 && snapshots.length<count; g++){
-      runCCGarbageGame((seed + g*104729)>>>0, snapshots, 200, dbg);
+      runCCGarbageGame((seed + g*104729)>>>0, snapshots, 200, dbg, events);
       dbg.snap=snapshots.length;
     }
     if(snapshots.length<count) throw new Error("CC 垃圾测试局面不足 " + JSON.stringify(dbg));
@@ -290,7 +381,7 @@
       var cc;
       try{
         cc=window.CCTopK.query(state,24,snap.garbage).map(function(c){
-          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
+          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, lines:c.lines, tspin:c.tspin, cells:ccCells(c) };
         });
       }catch(e){ dbg.ccErr++; continue; }
       var legal=legalCcList(cc, snap.board, snap.cur.type, snap.hold, snap.next);
@@ -300,7 +391,7 @@
       var botKey=key(bot.cells), botRank=-1;
       for(var bi=0;bi<legal.length;bi++) if(key(legal[bi].cells)===botKey){ botRank=bi; break; }
       out.push({
-        seed:seed, step:out.length+1, pieces:snap.pieces,
+        seed:seed, step:out.length+1, pieces:snap.pieces, piecesToPlay:1, mode:"single",
         cur:snap.cur, hold:snap.hold, next:snap.next, canHold:true,
         beforeChars:snap.board, stats:snap.stats, garbage:snap.garbage,
         bot:Object.assign({}, bot, {rank:botRank}),
@@ -309,7 +400,9 @@
       dbg.ok++;
     }
     if(out.length<count) throw new Error("题目生成不足 " + JSON.stringify(dbg));
+    dbg.events=events.length;
     window.QuizSeedGen._debug=dbg;
+    window.QuizSeedGen._events=events;
     return out;
   }
   window.QuizSeedGen={ generate:generate, boardChars:boardChars };
