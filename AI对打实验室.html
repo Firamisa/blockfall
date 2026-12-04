@@ -169,8 +169,9 @@
         </div>
         
         <div class="field">
-          <label>跨块蓄力<i>接续：按住不放，新块出场直接接着跑（可预蓄 DAS）；每块重置：新块出场先走 1 格，再重新蓄满 DAS</i></label>
-          <select id="inDasCarry" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="carry">接续（跨块）</option><option value="reset">每块重置</option></select>
+          <label>跨块接续延迟（DAS Cut Delay, DCD）<i>跨块时保持按住方向键，新块出场后的这段时间内暂停 DAS 充能，窗口结束再从原进度继续；0 = 关闭（保持原接续手感）</i></label>
+          <input type="range" id="inDcd" min="0" max="200" step="5">
+          <output id="outDcd"></output>
         </div>
         <div class="field">
           <label>Lock Delay · 锁定延迟<i>19 级前直接用此值；20 级起取此值与高阶锁定表的较小值（M1 对应 20 级、M21 对应 40 级）</i></label>
@@ -227,7 +228,7 @@
         </div>
         <div class="field">
           <label>序列种子<i>填一个整数：每次重开都用这条完全相同的方块序列（同种子 = 同序列，方便回放和 A/B）；留空 = 每局随机。也可以直接在网址后面加 #seed=123</i></label>
-          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:110px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
+          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:130px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
         </div>
         <div class="field">
           <label>预旋转<i>无：不接受；按住型：出块时仍按住才生效；点击型：窗口内点一下即锁存，出块时结算一次（重叠则失效）</i></label>
@@ -1900,6 +1901,8 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     const med = (srt[(COLS >> 1) - 1] + srt[COLS >> 1]) / 2;
     if(heights[topHoleCol] < med) coverEff = 0;
   }
+  /* 多井应急：取消新洞惩罚，改优先消行/降高度（先降下来，再回头挖） */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   let dig = 0;
   if(digOn && pvCover > 0){
     /* 挖掘的唯一目标是：用最少块数把预判洞上方的覆盖削掉，且不造新洞
@@ -1960,13 +1963,13 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(dCover > 0) digProgress -= dCover * BOT_DIG_BURY_W;
   }
   let holePen = 0;
-  if(digOn && newHoleN > 0){
+  if(!mwRelax && digOn && newHoleN > 0){
     holePen = BOT_HOLE_PEN_N * newHoleN + BOT_HOLE_PEN_W * newHoleW;
     /* 不再因为「这一手能挖洞」而减免新洞惩罚：那会诱导先造洞再挖
        挖洞奖励本身也只newHoleN === 0 时给*/
   }
   if(digOn){
-    if(newHoleN > 0) dig -= newHoleN * 3;                                // 挖洞罚分（新洞代价加大）
+    if(newHoleN > 0 && !mwRelax) dig -= newHoleN * 3;                    // 挖洞罚分（多井应急时先放宽）
     else if(DIG_REWARD && newHoleN === 0) dig += Math.max(0, pvHoles - holes) * 1.5;
   }
   // 洞越深，代价增长越快：这样它在「压一行」和「挖两行」之间会主动选挖
@@ -2059,15 +2062,20 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(c === COLS-1 && gl >= 3) mwD = gl;
     if(mwD > 0) multiWellPen += mwD;
   }
+  let mwBonus = 0;
+  if(mwRelax){
+    if(cleared > 0) mwBonus += cleared * BOT_MW_CLEAR_W;
+    mwBonus += Math.max(0, BOT_MW_TARGET_H - maxH) * BOT_MW_LOWH_W;
+  }
   const score = -g.agg * agg + g.lines * cleared - g.holes * holes
               - coverCost - deeW * dee
               - highW * high + digW * dig - holePen
               - g.bump * bump - wallPen - iOnlyPen - bandHole * BOT_BAND_HOLE_W - narrowHole * BOT_NARROW_HOLE_W - unfillable * BOT_UNFILLABLE_W - qmodeHolePen + g.atk * attack + tsW * tsPot + tsdSlot + tsShape + bonus + well + BOT_I_POT_W * iPot - BOT_VALLEY_W * valley - BOT_MULTIWELL_W * multiWellPen - bandPen - bottomPen - buryPen - stepPen - topPen + learnBonus + (BOT_DIG_ENABLED ? clearDig : 0) + digProgress
               - BOT_BUMPALL_W * bumpAll - BOT_BUMPALL_SQ_W * bumpAllSq - BOT_IMBAL_W * imbal + wellColBias
               - BOT_CAVITY_W * cavityCells - BOT_WALL_DIP_W * wallDip
-              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles;
+              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles + mwBonus;
   return { score: score, agg: agg, bump: bump, step: stepPen, iPot: iPot, holes: holes, cover: cover, dee: dee, high: high,
-    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0,
+    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0, mwRelax: mwRelax,
     lMax: lMaxNow, rMax: rMaxNow, cavity: cavityCells,
     wallL: wallL, outL: outL, wallR: wallR, outR: outR };
 }
@@ -2307,6 +2315,8 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      全枚举时没必要每个候选都算：先按不含 T 槽的地形分排序，只给K 个补算，
      再重排。和「每个都算」相比只是把几乎不可能入选的落点省掉，选择基本不变*/
   const wantTS = botTSpotOn && !noTSpot;
+  /* 多井应急：取消“只从干净落点里挑”的预筛；允许为了消行/降高度先造洞，之后再挖 */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   /* 廉价预筛（不建棋盘、不评分）：
        用「每列第一个实心行」直接算出硬降落点（botDropYFrom）；
        数出这一手会新增几个洞、填掉几个原有的—纯整数运算
@@ -2341,7 +2351,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
     }
   }
   let pool = pre;
-  if(pre.length > 1){
+  if(pre.length > 1 && !mwRelax){
     const clean = [];
     for(const p of pre) if(p.net <= 0) clean.push(p);
     if(clean.length){
@@ -2359,6 +2369,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
       pool = pre.slice(0, BOT_PRESIM_K);
     }
   }
+  if(mwRelax && pool.length > BOT_PRESIM_K * 3) pool = pool.slice(0, BOT_PRESIM_K * 3);
   for(const p of pool){
     const sim = botSimulate(board, type, p.rot, p.x, afterType, wantTS ? true : noTSpot, prevHS, p.y);
     if(sim) out.push({ rot: p.rot, x: p.x, y: p.y, sim: sim });
@@ -2370,7 +2381,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      堆得很高 BOT_NO_ORD_MAXH）时放行自救；只有一个落点都不普通消行时才回退*/
   /* 注意：这*不要**要求 botWellCol >= 0 —开局前几块井列可能还没选出来，
      以前加了这个条件，导致种5 3 块就打了个普通单消（开局禁令根本没生效）*/
-  if(botAOnly && BOT_NO_ORD_HARD && botGoal !== "dig" && out.length > 1 &&
+  if(botAOnly && BOT_NO_ORD_HARD && !mwRelax && botGoal !== "dig" && out.length > 1 &&
      (BOT_NO_ORD_ALLH || stackHeight(board) <= BOT_NO_ORD_MAXH)){
     /* 普通消行禁令的前提是「还有别的干净落点」。两种口径：
        · 默认（严格）：直接砍掉所有 1~3 行消行（旧行为，调参就按这个）；
@@ -3316,8 +3327,8 @@ let BOT_BAND_HOLE_W = 20;   // 四消带（井底往4 行）里出现洞：每�
                             /* 试过 90/110/140/180，在"真·固定序下与 40 逐块完全一致（6 个种子）保持 40
                                之前"140 更好"是随机序列造成的假象*/
 let BOT_NO_ORD_MAXH = 8;   // 「不许普通消行」只在堆这个值时生效；更高就允许自救（离线调参结果）
-let BOT_NO_ORD_W = 20;      // 井的健康时打普通消行（1~3 行）：扣多少
-let BOT_NO_ORD_HARD = 1;
+let BOT_NO_ORD_W = 0;       // 普通消行（1~3 行）惩罚：0 = 放开，允许打 Combo；四消仍优先
+let BOT_NO_ORD_HARD = 0;    // 0 = 不再硬禁普通消行
 /* [fix3/diag A] 换牌支线里「I 要留给四消」的硬禁（IswapBlockedB）只在「直接落这一块还有干净落点」时生效。
    旧行为：只要井没就绪（iPot<1）就禁止换 I → 直接落全造洞时无路可走（14 个失败种子里 12 个是这条）。
    0 = 旧行为，1 = 修好后行为。 */
@@ -3326,7 +3337,7 @@ let BOT_ISWAP_GUARD = 1;
    整段禁令跳过 → 高位时主动打普通单消。1 = 始终先剔除 1~3 行消、只有剔完没候选才回退。 */
 let BOT_NO_ORD_ALLH = 1;
 /* [fix3/diag C] 根层「直接落有干净候选时，hold 支线第一手也不许造洞」。0 = 旧行为。 */
-let BOT_HOLD_CLEAN_ROOT = 1;    // AI-A 纯四消：普通消行直接剔除（堆高 > BOT_NO_ORD_MAXH 时放行）
+let BOT_HOLD_CLEAN_ROOT = 0;    // 0 = 不再在序列根层剔除普通消行（放开 Combo）
 let BOT_UNFILLABLE_W = 12; // 「Next 窗口里没有块型能填」的洞：每格扣多少（I 不算，井列不算）
 let BOT_NARROW_HOLE_W = 0;  // 1 格的洞（只有 I/J/L 竖着能填）每格额外罚多少
 let BOT_FLEX_ONLY_SZO = 0; // 1 = 只统S/Z/O（已改为下面的新口径
@@ -3383,6 +3394,12 @@ let BOT_TSD_W = 40;
 /* 根层「有 T-Spin 路线就先打」的最低攻击门槛 = 只认 TSD/TST（四消级别）
    1~2 = T-Spin 单消也接受（用来验证这条管线通不通，不属于纯四消目标）*/
 let BOT_TS_MIN_ATK = 4;
+/* T-Spin 最少消几行才允许执行：1 = 允许 T-Spin Single/Mini（容易在井列/洞上方造洞），
+   2 = 只认 T-Spin Double/Triple（默认，用户要求：单消做完会堵洞，收益只有 1~2 攻击）。
+   botTSpinOptions 里所有候选统一过滤，避免通过序列搜索/portfolio 等路径漏掉 TSS。 */
+let BOT_TS_SINGLE_CLEAN = 1;   // 1 = 允许“不堵洞”的 TSS/Mini（不新造洞、不占井）；0 = 只做 TSD/TST+
+/* TSS/Mini 的额外优先级扣分（同一局面有 TSD 时优先 TSD；0 = 不额外扣） */
+let BOT_TS_SINGLE_PEN = 30;
 /* 只认「踢墙进入」的 T-Spin：没有屋檐、纯硬降就能到的位置一律不算（见 botTSpinIsKickIn）。
    默认 0：常规 T-Spin 里也有"落点就是自然位置"的合法情况。 */
 /* 「原地转」（没踢墙）最多能消几行。用户的规则：原地转最多 T-Spin Single / Mini 单消；
@@ -3521,6 +3538,14 @@ let BOT_OPEN_HOLE_W = 50;   // 这一手直接把最高洞cover 削到 0（洞�
 let BOT_WELL_WAIVE_COVER = false; // 最高洞所在的列还矮于中位高度时，填它不算「压洞
 let BOT_VALLEY_W = 6;       // 除井列外，比中位BOT_VALLEY_GAP 行以上的列：每差一行扣多少分（补低处，优先于高处平整）
 let BOT_MULTIWELL_W = 3;    // 多井惩罚：某列比左右两侧都低  行时，按“两侧最小落差”扣分（意外第二口井
+/* 多井（防多井已触发）时：先取消「造新洞」惩罚、优先消行降高度，再回头挖。
+   对应 botMultiWell != null 的局面（多口 I-only 深缝 / I 不够分）。 */
+let BOT_MW_RELAX = 1;       // 1 = 多井时临时放开新洞惩罚
+let BOT_MW_CLEAR_W = 160;   // 多井时每消 1 行额外奖励（优先降高度）
+let BOT_MW_LOWH_W = 8;      // 多井时高度越低额外奖励 / 每行（目标高度见下）
+let BOT_MW_TARGET_H = 20;   // 多井降高目标：maxH 越低于它奖励越多
+let BOT_MW_MIN_H = 10;      // 只有当前堆高 >= 这个值才启动「多井降高应急」；低堆时保持原严格评估
+let botMultiWellHigh = false; // 本次规划是否多井 + 高堆（决定是否放开新洞惩罚）
 let BOT_VALLEY_GAP = 2;     // 矮这么多行以内不算深
 let BOT_COVER_CAP = 0;      // 「压在洞上」的代价到这么多行就封顶 = 不封顶；实测封顶会让挖垃圾时乱压洞）
 let botWellCol = -1;        // 当前井列（-1 = 这次不攒井）。宽井时是左边那一列。
@@ -5599,6 +5624,7 @@ function botPlanActionsInner(state){
   /* 防多井（AI-A）：场上「只I 能填」的深缝 + 当前 口，而手上的 I（当暂存/Next）不够分 
      放弃靠中间的，井只保最外侧那一口：外侧填起来更容易，也不容易被后续块封住*/
   botMultiWell = null;
+  botMultiWellHigh = false;
   botAbandonWells = [];
   if(botAOnly && BOT_ANTI_MULTI_WELL && BOT_WELL){
     const slots = botIOnlySlots(state.board);
@@ -5646,6 +5672,8 @@ function botPlanActionsInner(state){
         if(mwPick >= 0) botWellCol = mwPick;
         botAbandonWells = slots.filter(function(w){ return w !== botWellCol; });
         botMultiWell = { wells: slots.slice(), iAvail: iAvail, well: botWellCol, abandon: botAbandonWells.slice() };
+        botMultiWellHigh = stackHeight(state.board) >= (BOT_MW_MIN_H | 0);
+        try{ window.__multiWellN = (window.__multiWellN || 0) + 1; }catch(e){}
       }
     }
   }
@@ -5894,7 +5922,7 @@ function botPlanActionsInner(state){
     botProtectWell = false;
     botPreQuadOn = false;
     botTSlotNext = false; botTSlotCol = -1; botTSlotTarget = null;
-    botAbandonWells = []; botMultiWell = null;
+    botAbandonWells = []; botMultiWell = null; botMultiWellHigh = false;
     botGoal = "well";
     botSpawnProbe = nextType || null;
     const seqC = botSequencePlan(state);
@@ -6487,6 +6515,19 @@ function botHasTSpinPocket(board){
   }
   return false;
 }
+/* TSS/Mini 过滤：TSS 也有不堵洞的解法，不能直接排除；
+   只拒绝「占井列 / 新造洞 / 增加已有洞的覆盖」的 TSS/Mini。TSD+ 全部放行。 */
+function botTSpinCandidateOK(board, sim, rot, x, y){
+  if(!sim) return false;
+  if((sim.lines | 0) >= 2) return true;
+  if(!BOT_TS_SINGLE_CLEAN) return false;
+  if(botProtectWell && botWellW === 1 && botUsesWell("T", rot, x, y)) return false;
+  try{
+    const h0 = botHoleState(board);
+    const h1 = botHoleState(sim.grid);
+    return (h1.holes <= h0.holes) && (h1.coverSum <= h0.coverSum);
+  }catch(e){ return false; }
+}
 function botTSpinOptions(board, cur){
   if(!cur || cur.type !== "T") return [];
   if(!botHasTSpinPocket(board)) return [];
@@ -6539,11 +6580,13 @@ function botTSpinOptions(board, cur){
           if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
           // 地形分用同一套评估（含深/ 起伏），攻击权重放低一档：
           // 这样「朝左还是朝右」两种单T-Spin 会按留下的地形来挑，而不是只看攻击数
-          let sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0);
+          let sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) -
+                   ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0);
           if(lifted.dead) sc -= 200;
           if(botGarbage > 0) sc += botGarbage * 2;   // 有攻击在路上：先把攻击条吃掉更
           /* 井列保护：单列井期间 T 不许碰井列（BOT_TS_WELL_OK=1 TSD/TST 例外*/
           if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, fx, fy)) continue;
+          if(!botTSpinCandidateOK(board, sim, rot, fx, fy)) continue;
           cands.push({ preRot: preRot, px: px, py: py, dir: dir, rot: rot, x: fx, y: fy, ki: i, atk: atk,
             score: sc, sim: sim, mini: mini });
         }
@@ -6594,7 +6637,9 @@ function botTSpinOptions(board, cur){
               const lifted = botLiftWithGarbage(sim.grid, botGarbage);
               if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
               if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rotB, bx, by)) continue;
-              const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1;   // 多转一步，略降优先
+              const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1 -
+                         ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0);   // 多转一步，略降优先
+              if(!botTSpinCandidateOK(board, sim, rotB, bx, by)) continue;
               cands.push({ preRot: preRot, px: px, py: py, dir: dir1, dir2: dir2, rot: rotB, x: bx, y: by,
                            ki: ib, atk: atk, score: sc, sim: sim, mini: mini, twoStep: true });
             }
@@ -6621,8 +6666,10 @@ function botTSpinOptions(board, cur){
       const atk = attackLines(sim.lines, { spin:true, mini:mini }, false, false);
       if(atk < 1) continue;
       if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, x, y)) continue;   // 同上
+      if(!botTSpinCandidateOK(board, sim, rot, x, y)) continue;
       cands.push({ rot: rot, x: x, y: y, direct: true, atk: atk, mini: mini, sim: sim,
-        score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) });
+        score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) -
+               ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0) });
     }
   }
   if(!cands.length) return cands;
@@ -6805,6 +6852,7 @@ function botRouteToTSpin(board, cur, c){
 <script src="src/shared/coldclear/cc-wasm-data.js"></script>
 <script src="src/shared/coldclear/cc-adapter.js"></script>
 <script src="src/shared/ai-a-simple.js"></script>
+<script src="src/pages/lab/quiz-data.js"></script>
 <script src="src/pages/lab/script-5.js"></script>
 
 

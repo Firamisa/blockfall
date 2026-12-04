@@ -1250,6 +1250,8 @@ function lockPiece(){
       holdType: holdType, canHold: canHold, spin: !!(spin && spin.spin) }); }catch(e){}
   }
   try{ playRecord(cur.type, cur.rot, cur.x, cur.y, full.length, spin); }catch(e){}
+  /* 实验室做题模式：锁定瞬间回报真实落点（不能靠轮询，硬降在同一帧就锁定了） */
+  try{ if(typeof window !== "undefined" && window.__labQuizOnLock) window.__labQuizOnLock({ type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: full.length }); }catch(e){}
   clearing = full.length ? full : null; clearAcc = 0;
   clutchPending = full.length > 0; // 刚消过行：下一块被堵时可以 Clutch 抬升
   if(!clearing) spawnWait = 0;

@@ -2,6 +2,17 @@
   "name": "lab",
   "source": "AI对打实验室.html",
   "engine": "../../shared/engine.js",
-  "styles": ["style.css"],
-  "scripts": ["script-2.js", "script-3.js", "script-4.js", "../../shared/coldclear/cc-wasm-data.js", "../../shared/coldclear/cc-adapter.js", "../../shared/ai-a-simple.js", "script-5.js"]
+  "styles": [
+    "style.css"
+  ],
+  "scripts": [
+    "script-2.js",
+    "script-3.js",
+    "script-4.js",
+    "../../shared/coldclear/cc-wasm-data.js",
+    "../../shared/coldclear/cc-adapter.js",
+    "../../shared/ai-a-simple.js",
+    "quiz-data.js",
+    "script-5.js"
+  ]
 }

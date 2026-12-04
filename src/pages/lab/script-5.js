@@ -311,6 +311,7 @@
     try{ flushPreviewA(); }catch(e){}
     if(!running || paused || over) return;
     try{ corrWatch(); }catch(e){}
+    if(quizMode){ try{ quizTick(); }catch(e){} return; }  /* 做题模式：真实引擎手动落子，不跑 BOT */
     if(corrManual) return;                 /* 纠错手动指定阶段：A 不自动走 */
     try{ stepFreezePreview(); }catch(e){}
     if(!stepAllowA()) return;
@@ -953,6 +954,12 @@
             '<button type="button" id="labCorrExport" disabled>导出纠错</button>' +
             '<span id="labCorrState">—</span>' +
           '</div>' +
+          '<div class="lab-step lab-imp-row lab-quiz-row">' +
+            '<label title="做题模式：随机中期局面，落子前不显示 BOT/CC；你用真实引擎放一块，落子后按 CC 排名判定你与 BOT 谁更优。"><input type="checkbox" id="labQuiz"> 做题模式</label>' +
+            '<button type="button" id="labQuizNext" disabled>下一题</button>' +
+            '<span id="labQuizState">—</span>' +
+          '</div>' +
+          '<div class="lab-note" id="labQuizPanel"></div>' +
           '<div class="lab-note" id="labNote">AI-A 调优 · 基准（玩家页 BOT）</div>' +
         '</details>' +
         '<details class="lab-adv" id="labAtkFold"><summary>攻击实验面板</summary></details>';
@@ -1067,6 +1074,10 @@
   /* BOT 纠错训练：BOT 每放一块 → 记录/撤销 → 用户手动指定落点。 */
   var corrMode = false, corrManual = false, corrSnap = null, corrPieces = 0;
   var corrBefore = null, corrBotAfter = null, corrPlan = [], corrEntry = null, corrLog = [];
+  /* ---------- 做题模式：真实引擎载入随机题；落子前不显示 BOT/CC ---------- */
+  var quizMode = false, quizIdx = 0, quizQ = null, quizPhase = "idle";
+  var quizLastCur = null, quizLock = null, quizUserCells = null, quizResult = null, quizUid = 100000;
+  var quizStartPieces = 0;
   function corrCompact(st){
     if(!st) return null;
     return { pieces: st.pieces, cur: st.cur, hold: st.hold, next: (st.next || []).slice(0, 5),
@@ -1224,6 +1235,198 @@
     stepDoneA = false; stepDoneB = false;
     stepWait = true;
   }
+  /* ===== 做题模式 ===== */
+  function quizUpdateUi(){
+    var st = el_("labQuizState"), nx = el_("labQuizNext");
+    if(nx) nx.disabled = !quizMode;
+    if(st){
+      if(!quizMode) st.textContent = "—";
+      else if(!quizQ) st.textContent = "准备中";
+      else st.textContent = "第 " + (quizIdx + 1) + " 题 · seed " + quizQ.seed + " · 第 " + quizQ.pieces + " 块 · " + (quizPhase === "reveal" ? "已判定" : "轮到你放块");
+    }
+  }
+  function quizOpenPanel(){
+    try{
+      var p = el_("labQuizPanel"); if(!p) return;
+      var d = p.closest ? p.closest("details") : null;
+      if(d) d.open = true;
+      if(p.scrollIntoView) p.scrollIntoView({ block: "nearest" });
+    }catch(e){}
+  }
+  function quizBoardFromChars(chars){
+    var b = [];
+    for(var r=0;r<TOT;r++){
+      var row = [];
+      for(var c=0;c<COLS;c++){ var ch = chars && chars[r] ? chars[r][c] : null; row.push(ch ? { t: ch } : null); }
+      b.push(row);
+    }
+    return b;
+  }
+  function quizPieceTypeByCC(piece){
+    /* CC 的 piece 顺序 I,O,T,L,J,S,Z；页面 TYPES 顺序 I,J,L,O,S,T,Z */
+    return ["I","O","T","L","J","S","Z"][piece] || "T";
+  }
+  function quizFits(type, rot, x, y){
+    try{
+      var cs = occupied(type, rot, x, y);
+      for(var i=0;i<cs.length;i++){
+        var c = cs[i][0], r = cs[i][1];
+        if(c < 0 || c >= COLS || r < 0 || r >= TOT) return false;
+        if(board[r][c]) return false;
+      }
+      return true;
+    }catch(e){ return false; }
+  }
+  function quizUserCellsNow(){
+    var c = quizLock || quizLastCur;
+    if(!c) return [];
+    try{ return occupied(c.type, c.rot, c.x, c.y); }catch(e){ return []; }
+  }
+  function quizRank(cells){
+    if(!quizQ || !quizQ.cc || !cells || !cells.length) return 999;
+    var k = cells.map(function(p){ return p[0] + "," + p[1]; }).sort().join(";");
+    for(var i=0;i<quizQ.cc.length;i++){
+      var c = quizQ.cc[i].cells;
+      var kk = c.map(function(p){ return p[0] + "," + p[1]; }).sort().join(";");
+      if(kk === k) return i;
+    }
+    return 999;
+  }
+  function quizLoad(idx){
+    if(!quizMode) return;
+    var list = window.LAB_QUIZ_DATA || [];
+    if(!list.length){ toast("题库为空", false); return; }
+    quizIdx = ((idx % list.length) + list.length) % list.length;
+    quizQ = list[quizIdx];
+    quizPhase = "play"; quizLastCur = null; quizLock = null; quizUserCells = null; quizResult = null;
+    window.__labQuizOnLock = function(pl){ quizLock = pl; };
+    var qp = el_("labQuizPanel"); if(qp){ qp.innerHTML = ""; }
+    var q = quizQ;
+    /* 真实引擎：直接装载题目的盘面/当前块/HOLD/NEXT */
+    try{
+      running = true; paused = false; over = false;
+      clearing = null; spawnWait = null; curSpawn = null;
+      board = quizBoardFromChars(q.beforeChars);
+      cur = { type: q.cur.type, rot: q.cur.rot, x: q.cur.x, y: q.cur.y, uid: ++quizUid };
+      try{ curState = SHAPES[cur.type][cur.rot]; }catch(e){}
+      holdType = q.hold || null;
+      queue = (q.next || []).slice();
+      canHold = true;
+      pieces = q.pieces | 0;
+      lines = 0; b2b = false; combo = 0;
+      playerAtk.length = 0; botAtk.length = 0;
+      playerGarbagePending = 0;
+      plan = []; previewA = null; previewAPending = null; previewAKeyShown = ""; previewAHoldUntil = 0;
+      lastPlanCopy = []; wellA = -1;
+      quizStartPieces = pieces;
+      window.__labInputOff = false;
+      var ov = document.getElementById("overlay"); if(ov) ov.classList.add("hide");
+      try{ paint(); }catch(e){}
+    }catch(e){ toast("装载题目失败：" + e.message, false); return; }
+    quizUpdateUi();
+    quizOpenPanel();
+  }
+  function quizTick(){
+    if(!quizMode || quizPhase !== "play" || !quizQ) return;
+    if(cur && pieces === quizStartPieces && cur.uid === quizUid){
+      quizLastCur = { type: cur.type, rot: cur.rot, x: cur.x, y: cur.y };
+    }
+    if(pieces > quizStartPieces){
+      quizFinalize();
+    }
+  }
+  function quizFinalize(){
+    if(!quizQ || quizPhase === "reveal") return;
+    var cells = quizUserCellsNow();
+    if(!cells.length && cur){
+      /* 兜底：如果锁块发生在两次 tick 之间，用当前块的落点推不出，就用题目的当前块做一次硬降位置 */
+      try{
+        var y = cur.y;
+        while(quizFits(cur.type, cur.rot, cur.x, y + 1)) y++;
+        cells = occupied(cur.type, cur.rot, cur.x, y);
+      }catch(e){}
+    }
+    quizUserCells = cells;
+    var uRank = quizRank(cells);
+    var bRank = (quizQ.bot && quizQ.bot.rank >= 0 && quizQ.bot.rank < quizQ.cc.length) ? quizQ.bot.rank : 999;
+    var verdict = uRank < bRank ? "你更好" : (uRank > bRank ? "BOT 更好" : "CC 无法区分");
+    quizResult = { userRank: uRank, botRank: bRank, verdict: verdict, cells: cells };
+    quizPhase = "reveal";
+    try{ paused = true; window.__labInputOff = true; }catch(e){}
+    quizRenderResult();
+    quizUpdateUi();
+  }
+  function quizRankLabel(r){
+    if(r === 999) return "不在 CC 前" + (quizQ && quizQ.cc ? quizQ.cc.length : "?");
+    return "CC #" + (r + 1);
+  }
+  function quizRenderResult(){
+    var p = el_("labQuizPanel"); if(!p || !quizQ || !quizResult) return;
+    var u = quizRankLabel(quizResult.userRank), b = quizRankLabel(quizResult.botRank);
+    var top = quizQ.cc && quizQ.cc[0];
+    var html = '<div class="lab-quiz-verdict ' + (quizResult.verdict === "你更好" ? "win" : (quizResult.verdict === "BOT 更好" ? "lose" : "tie")) + '">CC 判定：' + quizResult.verdict + '</div>';
+    html += '<div class="lab-quiz-meta">你的落点：' + u + ' · BOT 落点：' + b + '</div>';
+    if(top) html += '<div class="lab-quiz-meta">CC top1：' + quizPieceTypeByCC(top.piece) + ' · ' + JSON.stringify(top.cells) + '</div>';
+    html += '<div class="lab-quiz-meta"><button type="button" id="labQuizShowUser">看我的盘面</button> <button type="button" id="labQuizShowBot">看 BOT 盘面</button> <button type="button" id="labQuizShowCC">看 CC top1</button></div>';
+    html += '<details><summary>CC 前 8 候选</summary><div class="lab-quiz-cands">';
+    for(var i=0;i<Math.min(8, quizQ.cc.length);i++){
+      var c = quizQ.cc[i];
+      html += '<div>#' + (i+1) + ' ' + quizPieceTypeByCC(c.piece) + ' rot' + c.rotation + ' ' + JSON.stringify(c.cells) + '</div>';
+    }
+    html += '</div></details>';
+    p.innerHTML = html;
+    quizOpenPanel();
+    var su = el_("labQuizShowUser"), sb = el_("labQuizShowBot"), sc = el_("labQuizShowCC");
+    if(su) su.onclick = function(){ quizShow("user"); };
+    if(sb) sb.onclick = function(){ quizShow("bot"); };
+    if(sc) sc.onclick = function(){ quizShow("cc"); };
+  }
+  function quizShow(mode){
+    if(!quizQ) return;
+    var base = quizBoardFromChars(quizQ.beforeChars);
+    var cells = [], type = "T";
+    if(mode === "user"){ cells = quizUserCells || []; type = (quizLock || quizLastCur) ? (quizLock || quizLastCur).type : "T"; }
+    else if(mode === "bot"){ cells = quizQ.bot.cells || []; type = quizQ.bot.type || "T"; }
+    else if(mode === "cc" && quizQ.cc && quizQ.cc[0]){ cells = quizQ.cc[0].cells || []; type = quizPieceTypeByCC(quizQ.cc[0].piece); }
+    for(var i=0;i<cells.length;i++){
+      var c = cells[i][0], r = cells[i][1];
+      if(r>=0 && r<TOT && c>=0 && c<COLS) base[r][c] = { t: type };
+    }
+    try{ board = base; cur = null; paused = true; paint(); }catch(e){}
+  }
+  function quizToggle(on){
+    quizMode = !!on;
+    var cb = el_("labQuiz");
+    if(cb) cb.checked = quizMode;
+    if(quizMode){
+      try{
+        var solo = el_("labSolo");
+        if(solo && !solo.checked){ solo.checked = true; setSolo(true); }
+      }catch(e){}
+      window.__labCorrectionOn = true;
+      quizLoad(0);
+      quizOpenPanel();
+      toast("做题模式：用真实引擎放一块，落子后看 CC 判定", false);
+    }else{
+      quizQ = null; quizPhase = "idle"; try{ paused = false; window.__labInputOff = true; window.__labQuizOnLock = null; }catch(e){}
+      var qp = el_("labQuizPanel"); if(qp) qp.innerHTML = "";
+    }
+    quizUpdateUi();
+  }
+  function quizNext(){
+    if(!quizMode) return;
+    quizLoad(quizIdx + 1);
+    try{ paused = false; window.__labInputOff = false; }catch(e){}
+  }
+  try{
+    window.__labQuizState = function(){
+      return { mode: quizMode, phase: quizPhase, idx: quizIdx, pieces: (typeof pieces !== "undefined" ? pieces : -1),
+        startPieces: quizStartPieces, userCells: quizUserCells, result: quizResult, lock: quizLock,
+        q: quizQ ? { seed: quizQ.seed, pieces: quizQ.pieces, botRank: quizQ.bot.rank } : null };
+    };
+    window.__labQuizLoad = function(i){ if(quizMode) quizLoad(i); };
+    window.__labQuizFinalize = function(){ if(quizMode) quizFinalize(); };
+  }catch(e){}
   function initStepUi(){
     var cb = el_("labStepMode"), btn = el_("labStepBtn"), solo = el_("labSolo");
     if(!cb || !btn) return;
@@ -1285,6 +1488,13 @@
          这里不能再加一份 keydown，否则会双触发。 */
       corrUpdateUi();
     }
+    /* 做题模式 */
+    var quizCb = el_("labQuiz"), quizNextBtn = el_("labQuizNext");
+    if(quizCb){
+      quizCb.onchange = function(){ quizToggle(quizCb.checked); };
+      if(quizNextBtn) quizNextBtn.onclick = quizNext;
+    }
+    quizUpdateUi();
     /* Backfire：打出的攻击进入自己的攻击条（自我攻击）。单人模式下也真的吃垃圾。
        ⚠ 默认关：只有 URL 带 `#backfire=1`（引擎启动时读 hash）才默认勾上。
        以前这里会从 localStorage("lab.backfire") 恢复上次的选择 —— 结果是「打开页面」
