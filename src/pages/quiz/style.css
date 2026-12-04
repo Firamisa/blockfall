@@ -48,3 +48,7 @@ body.quiz-page .quiz-card{position:sticky;top:16px;}
 
 .quiz-solbtns{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
 .quiz-solbtn{padding:3px 6px;font-size:11px}
+
+body.quiz-page .quiz-side .quiz-card{max-height:calc(100vh - 32px);overflow-y:auto;overscroll-behavior:contain}
+.quiz-result{max-height:none}
+.quiz-result details{margin-top:6px}

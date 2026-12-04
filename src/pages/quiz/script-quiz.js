@@ -200,6 +200,7 @@
       }
       html += '</div>';
     }
+    html += '<details><summary>展开你的 5 块 / BOT 的 5 块</summary>';
     html += '<div class="quiz-locks"><b>你的 5 块：</b>';
     for(var i=0;i<result.locks.length;i++){
       var l=result.locks[i];
@@ -212,7 +213,7 @@
       var m=moves[j];
       html += '<div>' + (j+1) + '. ' + m.type + ' · ' + (m.tspin ? (m.mini ? 'Mini T-Spin' : 'T-Spin') + (m.lines ? ' ' + m.lines + '行' : '') : '普通') + '</div>';
     }
-    html += '</div>';
+    html += '</div></details>';
     r.innerHTML = html;
     var btns = r.querySelectorAll("[data-sol]");
     for(var b=0;b<btns.length;b++) btns[b].onclick = function(){ showSolution(parseInt(this.getAttribute("data-sol"),10)); };

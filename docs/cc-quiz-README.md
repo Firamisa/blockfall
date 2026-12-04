@@ -111,3 +111,12 @@ CC 实际把 NEXT 第一块当成当前块，所以候选/落点对不上当前�
   - BOT 侧按同样的前角规则检测；
   - CC 原局目标也显示是 Mini 还是 Full；
 - 导出 summary 增加 userFullTs / userMiniTs / botFullTs / botMiniTs。
+
+## 垃圾行与面板高度修正（2026-12-04）
+
+- T-Spin 题只截取同时满足以下条件的局面：
+  - 开局时 garbage=0（没有待受垃圾）；
+  - 之后 5 块内不会触发新的垃圾波（nextWave > pieces+4）；
+- 题目不会再出现“接下来会涨垃圾行”的情况；
+- CC 5 步解法按钮固定在结算面板内；
+- 结算卡片设置 max-height: calc(100vh - 32px) 并内部滚动，展开解法/5块列表不会再撑出屏幕高度。

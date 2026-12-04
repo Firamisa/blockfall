@@ -192,7 +192,7 @@
       if(pieces>=15){
         snapshots.push({
           pieces:pieces, board:boardChars(board), cur:spawn(curType),
-          hold:hold, next:queue.slice(0,5), canHold:true, garbage:pending, stats:st,
+          hold:hold, next:queue.slice(0,5), canHold:true, garbage:pending, nextWave:nextWave, stats:st,
         });
       }
       var state={
