@@ -255,6 +255,10 @@ let BOT_TSD_W = 40;
 /* 根层「有 T-Spin 路线就先打」的最低攻击门槛 = 只认 TSD/TST（四消级别）
    1~2 = T-Spin 单消也接受（用来验证这条管线通不通，不属于纯四消目标）*/
 let BOT_TS_MIN_ATK = 4;
+/* T-Spin 最少消几行才允许执行：1 = 允许 T-Spin Single/Mini（容易在井列/洞上方造洞），
+   2 = 只认 T-Spin Double/Triple（默认，用户要求：单消做完会堵洞，收益只有 1~2 攻击）。
+   botTSpinOptions 里所有候选统一过滤，避免通过序列搜索/portfolio 等路径漏掉 TSS。 */
+let BOT_TS_MIN_LINES = 2;
 /* 只认「踢墙进入」的 T-Spin：没有屋檐、纯硬降就能到的位置一律不算（见 botTSpinIsKickIn）。
    默认 0：常规 T-Spin 里也有"落点就是自然位置"的合法情况。 */
 /* 「原地转」（没踢墙）最多能消几行。用户的规则：原地转最多 T-Spin Single / Mini 单消；

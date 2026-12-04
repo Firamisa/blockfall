@@ -69,6 +69,7 @@
   var W_FILL = 12;        /* 底部 4 行（除井列）每填 1 格 */
   var W_OCC_WELL = 2600;  /* 非四消地占用井列 */
   var W_BREAK_B2B = 320;  /* 消 1~3 行（断 B2B）额外罚分 */
+  var W_TS_SINGLE = 400;  /* T-Spin Single/Mini 额外罚分：只给 1~2 攻击却容易在井列/洞上方造洞，默认重罚；0=关 */
   var W_DIG_LINE = 60;    /* DIG 模式每消 1 行 */
   var W_GARBAGE_LINE = 160; /* 有垃圾待受时每消 1 行的额外奖励（挖/抵消，按待受量最多 ×3） */
   var W_HOLD_I = 600;     /* 井深不够时把 I 存进 HOLD */
@@ -372,7 +373,10 @@
     var W = ctx.well;
     var occWell = false;
     for (var i = 0; i < info.cells.length; i++) if (info.cells[i][0] === W) { occWell = true; break; }
-    var quadOK = info.lines >= 4 || (info.spin && info.spin.spin && info.lines > 0);
+    /* 井列保护：只有四消 / T-Spin Double 及以上（≥2 行）才允许占用井列。
+       T-Spin Single/Mini 只为 1~2 攻击，却会在井列上造洞（洞上方还留 2 行），不再豁免。 */
+    var spinWellOK = info.spin && info.spin.spin && info.lines >= 2;
+    var quadOK = info.lines >= 4 || spinWellOK;
     if (occWell && !quadOK) s -= W_OCC_WELL;
     if (info.lines > 0 && info.lines < 4 && !(info.spin && info.spin.spin)) s -= W_BREAK_B2B;
     s += Math.min(missRun(gridAfter, W), 4) * W_RUN;
@@ -766,7 +770,9 @@
             vs: state.vs, hs: boardStats(state.board).h, holes: boardStats(state.board).holes,
             plan: best.plan.slice(0, 16), planLen: best.plan.length,
             cell: fc ? { rot: fc.rot, x: fc.x, y: fc.y } : null,
-            lines: best.first ? best.first.lines : 0, atk: best.first ? best.first.atk : 0
+            lines: best.first ? best.first.lines : 0, atk: best.first ? best.first.atk : 0,
+            spin: (best.first && best.first.spin && best.first.spin.spin) ? (best.first.spin.mini ? "mini" : "ts") : "",
+            well: ctxOf(state.board).well
           });
           if (h.length > 200) h.shift();
         }

@@ -2,7 +2,7 @@
    AI-A 经典规划器 · 完整导出（可直接导入游戏页）
    ------------------------------------------------------------
    由 tools/gen-bots.mjs 自动生成，请勿手改（改 src/shared/bot/ 下的模块后重新生成）。
-   来源：src/shared/bot/ 16 模块 · sha256 61f4f9c50815
+   来源：src/shared/bot/ 16 模块 · sha256 5ba2d3352785
    内容：规划器全部函数/常量 + 引擎依赖检查 + 基因默认值 + 状态驱动。
    依赖：只依赖游戏引擎本身的全局对象（TOT / COLS / BUF / TYPES / SHAPES /
          occupied / kickTable / attackLines / sfxComboAttack / stackHeight /
@@ -3109,6 +3109,10 @@ let BOT_TSD_W = 40;
 /* 根层「有 T-Spin 路线就先打」的最低攻击门槛 = 只认 TSD/TST（四消级别）
    1~2 = T-Spin 单消也接受（用来验证这条管线通不通，不属于纯四消目标）*/
 let BOT_TS_MIN_ATK = 4;
+/* T-Spin 最少消几行才允许执行：1 = 允许 T-Spin Single/Mini（容易在井列/洞上方造洞），
+   2 = 只认 T-Spin Double/Triple（默认，用户要求：单消做完会堵洞，收益只有 1~2 攻击）。
+   botTSpinOptions 里所有候选统一过滤，避免通过序列搜索/portfolio 等路径漏掉 TSS。 */
+let BOT_TS_MIN_LINES = 2;
 /* 只认「踢墙进入」的 T-Spin：没有屋檐、纯硬降就能到的位置一律不算（见 botTSpinIsKickIn）。
    默认 0：常规 T-Spin 里也有"落点就是自然位置"的合法情况。 */
 /* 「原地转」（没踢墙）最多能消几行。用户的规则：原地转最多 T-Spin Single / Mini 单消；
@@ -6270,6 +6274,7 @@ function botTSpinOptions(board, cur){
           if(botGarbage > 0) sc += botGarbage * 2;   // 有攻击在路上：先把攻击条吃掉更
           /* 井列保护：单列井期间 T 不许碰井列（BOT_TS_WELL_OK=1 TSD/TST 例外*/
           if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, fx, fy)) continue;
+          if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
           cands.push({ preRot: preRot, px: px, py: py, dir: dir, rot: rot, x: fx, y: fy, ki: i, atk: atk,
             score: sc, sim: sim, mini: mini });
         }
@@ -6321,6 +6326,7 @@ function botTSpinOptions(board, cur){
               if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
               if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rotB, bx, by)) continue;
               const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1;   // 多转一步，略降优先
+              if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
               cands.push({ preRot: preRot, px: px, py: py, dir: dir1, dir2: dir2, rot: rotB, x: bx, y: by,
                            ki: ib, atk: atk, score: sc, sim: sim, mini: mini, twoStep: true });
             }
@@ -6347,6 +6353,7 @@ function botTSpinOptions(board, cur){
       const atk = attackLines(sim.lines, { spin:true, mini:mini }, false, false);
       if(atk < 1) continue;
       if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, x, y)) continue;   // 同上
+      if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
       cands.push({ rot: rot, x: x, y: y, direct: true, atk: atk, mini: mini, sim: sim,
         score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) });
     }

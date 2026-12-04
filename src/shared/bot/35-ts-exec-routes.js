@@ -339,6 +339,7 @@ function botTSpinOptions(board, cur){
           if(botGarbage > 0) sc += botGarbage * 2;   // 有攻击在路上：先把攻击条吃掉更
           /* 井列保护：单列井期间 T 不许碰井列（BOT_TS_WELL_OK=1 TSD/TST 例外*/
           if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, fx, fy)) continue;
+          if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
           cands.push({ preRot: preRot, px: px, py: py, dir: dir, rot: rot, x: fx, y: fy, ki: i, atk: atk,
             score: sc, sim: sim, mini: mini });
         }
@@ -390,6 +391,7 @@ function botTSpinOptions(board, cur){
               if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
               if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rotB, bx, by)) continue;
               const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1;   // 多转一步，略降优先
+              if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
               cands.push({ preRot: preRot, px: px, py: py, dir: dir1, dir2: dir2, rot: rotB, x: bx, y: by,
                            ki: ib, atk: atk, score: sc, sim: sim, mini: mini, twoStep: true });
             }
@@ -416,6 +418,7 @@ function botTSpinOptions(board, cur){
       const atk = attackLines(sim.lines, { spin:true, mini:mini }, false, false);
       if(atk < 1) continue;
       if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, x, y)) continue;   // 同上
+      if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
       cands.push({ rot: rot, x: x, y: y, direct: true, atk: atk, mini: mini, sim: sim,
         score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) });
     }

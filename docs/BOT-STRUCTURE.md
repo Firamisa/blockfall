@@ -40,6 +40,7 @@ sfxComboAttack/stackHeight/versusMode/atkTotal/vsStats`），改引擎几何/攻
   因此软降后横移钻进屋檐/凹槽的落点（纯硬降 ghost 到不了的）也在候选里 ——
   回归测试见 `tests/soft-landing.test.mjs`（屋檐下 2×2 洞，O 块 tuck 计划含 soft）；
 - **HOLD-I 两步前瞻**：当前 I 存 HOLD 时，除 immediate 分外还检查「换出来的块落点 → 下一块换回 I 能否立即四消」，能则加固定奖励（避免只选 immediate 最平的一手，见 `tests/hold-i-quad.test.mjs` 的截图局面）；
+- **T-Spin 策略**：只接受 T-Spin Double 及以上；TSS/Mini 在井列不再豁免占用罚分，并额外罚 400（1~2 攻击不值得造洞/堵井）；
 - **评估**：攻击、洞/覆盖、四消进度、B2B 保护、待受垃圾消行奖励、HOLD 存 I；
   对局洞罚 W_HOLE=48（2026-12-03 离线调参，见 `docs/bot-opt-20261203.md`）；
 - 不再有单人分支（单人走下面的 6-3），也不再分「简单 BOT / 综合 BOT / 经典对战 / 纯净模式」入口；
