@@ -165,33 +165,57 @@
     }
     return lines.length;
   }
-  function playCCGame(seed, out, want, dbg){
+  function pushGarbage(board, lines, rnd){
+    var hole=(rnd()%10)|0;
+    for(var i=0;i<lines;i++){
+      var top=board.shift();
+      if(top && top.some(function(v){return v;})) return true;
+      var row=new Array(10).fill(null);
+      for(var c=0;c<10;c++) if(c!==hole) row[c]="G";
+      board.push(row);
+    }
+    return false;
+  }
+  /* CC 完整打一局垃圾测试，记录第 15 块之后的局面；返回快照数组。 */
+  function runCCGarbageGame(seed, snapshots, wantPieces, dbg){
     var rnd=rng32(seed ^ 0x9e3779b9), bag=makeBag(rnd);
     var board=emptyBoard(), hold=null, queue=[], pieces=0;
     for(var i=0;i<8;i++) queue.push(bag());
-    while(pieces<160 && out.length<want){
+    var pending=0, nextWave=10, waveCount=0;
+    while(pieces<wantPieces){
       var curType=queue.shift(); queue.push(bag());
+      if(pieces>=nextWave){
+        pending += Math.min(6, 4 + Math.floor(waveCount/6));
+        waveCount++; nextWave += 12;
+      }
       var st=boardStats(board);
+      if(pieces>=15){
+        snapshots.push({
+          pieces:pieces, board:boardChars(board), cur:spawn(curType),
+          hold:hold, next:queue.slice(0,5), canHold:true, garbage:pending, stats:st,
+        });
+      }
       var state={
         board:boardChars(board), cur:spawn(curType), hold:hold, next:queue.slice(),
-        pieces:pieces, canHold:true, garbage:0, garbageOpp:0,
+        pieces:pieces, canHold:true, garbage:pending, garbageOpp:0,
         garbageWaves:[], garbageOppWaves:[], lines:0, b2b:false, combo:0,
         quads:0, quadsOpp:0, backfire:false, vs:true,
       };
       var cc;
       try{
-        cc=window.CCTopK.query(state,24).map(function(c){
+        cc=window.CCTopK.query(state,24,pending).map(function(c){
           return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
         });
       }catch(e){ dbg.ccErr++; break; }
       if(!cc || !cc.length) break;
-      /* 选第一个合法候选：无 HOLD 时跳过 hold 候选；格子必须不重叠 */
       var top=null;
       for(var ci=0;ci<cc.length;ci++){
         var cand=cc[ci], tt=window.CCTopK.TYPES[cand.piece];
-        if(cand.hold && !hold) continue;
-        if(!cand.hold && tt!==curType) continue;
-        if(cand.hold && tt!==hold) continue;
+        if(cand.hold){
+          if(hold == null ? tt !== queue[0] : tt !== hold) continue;
+        } else {
+          if(tt !== curType) continue;
+        }
         var ov=false;
         for(var k=0;k<cand.cells.length;k++){
           var cc0=cand.cells[k][0], rr=cand.cells[k][1];
@@ -202,57 +226,91 @@
       }
       if(!top){ dbg.dead++; break; }
       var topType=window.CCTopK.TYPES[top.piece];
-
-      if(pieces>=10 && pieces<=150 && st.maxH>=2 && st.maxH<=13 && (rnd()%100)<65){
-        /* 页面只展示当前局面真正可放的候选：块必须是当前块或 HOLD 块，且不与盘面重叠 */
-        var legalCc=[];
-        for(var lc=0;lc<cc.length;lc++){
-          var c2=cc[lc], t2=window.CCTopK.TYPES[c2.piece];
-          if(c2.hold && !hold) continue;
-          if(!c2.hold && t2!==curType) continue;
-          if(c2.hold && t2!==hold) continue;
-          var ov2=false;
-          for(var lk=0;lk<c2.cells.length;lk++){
-            var lx=c2.cells[lk][0], ly=c2.cells[lk][1];
-            if(ly<0||ly>=40||lx<0||lx>=10||board[ly][lx]){ov2=true;break;}
-          }
-          if(!ov2) legalCc.push(c2);
-        }
-        var bot=botPlacement(state);
-        if(bot && legalCc.length>=6){
-          var botKey=key(bot.cells), botRank=-1;
-          for(var bi=0;bi<legalCc.length;bi++) if(key(legalCc[bi].cells)===botKey){ botRank=bi; break; }
-          out.push({
-            seed:seed, step:out.length+1, pieces:pieces,
-            cur:spawn(curType), hold:hold, next:queue.slice(0,5), canHold:true,
-            beforeChars:boardChars(board), stats:st,
-            bot:Object.assign({}, bot, {rank:botRank}),
-            cc:legalCc,
-          });
-          dbg.ok++;
-        }
-      }
       var lines=applyCCMove(board, topType, top.cells);
       if(lines<0){ dbg.dead++; break; }
-      if(top.hold){ hold=curType; }
+      if(top.hold){
+        if(hold == null) queue.shift();
+        hold = curType;
+      }
       pieces++;
+      if(pending>0){
+        if(lines>0){ pending=0; }
+        else{
+          if(pushGarbage(board,pending,rnd)){ dbg.topout++; break; }
+          pending=0;
+        }
+      }
       if(boardStats(board).maxH>=20) break;
     }
+    dbg.games++;
+    return pieces;
+  }
+  function legalCcList(cc, board, curType, hold, nextQ){
+    var out=[];
+    for(var i=0;i<cc.length;i++){
+      var c=cc[i], t=window.CCTopK.TYPES[c.piece];
+      if(c.hold){
+        if(hold == null ? t !== nextQ[0] : t !== hold) continue;
+      } else {
+        if(t !== curType) continue;
+      }
+      var ov=false;
+      for(var k=0;k<c.cells.length;k++){
+        var x=c.cells[k][0], y=c.cells[k][1];
+        if(y<0||y>=40||x<0||x>=10||board[y][x]){ ov=true; break; }
+      }
+      if(!ov) out.push(c);
+    }
+    return out;
   }
   async function generate(seed, count){
     seed=(seed>>>0)||1;
     await window.CCTopK.init();
     count=Math.max(1,Math.min(count||30,40));
-    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0,badTop:0,holdNull:0,applyBad:0};
-    var all=[];
-    for(var g=0; g<8 && all.length<count; g++){
-      dbg.games++;
-      playCCGame((seed + g*104729)>>>0, all, count, dbg);
+    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0,badTop:0,holdNull:0,snap:0};
+    var snapshots=[];
+    for(var g=0; g<4 && snapshots.length<count; g++){
+      runCCGarbageGame((seed + g*104729)>>>0, snapshots, 200, dbg);
+      dbg.snap=snapshots.length;
     }
-    if(all.length<count) all=all.slice(0,count);
-    if(!all.length) throw new Error("种子生成失败 " + JSON.stringify(dbg));
+    if(snapshots.length<count) throw new Error("CC 垃圾测试局面不足 " + JSON.stringify(dbg));
+    /* 固定随机：从第15块后的局面里抽 30 题 */
+    var order=snapshots.map(function(_,i){return i;});
+    var rnd=rng32(seed ^ 0x7f4a7c15);
+    for(var i=order.length-1;i>0;i--){ var j=(rnd()%(i+1))|0; var t=order[i]; order[i]=order[j]; order[j]=t; }
+    var out=[];
+    for(var oi=0; oi<order.length && out.length<count; oi++){
+      var snap=snapshots[order[oi]];
+      var state={
+        board:snap.board, cur:snap.cur, hold:snap.hold, next:snap.next.slice(),
+        pieces:snap.pieces, canHold:true, garbage:snap.garbage, garbageOpp:0,
+        garbageWaves:[], garbageOppWaves:[], lines:0, b2b:false, combo:0,
+        quads:0, quadsOpp:0, backfire:false, vs:true,
+      };
+      var cc;
+      try{
+        cc=window.CCTopK.query(state,24,snap.garbage).map(function(c){
+          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
+        });
+      }catch(e){ dbg.ccErr++; continue; }
+      var legal=legalCcList(cc, snap.board, snap.cur.type, snap.hold, snap.next);
+      if(legal.length<6) continue;
+      var bot=botPlacement(state);
+      if(!bot) continue;
+      var botKey=key(bot.cells), botRank=-1;
+      for(var bi=0;bi<legal.length;bi++) if(key(legal[bi].cells)===botKey){ botRank=bi; break; }
+      out.push({
+        seed:seed, step:out.length+1, pieces:snap.pieces,
+        cur:snap.cur, hold:snap.hold, next:snap.next, canHold:true,
+        beforeChars:snap.board, stats:snap.stats, garbage:snap.garbage,
+        bot:Object.assign({}, bot, {rank:botRank}),
+        cc:legal,
+      });
+      dbg.ok++;
+    }
+    if(out.length<count) throw new Error("题目生成不足 " + JSON.stringify(dbg));
     window.QuizSeedGen._debug=dbg;
-    return all;
+    return out;
   }
   window.QuizSeedGen={ generate:generate, boardChars:boardChars };
 })();
