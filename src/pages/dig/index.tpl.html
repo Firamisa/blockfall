@@ -201,8 +201,9 @@
         </div>
         
         <div class="field">
-          <label>跨块蓄力<i>接续：按住不放，新块出场直接接着跑（可预蓄 DAS）；每块重置：新块出场先走 1 格，再重新蓄满 DAS</i></label>
-          <select id="inDasCarry" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="carry">接续（跨块）</option><option value="reset">每块重置</option></select>
+          <label>跨块接续延迟（DAS Cut Delay, DCD）<i>跨块时保持按住方向键，新块出场后的这段时间内暂停 DAS 充能，窗口结束再从原进度继续；0 = 关闭（保持原接续手感）</i></label>
+          <input type="range" id="inDcd" min="0" max="200" step="5">
+          <output id="outDcd"></output>
         </div>
         <div class="field">
           <label>Lock Delay · 锁定延迟<i>19 级前直接用此值；20 级起取此值与高阶锁定表的较小值（M1 对应 20 级、M21 对应 40 级）</i></label>
@@ -265,7 +266,7 @@
         </div>
         <div class="field">
           <label>序列种子<i>填一个整数：每次重开都用这条完全相同的方块序列（同种子 = 同序列，方便复现和对比）；留空 = 每局随机。也可以直接在网址后面加 #seed=123</i></label>
-          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:110px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
+          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:130px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
         </div>
         <div class="field">
           <label>旋转系统 SRS+<i>开启时 I 块的踢墙表左右对称（顺时针与逆时针两侧一致）；关闭则用原版 SRS 的 I 块踢墙表</i></label>

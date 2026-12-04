@@ -264,3 +264,12 @@ table.score td b{color:var(--accent);font-variant-numeric:tabular-nums}
 @media (pointer:coarse){
   .pad{display:grid}
 }
+
+/* 做题模式 */
+.lab-quiz-verdict{font-weight:800;border-radius:8px;padding:8px 10px;margin:6px 0;border:1px solid #355}
+.lab-quiz-verdict.win{background:#103a29;color:#54e69a;border-color:#1f6e4b}
+.lab-quiz-verdict.lose{background:#3b171e;color:#ff8791;border-color:#71313b}
+.lab-quiz-verdict.tie{background:#2b2a14;color:#ecd96a;border-color:#655f27}
+.lab-quiz-meta{color:#9fb0e2;font-size:12px;margin:4px 0}
+.lab-quiz-meta button{margin:2px 4px 2px 0}
+.lab-quiz-cands{font-size:11px;color:#8fa3d9;line-height:1.5}

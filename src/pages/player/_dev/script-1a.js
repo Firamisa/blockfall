@@ -99,7 +99,7 @@ const ACTIONS = [
   ["undo","撤销","练习模式：撤回上一次落块（Ctrl+Z）"],
   ["redo","重做","练习模式：恢复被撤销的落块（Ctrl+Y）"]
 ];
-const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dasCarry:"carry", dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
+const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
 
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
@@ -108,6 +108,9 @@ function versusMode(){ return tune.mode === "versus"; }
 function soloBackfireMode(){ return tune.mode === "backfire"; }
 /* 核弹练习：攻击「直接」变成自己的待抬垃圾（不进攻击条的正常抵消 / 吃下队列） */
 function soloNukeMode(){ return tune.mode === "nuke"; }
+/* 垃圾训练：单人 + 按块数固定波次注入垃圾（复用 Backfire 的单场地/队列语义，但不回弹攻击）。
+   通过 window.__garbageTrain 标记启用；不对应独立 tune.mode，避免复制一整套布局/模式代码。 */
+function garbageTrainMode(){ return !!window.__garbageTrain && soloBackfireMode(); }
 /* 零重力规则：练习模式、人机对战、单人反噬练习 / 核弹练习都固定 0G、锁定与重置无限 */
 function endlessRules(){ return practiceMode() || versusMode() || soloBackfireMode() || soloNukeMode(); }
 function resetLimit(){ return endlessRules() ? Infinity : Math.max(0, Number(tune.resets) || 0); }
@@ -234,8 +237,8 @@ try{
 function overflowViewOn(){ return tune.overflowView !== false; }
 function overflowReserveOn(){ return overflowViewOn() && tune.overflowReserve === true; }
 let held = {
-  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false },
-  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false },
+  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
+  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
   active:null, soft:false
 };
 /* 横移计时用「真实按键时刻」，不用每帧累加：
@@ -259,6 +262,17 @@ function updateHeldClock(){
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
+    /* DCD：跨块接续延迟窗口内，DAS 充能冻结在接续瞬间的进度，
+       窗口结束后从同一进度继续，不把窗口时间算进按住时长。 */
+    if(st.dcdUntil){
+      if(now < st.dcdUntil){
+        st.t = st.dcdT;
+        st.charged = st.t >= st.next;
+        continue;
+      }
+      st.downAt = now - st.dcdT;
+      st.dcdUntil = 0;
+    }
     const heldMs = now - st.downAt;
     st.t = heldMs > 0 ? heldMs : 0;
     if(st.t >= st.next) st.charged = true;
@@ -350,6 +364,7 @@ function pressShift(side, evTs){
   const st = held[side];
   st.down = true; st.downAt = at; st.t = Math.max(0, gameNow() - at);
   st.next = tune.das; st.blocked = false; st.charged = false;
+  st.dcdUntil = 0; st.dcdT = 0;
   held.active = side;
   // 场上没有方块（消行 / 出块窗口里按下的）：这一下按键的 1 格留到出块时补
   st.pending = !cur;
@@ -364,6 +379,7 @@ function releaseShift(side, evTs){
   const heldMs = Math.max(0, upEv - st.downAt);
   inLogUpAt[side] = upNow;      // 记录“松开被处理”的时刻，供 !!JUMP 判断同帧松开
   st.down = false; st.pending = false;
+  st.dcdUntil = 0; st.dcdT = 0;
   inLogEnsureT0();
   ilog("KEY↑", side + " 松开 按住" + heldMs.toFixed(1) + "ms" + inEvText(upEv, upNow - upEv) + " " + inHeldText());
   if(held.active !== side) return;
@@ -374,17 +390,20 @@ function releaseShift(side, evTs){
    已充满就按 ARR 续移（出块前蓄 DAS：ARR=0 时一出场贴墙），没充满就接着蓄剩下的部分。
    只有「松开再按」才会在 pressShift 里把 t 清回 0。 */
 function rearmShift(){
+  const now = gameNow();
+  const dcd = Math.max(0, Number(tune.dcd) || 0);
   let any = null;
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
     any = k;
-    if(tune.dasCarry === "reset"){
-      /* 每块重置手感：把这块当成一次「刚按下」——计时从现在开始，先补 1 格即时位移，
-         然后重新蓄满 DAS。按住不放时，每个新块都要重新等一个 DAS。 */
-      st.downAt = gameNow(); st.t = 0; st.next = tune.das;
-      st.blocked = false; st.charged = false; st.pending = true;
-      continue;
+    /* DCD 只作用于「跨块时已经按住」的方向：出块窗口里刚按下的键（pending）
+       仍按新按下处理，不冻结它的 DAS。 */
+    if(dcd > 0 && !st.pending){
+      st.dcdUntil = now + dcd;
+      st.dcdT = st.t;
+    } else {
+      st.dcdUntil = 0; st.dcdT = 0;
     }
     if(st.blocked || st.charged || st.t >= st.next){ st.blocked = false; st.next = st.t; }
   }
@@ -419,7 +438,7 @@ function releaseWallBlock(){
 function clearInputState(){
   for(const k of ["L","R"]){
     const st = held[k];
-    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false;
+    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false; st.dcdUntil = 0; st.dcdT = 0;
   }
   held.active = null; held.soft = false;
   keyPhys = {}; downActs = {}; clearPreInput();
@@ -535,6 +554,9 @@ function fits(type, rot, x, y){
    它们一次消行调多少次取决于帧数 —— 共用一条流的话，同样是种子 5，第二袋就不一样了。
    单独一条流以后，实际对局里「同种子同序列」才真的成立，回放和 A/B 才有意义。 */
 let bagSeedIn = 0, bagSeedState = 0;
+/* 没填种子（随机模式）时，每局开始生成一个随机种子，并真的用它驱动洗袋/垃圾列：
+   这样设置里显示的「本局种子」是可复现的（把该值填回输入框即可重放同一序列）。 */
+let randomSeedForRun = 0;
 /* 垃圾行的「空缺列」也要跟种子走：否则同一种子每局吃到的垃圾列不同，
    回放/对比就没法复现。这里用**独立的**随机流（种子派生），
    不和方块队列共用，避免"吃垃圾"改变方块顺序。 */
@@ -544,7 +566,7 @@ function garbSetSeed(s){
   garbSeedState = v || 0;
 }
 function garbRand(){
-  if(!bagSeedIn) return Math.random();
+  if(!garbSeedState) return Math.random();
   let x = garbSeedState || 1;
   x ^= x << 13; x >>>= 0;
   x ^= x >>> 17;
@@ -560,8 +582,15 @@ function bagSetSeed(s){
      "同一个种子"会跑出不同开局（实测种子 5 一次 L,J,I… 另一次 T,O,T…）。 */
   try{ bag = []; queue = []; }catch(e){}
 }
-function bagSeedReset(){ bagSeedState = bagSeedIn; garbSetSeed(bagSeedIn); }
+function bagSeedReset(){
+  if(!bagSeedIn) randomSeedForRun = ((Math.random() * 0xffffffff) >>> 0) || 1;
+  const s = bagSeedIn || randomSeedForRun;
+  bagSeedState = s;
+  garbSetSeed(s);
+}
 function bagSeed(){ return bagSeedIn; }
+/* 当前这一局实际生效的种子：用户填了就用用户的，否则用本局生成的随机种子（供设置面板显示） */
+function bagSeedActive(){ return bagSeedIn || randomSeedForRun; }
 function bagRand(){
   if(!bagSeedState) return Math.random();
   let x = bagSeedState;
@@ -581,14 +610,16 @@ try{
      两者互斥；同时给时 Nuke 优先。 */
   if(/(?:^|[#&])nuke=1/.test((location.hash || ""))){ window.__nuke = true; window.__backfire = false; }
   else if(/(?:^|[#&])backfire=1/.test((location.hash || ""))) window.__backfire = true;
+  /* 序列种子不做跨刷新持久化：刷新后回到随机（要固定序列请用 URL #seed=... 或重新填写）。
+     顺手清掉旧版本留下的持久化键，避免「刷新后又变回上次的种子」。 */
   if(!window.__backfire && !window.__nuke){
-    const __sv = parseInt(localStorage.getItem("blockfall.seed.v1") || "0", 10);
-    if(__sv > 0) bagSetSeed(__sv);
+    try{ localStorage.removeItem("blockfall.seed.v1"); }catch(e){}
   }
   const __cm = /(?:^|[#&])bfcap=(\d+)/.exec((location.hash || ""));
   if(__cm) BF_CAP_H = Math.max(0, Math.min(20, parseInt(__cm[1], 10) || 0));
   window.__bagSetSeed = bagSetSeed;          // 控制台 / 测试入口
   window.__bagSeed = bagSeed;
+  window.__bagSeedActive = bagSeedActive;
 }catch(e){}
 /* 当前生效的反噬上限：hash 覆盖优先，否则读 tune.bfCap（默认 14，夹在 8~20） */
 function bfCapLimit(){
@@ -722,9 +753,13 @@ function spawn(type, fromHold, preRot){
      0 消行时吃下最老一波 → playerGarbagePending；这里再按 cap 限制抬升量，
      多余行保留在 pending 队列（正常对局语义，不再像旧实现那样直接丢弃）。 */
   if(backfirePending > 0){ playerGarbagePending += backfirePending; backfirePending = 0; }
+  /* 垃圾训练：到达波次块数就先 enqueue 一波攻击（真实队列语义：消行可抵消、0 消行才吃下） */
+  if(garbageTrainMode()){ try{ garbageTrainStep(); }catch(e){} }
   if((versusMode() || soloBackfireMode() || soloNukeMode()) && playerGarbagePending > 0){
-    const capMode = soloBackfireMode() || soloNukeMode() ||
-      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke));
+    /* 垃圾训练不设高度上限：玩家页要测真实水平，垃圾行必须完整抬起（顶死即结束）。
+       只有反噬/核弹练习才用 bfCap 保护。 */
+    const capMode = !garbageTrainMode() && (soloBackfireMode() || soloNukeMode() ||
+      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke)));
     let g = playerGarbagePending;
     if(capMode){
       const capH = bfCapLimit();
@@ -1004,7 +1039,12 @@ function snapState(useSpawn){
     b2bChain: b2bChain,
     lastClear: { spin: lastClear.spin, lines: lastClear.lines, b2b: lastClear.b2b, combo: lastClear.combo },
     clearInfoMs: clearInfoMs,
-    pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending
+    pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending,
+    playerAtk: (typeof playerAtk !== "undefined") ? playerAtk.slice() : [],
+    playerGarbagePending: (typeof playerGarbagePending === "number") ? playerGarbagePending : 0,
+    gtWaves: (typeof gtWaves === "number") ? gtWaves : 0,
+    gtNextAt: (typeof gtNextAt === "number") ? gtNextAt : 0,
+    labTrain: (function(){ try{ return (typeof window !== "undefined" && typeof window.__labTrainSnapshot === "function") ? window.__labTrainSnapshot() : null; }catch(e){ return null; } })()
   };
 }
 function restoreState(s){
@@ -1022,6 +1062,11 @@ function restoreState(s){
   renderClearInfo();
   hideAllClear();
   pieces = s.pieces; pieceUid = s.pieceUid; clutchPending = s.clutchPending;
+  try{ if(Array.isArray(s.playerAtk)) playerAtk = s.playerAtk.slice(); }catch(e){}
+  try{ if(typeof s.playerGarbagePending === "number") playerGarbagePending = s.playerGarbagePending; }catch(e){}
+  try{ if(typeof s.gtWaves === "number") gtWaves = s.gtWaves; }catch(e){}
+  try{ if(typeof s.gtNextAt === "number") gtNextAt = s.gtNextAt; }catch(e){}
+  try{ if(s.labTrain && typeof window !== "undefined" && typeof window.__labTrainRestore === "function") window.__labTrainRestore(s.labTrain); }catch(e){}
   clearing = null; clearAcc = 0; spawnWait = null;
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false;
   forceLock = false; forcedFall = false; hardDropLock = false;
@@ -1047,6 +1092,25 @@ function undoMove(){
   toast("撤销", false);
   beep(300, .04, "triangle", .02);
 }
+/* 实验室「BOT 每落一块→记录/撤销→手动指定落点」的桥：直接暴露快照/恢复，
+   不受练习模式限制（只在实验室纠错模式里由页面调用）。 */
+function labCorrectionSnap(){
+  return snapState(true);
+}
+function labCorrectionRestore(snap){
+  if(!snap) return false;
+  try{
+    restoreState(snap);
+    redoStack.length = 0;
+    toast("已撤销 BOT 落点，请手动指定", false);
+    return true;
+  }catch(e){ return false; }
+}
+try{
+  window.__labCorrectionSnap = labCorrectionSnap;
+  window.__labCorrectionRestore = labCorrectionRestore;
+}catch(e){}
+
 function redoMove(){
   if(!practiceMode()) return;
   if(!running || paused || over) return;
@@ -1170,7 +1234,7 @@ function lockPiece(){
     for(const p of csA2){ const c = p[0], r = p[1]; if(r >= 0 && r < TOT && c >= 0 && c < COLS){ if(board[r][c]) ovA++; const nr = r + 1; if(nr >= TOT || (nr >= 0 && board[nr][c])) canFallA = false; } }
     if(ovA || canFallA){ (window.__botLockLog = window.__botLockLog || []).push({ side:"A", type:cur.type, rot:cur.rot, x:cur.x, y:cur.y, overlap:ovA, float: canFallA ? 1 : 0, oob:0, rows:[] }); }
   }catch(e){}
-  if(practiceMode()) pushUndoSnapshot(); // 练习模式：落块前先存一份，供撤销还原
+  if(practiceMode() || window.__labCorrectionOn) pushUndoSnapshot(); // 练习/实验室纠错：落块前先存快照
   const viaHardDrop = hardDropLock; hardDropLock = false;
   const spin = detectSpin();
   for(const p of occupied(cur.type, cur.rot, cur.x, cur.y)){
@@ -1186,6 +1250,8 @@ function lockPiece(){
       holdType: holdType, canHold: canHold, spin: !!(spin && spin.spin) }); }catch(e){}
   }
   try{ playRecord(cur.type, cur.rot, cur.x, cur.y, full.length, spin); }catch(e){}
+  /* 实验室做题模式：锁定瞬间回报真实落点（不能靠轮询，硬降在同一帧就锁定了） */
+  try{ if(typeof window !== "undefined" && window.__labQuizOnLock) window.__labQuizOnLock({ type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: full.length, spin: spin ? { spin: !!spin.spin, mini: !!spin.mini } : null }); }catch(e){}
   clearing = full.length ? full : null; clearAcc = 0;
   clutchPending = full.length > 0; // 刚消过行：下一块被堵时可以 Clutch 抬升
   if(!clearing) spawnWait = 0;
@@ -1342,7 +1408,10 @@ function applyScore(n, spin, fullRows){
     if(n > 0){
       const atk = attackLines(n, spin, isB2B, perfect, extraAtk);
       if(atk > 0){
-        if(nuke) backfirePending += atk;
+        if(garbageTrainMode()){
+          /* 垃圾训练：攻击只用来抵消待受垃圾，剩余不发回自己（没有对手可发） */
+          try{ cancelAtk(playerAtk, atk); }catch(e){}
+        } else if(nuke) backfirePending += atk;
         else applyBackfireAttack(atk);
         if(bf){ bf.atkOut += atk; bfEv.atk += atk; }
         try{ window.__bfPush = (window.__bfPush || 0) + 1; }catch(e){}
@@ -1372,7 +1441,8 @@ function reset(){
   board = [];
   for(let r=0;r<TOT;r++) board.push(new Array(COLS).fill(0));
   bag = []; queue = []; queueEnd = []; holdType = null; canHold = true;
-  bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始
+  bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始；随机模式则生成本局种子
+  try{ if(window.__updateSeedUI) window.__updateSeedUI(); }catch(e){}
   if(labSameSeq) seqReset();   // 新局：两侧游标归零，从同一条 bag 序列重新开始
   score = 0; lines = 0; level = 1; combo = -1; b2b = false; tspins = 0;
   b2bChain = 0; lastClear = { spin:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
@@ -1389,6 +1459,7 @@ function reset(){
   if(soloBackfireMode() || soloNukeMode()) bfRunReset(); else bfRunClear();
   /* 单人反噬/核弹练习：开局往攻击条放 N 波待受攻击（默认 2 波 × 4 行）；不再预铺开局垃圾行 */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfSoloInitPressure(); }catch(e){} }
+  if(garbageTrainMode()){ try{ garbageTrainReset(); }catch(e){} }
   ensureQueue();
   spawn(null, false);
 }
@@ -1443,7 +1514,7 @@ function finish(){
     "得分 " + score + " · 消行 " + lines + " · 等级 " + level + " · T-Spin " + tspins + " 次" +
     " · 落块 " + pieces + " · 用时 " + fmtTime(playMs) + " · PPS " + pps.toFixed(2) +
     (record ? "　★ 新纪录" : "") +
-    (ranked ? "" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）"))), "再来一局");
+    (ranked ? "" : (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局");
   /* 单人反噬练习：本局结束 → 在场地遮罩上显示「本局表现评估卡」（含洞指标 / 评级 / 导出 JSON） */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfEvalOpen(); }catch(e){ try{ console.warn("bfEvalOpen", e); }catch(_){} } }
   bgmEndMusic();
@@ -1564,6 +1635,7 @@ function loop(ts){
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
+    if(st.dcdUntil && gameNow() < st.dcdUntil) continue; // 跨块接续延迟：窗口内不移动、不续 ARR
     let guard = 0;
     while(held.active === k && !st.blocked && !forceLock && st.t >= st.next && guard++ < 30){
       if(!tryMove(k === "L" ? -1 : 1, 0)){ st.blocked = true; break; }
@@ -3288,7 +3360,7 @@ function updateHud(){
   put(["hScore", "sScore"], score);
   put(["hLines", "sLines"], lines);
   put(["hLevel", "sLevel"], level);
-  el("sMode").textContent = versusMode() ? "人机对战" : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")));
+  el("sMode").textContent = versusMode() ? "人机对战" : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))));
   el("sSpeed").textContent = gravityText();
   el("sTime").textContent = fmtTime(playMs);
   el("sPps").textContent = ppsNow().toFixed(2);
@@ -3333,7 +3405,7 @@ function renderTuneHints(){
   if(!hint) return; // 游玩界面已不再重复展示手感参数（都在设置里）
   hint.textContent = "";
   const tips = [
-    ["模式", soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))],
+    ["模式", garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")))],
     ["重力", gravityText() + (speedG() >= 20 ? " · 20G（1200 格/秒）" : "")],
     ["DAS", tune.das + "ms"],
     ["ARR", tune.arr === 0 ? "即至" : tune.arr + "ms"],

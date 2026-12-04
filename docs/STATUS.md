@@ -2101,3 +2101,27 @@ j-2 洞龄奖励 / m-1 洞质量奖励 / m-2 洞龄优先 / m-3 无攻击洞处�
     GLM-5.3-Flash 最终交付 2 份：legacy 井位模块复核（确认删除清单与 `botSurfaceRows` 寄生红线）与终版审计（`_debug/bot-refactor/glm-audit.md` + `glm-deadcode.json`：**独立验证 16 模块拼接束与 dist 注入源逐字节一致**、328 个 BOT_* 全有声明、legacy 段 0 悬空；指出并已修复 seed.js 2 个失效键、manifest 行号字段过期）。死代码/拆分审计主体由机械工具 `tools/audit-bot.mjs` 完成并逐项验证。
   - **回归**：fast 全绿（solo/vs/simple/bundle/exports/syntax）；standard 全绿（+backfire/portfolio）；
     full 全绿（+share 构建 + 浏览器冒烟：flags=289/worker=true/对局推进正常）；三页 `--share` 构建 0 错误。
+
+- 2026-12-02 16:25 · 「跨块蓄力」改为「跨块接续延迟（DCD）」：tune.dcd 0~200ms 滑杆（默认0），跨块保持方向时新块出场冻结DAS充能DCD毫秒后从原进度继续；DCD窗口内不横移；旧dasCarry忽略。三页UI同步，日志显示DCD。probe: DCD100/t30 => 40ms后t30，140ms后t≈74恢复。overflow/garbage/blockwarn/dig回归PASS，三页构建0错误。
+
+- 2026-12-04 15:29~16:20 · **对战 BOT 第三轮：MiniMax-M4 协作分析 + 架构实验开关（不改生产默认值）**
+  - 用户要求：查看交接文档、调用 MiniMax M4 协作（分析优化方向）、继续优化对战 BOT。
+  - **MiniMax-M4 协作**（provider=minimax-cn/MiniMax-M4，两轮）：产出 6 条代码级诊断（D1 beam 保底幽灵项占 30% 槽位/55% top-1；D2 深层 ctx 冻结；D3 DIG 早退关井 51%；D4 DIG 救援 87% 误拒；D5 hold-I 激励对最终选择无效；D6 危险高度不知道待受垃圾）+ 11 项实验清单 + 明确「不要做」。完整报告：`docs/minimax-m4-analysis-20261204.md`（原文件 `_debug/bot-opt/minimax-m4-analysis.md`）。
+  - **新增实验开关**（`src/shared/ai-a-simple.js`，默认全关、行为与旧版逐块一致）：`BEAM_FRESH`（D1+D2）、`HOLD_BONUS_IN_BEAM`（D5）、`DIG_RESCUE_V2`（D4：1=宽触发+末端洞数；2=只改接受判据）、`EFF_H_GARBAGE`（D6）、`W_RISE_HOLE/W_RISE_HEIGHT`（0 消行吃垃圾的期望埋洞/高度风险）、`W_OCC_WELL_EMERGENCY`+`W_EMERG_MIN_GARBAGE/H/EFFH`（有垃圾待受时占井罚 2600→700 紧急解井）。
+  - **新增离线工具**（`_debug/bot-opt/`）：`bench-cc.mjs`（源码+常量替换→多种子对 CC/自对弈基准）、`summarize.mjs`（汇总+与 base 同种子对比）、`probe-death-trace.mjs`（死亡局逐块埋点）、`probe-garbage-decisions.mjs`（0 消行吃垃圾决策的根候选诊断）、`probe-depth-patch.mjs`。
+  - **关键发现（实锤 D1）**：旧 beam 结构下 `DEPTH=4` 与 `DEPTH=3` 决策**逐块完全相同**（40 随机局面 + 对 CC seeds1/2/5）→ 过去「加深只慢不更强」的根因是搜索结构失效，不是收益递减；要加深必须先修幽灵项并重新校准评估（`BEAM_FRESH=1,DEPTH=4` 实测 seeds1-8 平均 84.8 vs base 131.8，仍明显变差，且 p50 242~336ms）。
+  - **对 CC(minNodes=2000) 250 上限 16 种子实测**：base 平均存活 97.9（seeds1-8 131.8 / seeds9-16 64.1，全部 0 胜）；`HOLD_BONUS_IN_BEAM=1` 96.6（seeds9-16 +32%，但强种子 3/4/7 退化、自对弈 1胜3负，仅 seed6 出现首次击杀 CC）；`DIG_RESCUE_V2=1` seeds1-8 存活 1.07× 但攻击 0.92×；`BEAM_FRESH` 0.46×、`EFF_H_GARBAGE` 0.94×、吃垃圾风险+紧急占井（含 maxH/有效高度门控）均「弱种子改善、强种子退化、平均持平或下降」。
+  - **采纳结论：本轮不修改生产默认值**（DEPTH=3、全部开关默认关），按准入标准（存活≥1.10× 且攻击不降、≥10/16 种子不变差、p50≤180ms）全部不达标；分析/工具/开关/文档作为下一轮基础。
+  - **回归**：`node tools/gen-bots.mjs` 已重新生成 `bots/AI-A-简单BOT.js`；`node tests/run.mjs` fast 全绿、`--standard` 全绿；golden 未变（默认行为不变）；未重新构建三页（避免覆盖用户 WIP 的 `AI对打实验室.html`，下次改默认值后统一 build）。
+  - 文档：`docs/bot-architecture-20261204.md`（本轮实验与判定）、`docs/HANDOFF-20261204-bot-round2.md`（交接：下一步 E8 性能重构→depth4/评估重校准、DIG 预算档位、判定口径修正）。
+- 2026-12-04 16:36~17:10 · **对战 BOT 评测口径改为「垃圾训练」+ 新口径重排（不改生产默认值）**
+  - 用户反馈：不要直接用对 CC 的胜负/存活当主指标（用户自己也只和 CC 打平手，CC 的 T-Spin 更激进）；改用确定性垃圾测试或降低难度来测优化水平。
+  - 新增主口径工具：`_debug/bot-opt/bench-training.mjs`（`runTraining` 确定性垃圾波次，env none/low/mid/std/heavy；指标=存活/atkOut·100⁻¹/四消·100⁻¹/atk·line⁻¹/avgHoles/p90 高度/taken·rises/p50）+ `summarize-train.mjs`；辅助口径：`bench-cc.mjs` 新增 `--minNodes=`（降低 CC 难度）。协议文档：`docs/bot-eval-protocol-20261204.md`。
+  - **新口径重排（seeds1-8，std/heavy 各 8 局，250→200 上限）**：生产基线 std 平均存活 181.3、atkOut/100 52.28、四消/100 8.14、atk/line 0.804、avgHoles 2.34；heavy 存活 81.6、atkOut/100 45.94。
+    * `emerg`（紧急占井 700 + W_RISE_HOLE=220）：**heavy +21% 存活 / +33% 攻击（6/8 种子更好）**，但 std 回退 15% → 只能做「高压专用」，不设默认；
+    * 纯待受垃圾门控（≥6 行）会把 heavy 收益一起关掉（std/heavy 均 0.95×）→ 压力自适应需要更细信号；
+    * `HOLD_BONUS_IN_BEAM`(std 0.70/0.58)、`DIG_RESCUE_V2=1`(0.88/0.82)、`BEAM_FRESH`(0.91/0.91)、`BEAM_FRESH+DEPTH=4`(约 0.9~1.0)、`EFF_H_GARBAGE`、`W_GARBAGE_ATK=120/200`(≈1.00/0.95)、`W_BREAK_B2B=60`（决策不变）、`W_DIG_LINE=30`(0.83/0.76) 在新口径下全部否决或无效；
+    * `W_SINGLE_CLEAR=300/1500` 在 attack 模式无决策变化（单消基本都发生在 DIG 模式，属被迫局面）→ 靠罚分解决不了攻击密度。
+  - **弱化 CC（minNodes=200）辅助验证**：当前 BOT 对弱 CC **3 胜 4 负 1 平**（击杀 CC 3 次）；emerg 3胜5负、hold 1胜6负1平，可作为后续「胜率 60%+」的直观目标；emerg 在弱 CC 上 1 胜 4 负，同样不翻案。
+  - **结论：本轮不改生产默认值**（新口径下基线仍是已测最好；emerg 是高压专用收益）。下一步第一优先：**T-Spin 攻击密度**（当前 spinPer100≈0.2~0.5，几乎不搭 T-Slot；目标 std atkOut/100 52→60+）。
+  - 回归：`node tools/gen-bots.mjs` 重新生成、`node tests/run.mjs` fast/standard 全绿；默认行为不变（golden 未变）；新增代码（`W_SINGLE_CLEAR/W_SINGLE_SAFE_H/W_GARBAGE_ATK/W_EMERG_MIN_EFFH` 等）全部默认关闭。

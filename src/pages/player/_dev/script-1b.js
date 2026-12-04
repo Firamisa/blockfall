@@ -30,7 +30,7 @@ function botRegionSource(){
    做法：建 Worker 源码时把当前值序列化进去，Worker 启动时回填同名全局变量。
    ⚠ BOT_FLAG_NAMES 不再手工维护：tools/build.mjs 在构建时扫描 src/shared/bot/ 里
      所有顶层 BOT_* 声明自动生成（原 134 个的手写清单曾长期与实际开关对不上）。 */
-var BOT_FLAG_NAMES = ["BOT_CC_EVAL","BOT_CLEAN","BOT_CC_TOPHALF","BOT_CC_ATK_W","BOT_CC_CLEAR1","BOT_CC_BAND","BOT_CC_TSLOT_ON","BOT_GARB_EV","BOT_TSD_PLAN2","BOT_TSD_P2_K","BOT_TSD_P2_DIST","BOT_TS_SLOT","BOT_ROOT_CAND_CACHE","BOT_HOLD_PLAN","BOT_CLEAR_W","BOT_SINGLE_PEN","BOT_DIG_ENABLED","BOT_WELL","BOT_WELL_W","BOT_WELL_BONUS","BOT_WELL_DEPTH","BOT_WELL_OVER_W","BOT_NOCHOICE_HOLE_W","BOT_STEP_W","BOT_WELL_STICKY","BOT_WELL_WALL_W","BOT_BUMPALL_W","BOT_IMBAL_W","BOT_WELLCOL_W","BOT_CAVITY_W","BOT_BALANCE_HARD","BOT_ROOT_REGION","BOT_RISK_DEPTH","BOT_RISK_DIP","BOT_SEARCH_MODE","BOT_BEAM_W","BOT_BEAM_K","BOT_BEAM_DEPTH","BOT_BEAM_HOLD","BOT_BEAM_SIG","BOT_WALL_DIP_W","BOT_WALL_SCHED","BOT_SMALL_REGION_W","BOT_IONLY_W","BOT_IONLY_MIN_DIG","BOT_TOP_W","BOT_TOP_FROM","BOT_LOOKAHEAD_W2","BOT_LOOKAHEAD_LAYERS","BOT_LOOKAHEAD_BRANCH","BOT_LOOKAHEAD_TOPK","BOT_LOOKAHEAD_MARGIN","BOT_LOOKAHEAD_DEAD","BOT_LEARN_W","BOT_ANTI_MULTI_WELL","BOT_IONLY_DIG","BOT_ROOT_SAFE","BOT_BF_MODE","BOT_BF_MAXH_HARD","BOT_BF_TOP_SOFT","BOT_BF_HEIGHT_W","BOT_BF_FILL9_W","BOT_BF_FILL8_W","BOT_BF_DIG_W","BOT_BF_GAPFILL_W","BOT_BF_COVER_W","BOT_BF_SINGLE_W","BOT_BF_CLEAR_W","BOT_BF_QUAD_SAFE_H","BOT_BF_QUAD_PEN","BOT_BF_HOLE_W","BOT_BF_2PLY","BOT_BF_2PLY_W","BOT_BF3_ADAPT","BOT_BF3_AFIX","BOT_BF3_TRAP_MAXH","BOT_BF3_TRAP_HOLES","BOT_BF3_TRAP_WAVE","BOT_BF3_TRAP_COVER","BOT_BF3_TRAP_WAVE_MAXH","BOT_BF3_A1","BOT_BF3_A2","BOT_BF3_A3","BOT_BF3_A4","BOT_BF3_CREEP","BOT_BF3_CREEP_MAXH","BOT_BF3_CREEP_GARB","BOT_BF3_CREEP_TOPSOFT","BOT_BF3_CREEP_HEIGHT_W","BOT_BF3_CREEP_FILL9_W","BOT_BF3_SAFEFIRE","BOT_BF3_SAFEFIRE_W","BOT_BF3_SAFE_MAXH","BOT_BF3_LOG","BOT_BF_ATK_RISK_W","BOT_BF_RESCUE_W","BOT_BF_HIHEIGHT_W","BOT_BF_BURIED_COVER_W","BOT_BF_BURY_PEN","BOT_BF4_HYST","BOT_BF4_TRAP_EXIT_N","BOT_BF4_TRAP_EXIT_MAXH","BOT_BF4_TRAP_EXIT_HOLES","BOT_BF4_CREEP_EXIT_N","BOT_BF4_CREEP_EXIT_MAXH","BOT_BF4_CREEP_EXIT_GARB","BOT_BF4_BANDS","BOT_BF4_HI_COVER","BOT_BF4_HI_BURIED_W","BOT_BF4_HI_BURY_PEN","BOT_BF4_HI_RESCUE_W","BOT_BF4_HI_HIHEIGHT_W","BOT_BF4_LOG","BOT_BFI_BANDS","BOT_BFI_REQ","BOT_BFI_REQ_HOLES","BOT_BFI_REQ_MAXH","BOT_BFI_REQ_TAKEN","BOT_BFI_REQ_PIECES","BOT_BFI_REQ_DEMOTE","BOT_BFI_A3_REQ","BOT_BFI_A4_REQ","BOT_BFI_MID_COVER","BOT_BFI_MID_BURIED_W","BOT_BFI_MID_BURY_PEN","BOT_BFI_MID_RESCUE_W","BOT_BFI_MID_HIHEIGHT_W","BOT_BFI_ULTRA_COVER","BOT_BFI_ULTRA_BURIED_W","BOT_BFI_ULTRA_BURY_PEN","BOT_BFI_ULTRA_RESCUE_W","BOT_BFI_ULTRA_HIHEIGHT_W","BOT_BFI_PHASE","BOT_BFI_EARLY_PIECES","BOT_BFI_EARLY_CAP","BOT_BFI_TAKEN_MIN","BOT_BFI_TAKEN_CAP","BOT_BFI_TAKEN_FLOOR","BOT_BFI_TAKEN_FLOOR_TIER","BOT_BFI_LOG","BOT_BFK_HOLD","BOT_BFJ_HOLD_MARGIN","BOT_BFK_HH_PEN","BOT_BFK_HH_MIN","BOT_BFK_LOG","BOT_VS_MODE","BOT_VS_NOA1","BOT_VS_QUAD_PEN","BOT_VS_DIG_W","BOT_VS_COVER_W","BOT_VS_GAPFILL_W","BOT_VS_HI_H","BOT_VS_HI_W","BOT_VS_A3","BOT_VS_RESCUE_H","BOT_VS_RESCUE_W","BOT_VS_A4","BOT_VS_BURIED_COVER_W","BOT_VS_BURY_PEN","BOT_VS_LOG","BOT_ROOT_SAFE_PEN","BOT_NO_NEW_WELL","BOT_ABANDON_W","BOT_DIG_FILL_W","BOT_I_EDGE_W","BOT_QUADMODE_HOLE_W","BOT_BAND_HOLE_W","BOT_NO_ORD_MAXH","BOT_NO_ORD_W","BOT_NO_ORD_HARD","BOT_ISWAP_GUARD","BOT_NO_ORD_ALLH","BOT_HOLD_CLEAN_ROOT","BOT_UNFILLABLE_W","BOT_NARROW_HOLE_W","BOT_FLEX_ONLY_SZO","BOT_FLEX_NO_I","BOT_FLEX_SZO_X2","BOT_FLEX_W","BOT_FLEX_HARD","BOT_FLEX_EITHER_FIRST","BOT_FLEX_BINARY","BOT_FLEX_POW","BOT_FLEX_SKIP_WELL","BOT_I_WELL_W","BOT_I_WELL_QUAD_ONLY","BOT_I_WASTE_W","BOT_I_EARLY_W","BOT_I_POT_W","BOT_I_RESERVE","BOT_I_RESERVE_W","BOT_I_RESERVE_MIN","BOT_TS_PRED_W","BOT_TS_POT_A","BOT_TS_A","BOT_WELL_HARD","BOT_TSD_A","BOT_TSD_W","BOT_TS_MIN_ATK","BOT_TS_WELL_OK","BOT_TS_SHAPE_W","BOT_TS_SHAPE_T1","BOT_TS_SHAPE_T2","BOT_TS_SHAPE_PIT","BOT_TS_BFS","BOT_TS_HOLD_SEARCH","BOT_TS_INPLACE_ONLY","BOT_TS_SEARCH_ROUTE","BOT_TS_REST_ONLY","BOT_TS_LOG","BOT_TS_PREP_W","BOT_TS_PREP_PEN","BOT_TSD_PLAN","BOT_TSD_PLAN_WIN","BOT_TSD_PLAN_NEED","BOT_TSD_PLAN_W","BOT_TSD_PLAN_PEN","BOT_TSD_PLAN_MAXH","BOT_TSD_PLAN_TMO","BOT_TSD_PLAN_HARD","BOT_TSD_HOLD","BOT_I_HOLD","BOT_I_GET_OUT","BOT_WELL_REPICK","BOT_BACKFIRE","BOT_PORTFOLIO","BOT_PREFETCH","BOT_FLEX_CAP","BOT_FLEX_REF","BOT_WELL_BAND","BOT_WELL_BAND_W","BOT_DEEP_GAP","BOT_DEEP_W","BOT_WELL_MAXH","BOT_WELL_MAXHOLES","BOT_WELL_MAXG","BOT_HOLE_PEN_N","BOT_HOLE_PEN_W","BOT_BURY_W","BOT_DIG_HEIGHT_W","BOT_DIG_PROGRESS_W","BOT_DIG_BURY_W","BOT_CLEAR_DIG_W","BOT_CLEAR_FILL_W","BOT_CLEAR_NODIG_PEN","BOT_TOP_DIG_W","BOT_OPEN_HOLE_W","BOT_WELL_WAIVE_COVER","BOT_VALLEY_W","BOT_MULTIWELL_W","BOT_VALLEY_GAP","BOT_COVER_CAP","BOT_WELL_HOLE_PICK","BOT_DIG_OFF_WELL","BOT_DIG_STALE","BOT_WELL_PANIC","BOT_THINK_MS","BOT_MAX_DEPTH","BOT_FIXED_DEPTH","BOT_EARLY_PIECES","BOT_TS_WAIVE","BOT_TS_WAIVE_A","BOT_TS_WAIVE_W","BOT_TS_WAIVE_MIN","BOT_TS_CHECK_PER_NODE","BOT_PRESIM_K","BOT_PRESIM_HOLE_K","BOT_RELAX_FALLBACK","BOT_ATK_FIRST","BOT_PC_HARD","BOT_WELL_FILL","BOT_PREQUAD_A","BOT_PREQUAD_MIN_OPEN","BOT_QUAD_FILL_W","BOT_QUAD_NO_HOLE","BOT_CC_NODES","BOT_CC_DEPTH","BOT_CC_HOLD","BOT_CC_B2B","BOT_CC_USE_HAND","BOT_CC_QUAD_ONLY","BOT_CC_SPIN","BOT_CC_PROB","BOT_DEPTH","BOT_BEAM","BOT_TERM_W","BOT_HOLD_EDGE","BOT_HOLD_DEEP","BOT_HOLD_MARGIN"];
+var BOT_FLAG_NAMES = ["BOT_CC_EVAL","BOT_CLEAN","BOT_CC_TOPHALF","BOT_CC_ATK_W","BOT_CC_CLEAR1","BOT_CC_BAND","BOT_CC_TSLOT_ON","BOT_GARB_EV","BOT_TSD_PLAN2","BOT_TSD_P2_K","BOT_TSD_P2_DIST","BOT_TS_SLOT","BOT_ROOT_CAND_CACHE","BOT_HOLD_PLAN","BOT_CLEAR_W","BOT_SINGLE_PEN","BOT_DIG_ENABLED","BOT_WELL","BOT_WELL_W","BOT_WELL_BONUS","BOT_WELL_DEPTH","BOT_WELL_OVER_W","BOT_NOCHOICE_HOLE_W","BOT_STEP_W","BOT_WELL_STICKY","BOT_WELL_WALL_W","BOT_BUMPALL_W","BOT_IMBAL_W","BOT_WELLCOL_W","BOT_CAVITY_W","BOT_BALANCE_HARD","BOT_ROOT_REGION","BOT_RISK_DEPTH","BOT_RISK_DIP","BOT_SEARCH_MODE","BOT_BEAM_W","BOT_BEAM_K","BOT_BEAM_DEPTH","BOT_BEAM_HOLD","BOT_BEAM_SIG","BOT_WALL_DIP_W","BOT_WALL_SCHED","BOT_SMALL_REGION_W","BOT_IONLY_W","BOT_IONLY_MIN_DIG","BOT_TOP_W","BOT_TOP_FROM","BOT_LOOKAHEAD_W2","BOT_LOOKAHEAD_LAYERS","BOT_LOOKAHEAD_BRANCH","BOT_LOOKAHEAD_TOPK","BOT_LOOKAHEAD_MARGIN","BOT_LOOKAHEAD_DEAD","BOT_LEARN_W","BOT_ANTI_MULTI_WELL","BOT_IONLY_DIG","BOT_ROOT_SAFE","BOT_BF_MODE","BOT_BF_MAXH_HARD","BOT_BF_TOP_SOFT","BOT_BF_HEIGHT_W","BOT_BF_FILL9_W","BOT_BF_FILL8_W","BOT_BF_DIG_W","BOT_BF_GAPFILL_W","BOT_BF_COVER_W","BOT_BF_SINGLE_W","BOT_BF_CLEAR_W","BOT_BF_QUAD_SAFE_H","BOT_BF_QUAD_PEN","BOT_BF_HOLE_W","BOT_BF_2PLY","BOT_BF_2PLY_W","BOT_BF3_ADAPT","BOT_BF3_AFIX","BOT_BF3_TRAP_MAXH","BOT_BF3_TRAP_HOLES","BOT_BF3_TRAP_WAVE","BOT_BF3_TRAP_COVER","BOT_BF3_TRAP_WAVE_MAXH","BOT_BF3_A1","BOT_BF3_A2","BOT_BF3_A3","BOT_BF3_A4","BOT_BF3_CREEP","BOT_BF3_CREEP_MAXH","BOT_BF3_CREEP_GARB","BOT_BF3_CREEP_TOPSOFT","BOT_BF3_CREEP_HEIGHT_W","BOT_BF3_CREEP_FILL9_W","BOT_BF3_SAFEFIRE","BOT_BF3_SAFEFIRE_W","BOT_BF3_SAFE_MAXH","BOT_BF3_LOG","BOT_BF_ATK_RISK_W","BOT_BF_RESCUE_W","BOT_BF_HIHEIGHT_W","BOT_BF_BURIED_COVER_W","BOT_BF_BURY_PEN","BOT_BF4_HYST","BOT_BF4_TRAP_EXIT_N","BOT_BF4_TRAP_EXIT_MAXH","BOT_BF4_TRAP_EXIT_HOLES","BOT_BF4_CREEP_EXIT_N","BOT_BF4_CREEP_EXIT_MAXH","BOT_BF4_CREEP_EXIT_GARB","BOT_BF4_BANDS","BOT_BF4_HI_COVER","BOT_BF4_HI_BURIED_W","BOT_BF4_HI_BURY_PEN","BOT_BF4_HI_RESCUE_W","BOT_BF4_HI_HIHEIGHT_W","BOT_BF4_LOG","BOT_BFI_BANDS","BOT_BFI_REQ","BOT_BFI_REQ_HOLES","BOT_BFI_REQ_MAXH","BOT_BFI_REQ_TAKEN","BOT_BFI_REQ_PIECES","BOT_BFI_REQ_DEMOTE","BOT_BFI_A3_REQ","BOT_BFI_A4_REQ","BOT_BFI_MID_COVER","BOT_BFI_MID_BURIED_W","BOT_BFI_MID_BURY_PEN","BOT_BFI_MID_RESCUE_W","BOT_BFI_MID_HIHEIGHT_W","BOT_BFI_ULTRA_COVER","BOT_BFI_ULTRA_BURIED_W","BOT_BFI_ULTRA_BURY_PEN","BOT_BFI_ULTRA_RESCUE_W","BOT_BFI_ULTRA_HIHEIGHT_W","BOT_BFI_PHASE","BOT_BFI_EARLY_PIECES","BOT_BFI_EARLY_CAP","BOT_BFI_TAKEN_MIN","BOT_BFI_TAKEN_CAP","BOT_BFI_TAKEN_FLOOR","BOT_BFI_TAKEN_FLOOR_TIER","BOT_BFI_LOG","BOT_BFK_HOLD","BOT_BFJ_HOLD_MARGIN","BOT_BFK_HH_PEN","BOT_BFK_HH_MIN","BOT_BFK_LOG","BOT_VS_MODE","BOT_VS_NOA1","BOT_VS_QUAD_PEN","BOT_VS_DIG_W","BOT_VS_COVER_W","BOT_VS_GAPFILL_W","BOT_VS_HI_H","BOT_VS_HI_W","BOT_VS_A3","BOT_VS_RESCUE_H","BOT_VS_RESCUE_W","BOT_VS_A4","BOT_VS_BURIED_COVER_W","BOT_VS_BURY_PEN","BOT_VS_LOG","BOT_ROOT_SAFE_PEN","BOT_NO_NEW_WELL","BOT_ABANDON_W","BOT_DIG_FILL_W","BOT_I_EDGE_W","BOT_QUADMODE_HOLE_W","BOT_BAND_HOLE_W","BOT_NO_ORD_MAXH","BOT_NO_ORD_W","BOT_NO_ORD_HARD","BOT_ISWAP_GUARD","BOT_NO_ORD_ALLH","BOT_HOLD_CLEAN_ROOT","BOT_UNFILLABLE_W","BOT_NARROW_HOLE_W","BOT_FLEX_ONLY_SZO","BOT_FLEX_NO_I","BOT_FLEX_SZO_X2","BOT_FLEX_W","BOT_FLEX_HARD","BOT_FLEX_EITHER_FIRST","BOT_FLEX_BINARY","BOT_FLEX_POW","BOT_FLEX_SKIP_WELL","BOT_I_WELL_W","BOT_I_WELL_QUAD_ONLY","BOT_I_WASTE_W","BOT_I_EARLY_W","BOT_I_POT_W","BOT_I_RESERVE","BOT_I_RESERVE_W","BOT_I_RESERVE_MIN","BOT_TS_PRED_W","BOT_TS_POT_A","BOT_TS_A","BOT_WELL_HARD","BOT_TSD_A","BOT_TSD_W","BOT_TS_MIN_ATK","BOT_TS_SINGLE_CLEAN","BOT_TS_SINGLE_PEN","BOT_TS_WELL_OK","BOT_TS_SHAPE_W","BOT_TS_SHAPE_T1","BOT_TS_SHAPE_T2","BOT_TS_SHAPE_PIT","BOT_TS_BFS","BOT_TS_HOLD_SEARCH","BOT_TS_INPLACE_ONLY","BOT_TS_SEARCH_ROUTE","BOT_TS_REST_ONLY","BOT_TS_LOG","BOT_TS_PREP_W","BOT_TS_PREP_PEN","BOT_TSD_PLAN","BOT_TSD_PLAN_WIN","BOT_TSD_PLAN_NEED","BOT_TSD_PLAN_W","BOT_TSD_PLAN_PEN","BOT_TSD_PLAN_MAXH","BOT_TSD_PLAN_TMO","BOT_TSD_PLAN_HARD","BOT_TSD_HOLD","BOT_I_HOLD","BOT_I_GET_OUT","BOT_WELL_REPICK","BOT_BACKFIRE","BOT_PORTFOLIO","BOT_PREFETCH","BOT_FLEX_CAP","BOT_FLEX_REF","BOT_WELL_BAND","BOT_WELL_BAND_W","BOT_DEEP_GAP","BOT_DEEP_W","BOT_WELL_MAXH","BOT_WELL_MAXHOLES","BOT_WELL_MAXG","BOT_HOLE_PEN_N","BOT_HOLE_PEN_W","BOT_BURY_W","BOT_DIG_HEIGHT_W","BOT_DIG_PROGRESS_W","BOT_DIG_BURY_W","BOT_CLEAR_DIG_W","BOT_CLEAR_FILL_W","BOT_CLEAR_NODIG_PEN","BOT_TOP_DIG_W","BOT_OPEN_HOLE_W","BOT_WELL_WAIVE_COVER","BOT_VALLEY_W","BOT_MULTIWELL_W","BOT_MW_RELAX","BOT_MW_CLEAR_W","BOT_MW_LOWH_W","BOT_MW_TARGET_H","BOT_MW_MIN_H","BOT_VALLEY_GAP","BOT_COVER_CAP","BOT_WELL_HOLE_PICK","BOT_DIG_OFF_WELL","BOT_DIG_STALE","BOT_WELL_PANIC","BOT_THINK_MS","BOT_MAX_DEPTH","BOT_FIXED_DEPTH","BOT_EARLY_PIECES","BOT_TS_WAIVE","BOT_TS_WAIVE_A","BOT_TS_WAIVE_W","BOT_TS_WAIVE_MIN","BOT_TS_CHECK_PER_NODE","BOT_PRESIM_K","BOT_PRESIM_HOLE_K","BOT_RELAX_FALLBACK","BOT_ATK_FIRST","BOT_PC_HARD","BOT_WELL_FILL","BOT_PREQUAD_A","BOT_PREQUAD_MIN_OPEN","BOT_QUAD_FILL_W","BOT_QUAD_NO_HOLE","BOT_CC_NODES","BOT_CC_DEPTH","BOT_CC_HOLD","BOT_CC_B2B","BOT_CC_USE_HAND","BOT_CC_QUAD_ONLY","BOT_CC_SPIN","BOT_CC_PROB","BOT_DEPTH","BOT_BEAM","BOT_TERM_W","BOT_HOLD_EDGE","BOT_HOLD_DEEP","BOT_HOLD_MARGIN"];
 function botFlagSnapshot(){
   var o = {};
   for(var i=0;i<BOT_FLAG_NAMES.length;i++){
@@ -204,11 +204,18 @@ function botWarmClient(c){
 }
 let vsBotPlan = [];
 let vsBotImpl = null;
+/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
+   没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
 const DEFAULT_BOT = {
-  name: "内置 AI",
+  name: "对战 BOT",
   next: function(state){
     if(!state.cur) return null;
-    if(!vsBotPlan.length) vsBotPlan = botPlanActions(state);
+    if(!vsBotPlan.length){
+      try{
+        if(typeof aiASimplePlan === "function") vsBotPlan = aiASimplePlan(state) || ["hard"];
+        else vsBotPlan = botPlanActions(state) || ["hard"];
+      }catch(e){ vsBotPlan = ["hard"]; }
+    }
     return vsBotPlan.shift() || null;
   }
 };
@@ -1720,7 +1727,7 @@ function getInputLog(){
   out.push("方块狂潮 · 人机对战 输入 / 走位日志");
   out.push("时间: " + new Date().toLocaleString());
   out.push("参数: DAS " + tune.das + "ms | ARR " + tune.arr + "ms | SDF " + tune.sdf + "ms | 出现延迟 " + tune.spawnWait + "ms | 锁定 " + tune.lock + "ms / 重置 " + tune.resets + " 次");
-  out.push("横移手感: 计时=精确(按键时刻) | 跨块=" + (tune.dasCarry === "reset" ? "每块重置" : "接续"));
+  out.push("横移手感: 计时=精确(按键时刻) | 跨块接续延迟 DCD=" + (Math.max(0, Number(tune.dcd) || 0)) + "ms");
   out.push("键位: ← " + keys.left + " | → " + keys.right + " | 硬降 " + keys.hard + " | 暂存 " + keys.hold + " | 软降 " + keys.soft);
   out.push("当前: 模式 " + tune.mode + " | 落块 " + pieces + " | cur " + inCurText() + " | " + inHeldText());
   out.push("      spawnWait=" + (spawnWait === null ? "-" : spawnWait) + " clearing=" + (clearing ? "Y" : "n") + " paused=" + paused + " over=" + over);
@@ -1850,6 +1857,9 @@ function refreshModeButtons(){
   if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode());
   const nkBtn = el("ovModeNuke");
   if(nkBtn) nkBtn.classList.toggle("on", soloNukeMode());
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.classList.toggle("on", garbageTrainMode());
+  if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode() && !garbageTrainMode());
   document.body.classList.toggle("versus", versusMode());
   document.body.classList.toggle("solo-bf", soloBackfireMode());
   document.body.classList.toggle("solo-nuke", soloNukeMode());
@@ -1885,6 +1895,7 @@ function showOverlay(title, text, btn, mode){
   alignOverlayToField();
 }
 function pickMode(m){
+  window.__garbageTrain = false;
   tune.mode = (m === "practice" || m === "versus" || m === "backfire" || m === "nuke") ? m : "marathon";
   saveTune();
   refreshModeButtons();
@@ -1906,6 +1917,8 @@ el("ovModeVersus").addEventListener("click", function(){ pickMode("versus"); bee
   if(bfBtn) bfBtn.addEventListener("click", function(){ pickMode("backfire"); beep(560,.05,"triangle",.04); start(); });
   const nkBtn = el("ovModeNuke");
   if(nkBtn) nkBtn.addEventListener("click", function(){ pickMode("nuke"); beep(500,.05,"triangle",.04); start(); });
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.addEventListener("click", function(){ pickMode("backfire"); window.__garbageTrain = true; beep(540,.05,"triangle",.04); start(); });
 })();
 
 /* ==========================================================================
@@ -1932,6 +1945,19 @@ const BF_BASE = {
   botLineageMean: 4.62, botLineageP90: 13, botLineageMax: 73,
   atkPer100: 18.4, quadsPer100: 0.33, digRatio: 93.2,
   label: "AI BF5 · Nuke/直返口径 · 6 seeds n=1000 · bfCap 14"
+};
+
+/* 垃圾训练的 BOT 基线（无高度上限、固定波次；离线 runTraining 生产 BOT 3 seeds n=300） */
+const GARBAGE_TRAIN_BASE = {
+  pieces: 231.3,
+  atkPerPiece: 0.5084,
+  atkPer100: 50.84,
+  quadsPer100: 7.5,
+  linesPerPiece: 0.689,
+  noClearPct: 66.7,
+  avgHoles: 3.45,
+  avgHeight: 9.25,
+  label: "BOT 垃圾训练基线（无高度上限 · 固定波次 · 3 seeds n=300；其中 1 个种子打到 300 块上限）"
 };
 
 let bfRun = null;          // 本局跟踪状态（只在 solo Backfire 下存在）
@@ -2240,6 +2266,7 @@ function bfTrackGapRows(bf, hole, g){
 /* 单人反噬/核弹练习：开局往攻击条里放 N 波待受攻击（默认 3 波 × 4 行 = 12 行），开局就能吃垃圾 */
 function bfSoloInitPressure(){
   const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
   if(!bf || !tune.bfTrainingPressure) return 0;
   const waves = Math.max(0, Math.min(8, Math.floor(Number(tune.bfStartWaves) || 0)));
   for(let i=0;i<waves;i++) playerAtk.push(4);
@@ -2247,9 +2274,42 @@ function bfSoloInitPressure(){
   bf.startRows = waves * 4;
   return waves;
 }
+/* ---------- 垃圾训练波次（玩家页「垃圾训练」模式） ----------
+   第 10 块后每 12 块一波攻击（4 行，每 6 波 +1，封顶 6 行）；波次进 playerAtk，
+   消行正常抵消、0 消行才吃下、下一块出块前抬起。默认参数与实验室/离线跑分一致。 */
+let gtWaves = 0, gtNextAt = 10;
+function garbageTrainReset(){
+  gtWaves = 0; gtNextAt = 10;
+  try{ playerAtk = []; playerGarbagePending = 0; backfirePending = 0; }catch(e){}
+  try{ window.__garbageTrainInfo = { waves: 0, nextAt: gtNextAt, lastRows: 0 }; }catch(e){}
+}
+function garbageTrainStep(){
+  if(!garbageTrainMode()) return 0;
+  let added = 0;
+  while(pieces >= gtNextAt){
+    const rows = Math.min(6, 4 + Math.floor(gtWaves / 6));
+    try{ playerAtk.push(rows); }catch(e){}
+    gtWaves++; added += rows;
+    gtNextAt += 12;
+    try{ window.__garbageTrainInfo = { waves: gtWaves, nextAt: gtNextAt, lastRows: rows, pieces: pieces }; }catch(e){}
+    try{ toast("垃圾训练 · 第 " + gtWaves + " 波：" + rows + " 行", false); }catch(e){}
+  }
+  if(added) { try{ updateHud(); }catch(e){} }
+  return added;
+}
+try{
+  window.__garbageTrainStep = garbageTrainStep;
+  window.__garbageTrainReset = garbageTrainReset;
+  window.__garbageTrainState = function(){
+    return { waves: gtWaves, nextAt: gtNextAt, active: garbageTrainMode(), pieces: pieces,
+      atkQueue: (playerAtk || []).slice(), pending: playerGarbagePending | 0 };
+  };
+}catch(e){}
+
 /* 方块放置后：如果场上垃圾行 < 4，就补一波 4 行「攻击」进待受队列（不是直接铺垃圾） */
 function bfSoloMaybeAfterLockWave(){
   const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
   if(!bf || !tune.bfTrainingPressure) return 0;
   if(!bf.pendingWaveCheck) return 0;
   bf.pendingWaveCheck = false;
@@ -2324,6 +2384,7 @@ function bfRunFinish(){
   const linStat = bfStatOf(endedLin.map(function(l){ return l.duration; }));
   let avgHoles = 0;
   if(bf.samples.length){ let sum = 0; for(const s of bf.samples) sum += (s.holes || 0); avgHoles = sum / bf.samples.length; }
+  const heightStat = bfStatOf(bf.samples.map(function(s){ return s.maxH || 0; }));
   const noClearCount = bf.samples.filter(function(s){ return (s.lines || 0) === 0; }).length;
   const holesNow = bfGeomHoles(board).length;
   const summary = {
@@ -2349,7 +2410,10 @@ function bfRunFinish(){
     quads: bf.quads | 0,
     quadsPer100: +((bf.quads / piecesN) * 100).toFixed(2),
     maxH: bf.maxH | 0,
-    cap: bfCapLimit(),
+    height: {
+      mean: heightStat.mean, p50: heightStat.p50, p90: heightStat.p90, max: heightStat.max
+    },
+    cap: garbageTrainMode() ? null : bfCapLimit(),
     garbageRowsAdded: bf.garbageRows | 0,
     raises: bf.raises | 0,
     raisedRows: bf.raisedRows | 0,
@@ -2375,7 +2439,7 @@ function bfRunFinish(){
       mean: linStat.mean, p50: linStat.p50, p90: linStat.p90, max: linStat.max,
       ended: linStat.n, total: tr.botLineages.length, inherited: tr.botInherit | 0
     },
-    baseline: BF_BASE,
+    baseline: garbageTrainMode() ? GARBAGE_TRAIN_BASE : BF_BASE,
     samples: bf.samples.slice(-3000)
   };
   summary.rating = bfEvalGrade(summary);
@@ -2397,6 +2461,29 @@ function bfRunFinish(){
    建议最多 2 条，按优先级：生存 → 洞多 → 垃圾最高洞 → 缺口 → 攻击过高。 */
 function bfEvalGrade(s){
   const tips = [];
+  /* 垃圾训练：和 BOT 同波次基线比（BF5 基线是 Nuke/直返口径，攻击/四消不具可比性） */
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    let score = 0;
+    if(s.pieces >= G.pieces * 1.5) score += 2;
+    else if(s.pieces >= G.pieces) score += 1;
+    else tips.push("存活低于 BOT 基线（" + G.pieces + " 块）：先稳堆、别为了四消留太高。");
+    if(s.atkPer100 >= G.atkPer100 * 1.5) score += 2;
+    else if(s.atkPer100 >= G.atkPer100) score += 1;
+    else tips.push("攻击/100 低于 BOT 基线 " + G.atkPer100 + "：四消/B2B 节奏还没打出来。");
+    if(s.quadsPer100 >= G.quadsPer100 * 1.2) score += 1;
+    if(s.linesPerPiece >= G.linesPerPiece) score += 1;
+    if(s.holes.avgPerSample <= G.avgHoles) score += 1;
+    /* 堆叠稳定性：平均高度 / p90 高度，低压力堆死的核心指标（无消行占比受打法影响，不参与评分） */
+    if(s.height && s.height.mean <= 10) score += 1;
+    else if(s.height && s.height.mean > 14) { score -= 1; tips.push("平均堆高偏高：" + s.height.mean.toFixed(1) + " 行，低压力下也容易被自己堆死。"); }
+    let grade = score >= 6 ? "S" : (score >= 4 ? "A" : (score >= 2 ? "B" : "C"));
+    if(!tips.length){
+      tips.push(score >= 6 ? "攻击/生存都优于 BOT 基线：保持四消节奏，注意别让峰值堆高。"
+        : "已接近 BOT 基线：优先降洞/减少无消行块，再提攻击。");
+    }
+    return { grade: grade, score: score, tips: tips.slice(0, 2) };
+  }
   const isBf = s.mode !== "nuke";
   const hp = s.holes.per100, tg = s.topGarbage.mean, bl = s.botLineage.mean;
   const dr = (s.dig.totalRatio != null ? s.dig.totalRatio : s.dig.ratio), atk = s.atkPer100, q = s.quadsPer100;
@@ -2412,8 +2499,10 @@ function bfEvalGrade(s){
   if(hp > 35) tips.push("洞偏多：落块前看幽灵落点，避免盖出孤立空格。");
   if(tg <= BF_BASE.topGarbageMean) score += 2; else if(tg <= 12) score += 1; else score -= 1;
   if(tg > BF_BASE.topGarbageMean) tips.push("顶部垃圾洞清理偏慢：优先挖 / 盖后单消，别让最高洞停留太多块。");
-  if(bl <= BF_BASE.botLineageMean) score += 2; else if(bl <= 7) score += 1; else score -= 1;
-  if(bl > 7 && tips.length < 2) tips.push("自造洞链（lineage）偏长：有洞的列优先补，别用新洞盖旧洞续命。");
+  /* 自造洞 lineage 弱化：T-Spin / 挖 T 槽打法必然会自造洞，不能按纯 6-3 口径重罚。
+     只保留「明显偏长」时的轻提示；不再给 +2 高额加分。 */
+  if(bl <= BF_BASE.botLineageMean * 1.2) score += 1;
+  else if(bl > 10 && tips.length < 2) tips.push("自造洞链（lineage）偏长：T-Spin 打法会自造洞，这个指标只作参考；优先保证洞被及时清理。");
   if(dr == null){ /* 本局没有抬升 → 不参与评分 */ }
   else if(dr >= BF_BASE.digRatio) score += 2;
   else if(dr >= 85) score += 1;
@@ -2451,6 +2540,16 @@ function bfEvalCompare(s){
     list.push({ key: key, label: label, value: ok ? value : null, base: base, dir: dir,
       better: better, pct: pct == null ? null : +pct.toFixed(1), fmt: fmt || "num" });
   };
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    add("pieces", "存活块数", s.pieces, G.pieces, "higher");
+    add("atkPer100", "攻击/100", s.atkPer100, G.atkPer100, "higher");
+    add("quadsPer100", "四消/100", s.quadsPer100, G.quadsPer100, "higher");
+    add("linesPerPiece", "消行/块", s.linesPerPiece, G.linesPerPiece, "higher");
+    add("avgHoles", "平均洞数", s.holes.avgPerSample, G.avgHoles, "lower");
+    add("avgHeight", "平均高度", s.height.mean, G.avgHeight, "lower");
+    return list;
+  }
   add("holesPer100", "洞/100", s.holes.per100, BF_BASE.holesPer100, "lower");
   add("topGarbage", "垃圾最高洞", s.topGarbage.mean, BF_BASE.topGarbageMean, "lower");
   add("botLineage", "自造洞 lineage", s.botLineage.mean, BF_BASE.botLineageMean, "lower");
@@ -2469,7 +2568,8 @@ function bfEvalDiffText(list){
     if(x.better === null || Math.abs(x.pct) < 0.5) return x.label + " 持平";
     return x.label + (x.better ? " 好 " : " 差 ") + Math.abs(x.pct).toFixed(0) + "%";
   });
-  return "对比 " + BF_BASE.label + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
+  const baseLabel = garbageTrainMode() ? GARBAGE_TRAIN_BASE.label : BF_BASE.label;
+  return "对比 " + baseLabel + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
 }
 
 /* ---------- 评估卡 DOM ---------- */
@@ -2531,10 +2631,12 @@ function bfEvalShow(summary){
   const card = el("bfEval");
   if(!card) return false;
   const title = el("bfEvalTitle"), sub = el("bfEvalSub"), gradeEl = el("bfEvalGrade"), body = el("bfEvalBody");
-  if(title) title.textContent = (summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估";
+  if(title) title.textContent = garbageTrainMode() ? "垃圾训练 · 本局评估" : ((summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估");
   if(sub){
     sub.textContent = "落块 " + summary.pieces + " · 消行 " + summary.lines + " · 用时 " + fmtTime(summary.durationMs) +
-      " · PPS " + summary.pps.toFixed(2) + " · 反噬上限 " + summary.cap;
+      " · PPS " + summary.pps.toFixed(2) + (garbageTrainMode()
+        ? (" · 垃圾训练 波" + gtWaves + " · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 3) + " · 无高度上限")
+        : (" · 反噬上限 " + summary.cap));
   }
   if(gradeEl){
     gradeEl.textContent = summary.rating.grade;
@@ -2548,7 +2650,8 @@ function bfEvalShow(summary){
     bfKV(s1, "时长", fmtTime(summary.durationMs));
     bfKV(s1, "PPS", summary.pps.toFixed(2));
     bfKV(s1, "消行 / 块", bfFmtNum(summary.linesPerPiece, 2));
-    if(summary.noClear) bfKV(s1, "无消行块占比", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.noClear) bfKV(s1, "无消行块占比（打法相关）", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.height) bfKV(s1, "平均 / p90 高度", summary.height.mean.toFixed(1) + " / " + summary.height.p90.toFixed(1) + " 行（峰值 " + summary.maxH + "）");
     if(summary.pressure) bfKV(s1, "压力期 / 空窗期", summary.pressure.pieces + " / " + summary.pressure.empty + " 块（压力覆盖 " + summary.pressure.pct.toFixed(1) + "%）");
     bfKV(s1, "攻击 / 块", bfFmtNum(summary.atkPerPiece, 3));
     /* ② 压力处理 */
@@ -2600,6 +2703,13 @@ function bfEvalShow(summary){
     tbl.appendChild(tbody);
     s4.appendChild(tbl);
     s4.appendChild(bfNode("p", "bf-note", summary.diffText));
+    if(garbageTrainMode()){
+      const G = GARBAGE_TRAIN_BASE;
+      s4.appendChild(bfNode("p", "bf-note",
+        "垃圾训练 BOT 基线（同波次/无高度上限，离线 3 seeds n=300）：存活 " + G.pieces.toFixed(1) + " 块 · 攻击/块 " + G.atkPerPiece.toFixed(4) +
+        " · 平均洞 " + G.avgHoles.toFixed(2) + "。本局：存活 " + summary.pieces + " 块 · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 4) +
+        " · 平均洞 " + summary.holes.avgPerSample.toFixed(2) + "。"));
+    }
     s4.appendChild(bfNode("p", "bf-note", "绿色 = 优于 AI 基线，红色 = 差于基线，灰色 = 持平 / 无数据。" +
       "「自造洞 lineage」原 hole-audit2 口径是 cover 为普通方块的洞（AI 视角叫 BOT 自造洞）。" +
       "AI 基线是 BF5 直返（即 Nuke）口径；反噬练习（队列语义）与它的压力模型略不同，仅作参照。"));
@@ -2636,7 +2746,13 @@ function bfEvalExportBuild(){
   return {
     v: 1,
     game: "blockfall",
-    mode: s.mode || "backfire",
+    mode: garbageTrainMode() ? "garbage" : (s.mode || "backfire"),
+    garbTrain: garbageTrainMode() ? {
+      waves: gtWaves, nextAt: gtNextAt,
+      botBaseline: { pieces: GARBAGE_TRAIN_BASE.pieces, atkPerPiece: GARBAGE_TRAIN_BASE.atkPerPiece,
+        atkPer100: GARBAGE_TRAIN_BASE.atkPer100, quadsPer100: GARBAGE_TRAIN_BASE.quadsPer100,
+        avgHoles: GARBAGE_TRAIN_BASE.avgHoles, note: "离线 runTraining（无高度上限、同固定波次），3 seeds n=300" }
+    } : undefined,
     exportedAt: new Date().toISOString(),
     baseline: BF_BASE,
     summary: {
@@ -2644,7 +2760,7 @@ function bfEvalExportBuild(){
       lines: s.lines, linesPerPiece: s.linesPerPiece,
       atkOut: s.atkOut, atkPerPiece: s.atkPerPiece, atkPer100: s.atkPer100,
       quads: s.quads, quadsPer100: s.quadsPer100,
-      maxH: s.maxH, cap: s.cap,
+      maxH: s.maxH, height: s.height, cap: s.cap,
       garbageRowsAdded: s.garbageRowsAdded, raises: s.raises, raisedRows: s.raisedRows,
       dig: s.dig, holes: s.holes, topGarbage: s.topGarbage, botLineage: s.botLineage,
       grade: s.rating.grade, score: s.rating.score, tips: s.rating.tips,
@@ -2662,7 +2778,7 @@ function bfEvalExport(){
     const blob = new Blob([txt], { type: "application/json;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "blockfall-backfire-eval-" + bfTsName() + ".json";
+    a.download = (garbageTrainMode() ? "blockfall-garbage-train-" : "blockfall-backfire-eval-") + bfTsName() + ".json";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -2918,7 +3034,8 @@ function syncTuneUI(){
   el("inDas").value = tune.das; el("outDas").textContent = tune.das + "ms";
   el("inArr").value = tune.arr; el("outArr").textContent = tune.arr === 0 ? "0（即至）" : tune.arr + "ms";
   el("inSdf").value = tune.sdf; el("outSdf").textContent = tune.sdf === 0 ? "0（即落）" : tune.sdf + "ms";
-  el("inDasCarry").value = tune.dasCarry === "reset" ? "reset" : "carry";
+  const dcdVal = Math.max(0, Number(tune.dcd) || 0);
+  el("inDcd").value = dcdVal; el("outDcd").textContent = dcdVal === 0 ? "0（关闭）" : dcdVal + "ms";
     el("inLock").value = tune.lock;
   el("outLock").textContent = lockText();
   el("inReset").value = tune.resets; el("outReset").textContent = practiceMode() ? "∞（练习模式）" : (tune.resets + " 次");
@@ -2993,7 +3110,7 @@ function syncTuneUI(){
   range("inDas","das", function(v){ return v + "ms"; });
   range("inArr","arr", function(v){ return v === 0 ? "0（即至）" : v + "ms"; });
   range("inSdf","sdf", function(v){ return v === 0 ? "0（即落）" : v + "ms"; });
-  selTune("inDasCarry", "dasCarry");
+  range("inDcd","dcd", function(v){ return v === 0 ? "0（关闭）" : v + "ms"; });
     range("inLock","lock", function(v){ return v + "ms"; });
   range("inReset","resets", function(v){ return v + " 次"; });
   range("inSpawn","spawnWait", function(v){ return v + "ms"; });
@@ -3113,11 +3230,17 @@ function syncTuneUI(){
      留空 = 用 Math.random 每局随机。改完立刻按新种子重开一局。 */
   const seedInp = el("inBagSeed");
   if(seedInp){
-    const syncSeedUI = function(){ seedInp.value = bagSeed() ? String(bagSeed()) : ""; };
+    const syncSeedUI = function(){
+      const fixed = bagSeed();
+      seedInp.value = fixed ? String(fixed) : "";              /* 只在用户设了种子时填入值 */
+      const active = bagSeedActive();
+      seedInp.placeholder = fixed ? "随机" : (active ? String(active) : "随机");  /* 随机时只显示本局种子数字，不填值 */
+      seedInp.style.width = "130px";   /* 10 位种子也能完整显示（不依赖各页模板里的旧宽度） */
+    };
+    try{ window.__updateSeedUI = syncSeedUI; }catch(e){}
     seedInp.addEventListener("change", function(){
       const v = Math.max(0, Math.floor(Number(seedInp.value) || 0));
       bagSetSeed(v);
-      try{ localStorage.setItem("blockfall.seed.v1", v ? String(v) : ""); }catch(e){}
       syncSeedUI();
       toast(v ? ("序列种子 " + v + "（重开生效）") : "方块序列恢复随机", false);
       start();

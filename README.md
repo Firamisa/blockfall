@@ -119,17 +119,37 @@ BOT 规划器（`src/shared/bot/` 模块拼接结果）在开发版里保持**�
   （1.5GB → 约 150MB，其中 142MB 是压缩包），`cdp.js` 已修成跑完自动清理；
 - **引擎/BOT 行为未变**：重构前后所有固定种子 golden 逐块一致（单人/对战/反噬/综合/简单 BOT）。
 
-## 背景音乐
+## 背景音乐（J-Trance v12 完整曲）
 
-玩家页有一套 Trance 背景音乐（`src/shared/bgm.js`，纯 Web Audio 合成、无音频文件）：
-140 BPM / A 小调 / Am–F–C–G，和现有消行音效同调域；所有乐器共用一条 16 分音符时钟，
-按「地形高度 / 待受垃圾 / 连击 / 等级」实时开/关乐器层（《植物大战僵尸》式分层配乐），
-濒危时跳过间奏直接进高潮。主旋律默认是 `fl`（8 小节、48 音、有切分），主音音色默认是 `v2` supersaw；
-试听页可实时 A/B（旋律 fl / v6 / qwen / gem-a，音色 v2 / v1）。设置里可分别控制「背景音乐」「音乐音量」「动态配乐」。
+玩家页带一首 **可直接作为完整作品播放的 J-Trance 曲**（`src/shared/bgm.js`，纯 Web Audio 合成、无音频文件）：
+**140 BPM / F# 小调 / 200 小节 ≈ 5:46**，
+曲式 `Intro 16 → Verse A 16 → Verse B 16 → Build 1 8 → Drop 1 32 → Break 16 → Build 2 16 → Drop 2 32 → Climax 32 → Outro 16`（不转调，Climax 仍 F# 小调）。
 
-- 交付说明与调试接口：[docs/bgm.md](docs/bgm.md)
-- 单独试听 / 看分层：`demo/配乐试听.html`（等级 / 段落切换、分层开关、导出 WAV）
+- **主旋律改编自 v7 版 4 套主题**：M1 星轨电光（v7 nhato / Drop 1）/ M1b 异界脉冲（v7 cyber / Drop 2 P1–P2）/
+  M1c 升华（v7 LEAD_CLIMAX_LIFT / Drop 2 P3–P4 + Climax，**Wide Saw**）/ M7 黎明跃迁（v7 otographic / Verse A）/
+  M3 苍穹残响·Break（v7 LEAD_BREAK）/ M3T 苍穹残响（v7 taishi / Outro）；Build 1/2 各 16 小节，M2 提前进入铺垫；
+  Intro 前 8 小节没有 FX、没有乐音，Kick 由闷到亮、Closed Hats 保持反拍律动，Open Hat 第 9 小节才进；Pad 首小节慢 attack、之后无缝交叉；第 13 小节 bass/arp 渐亮；第 16 小节与 Verse 参数对齐，主旋律到 Verse 才出现；Choir 默认关闭；
+  Qwen 的 M2 回声对位与 M8 圣咏保留，并在 Build 1/2、Break、Outro P2 做多旋律融合；
+- **Pattern 编辑器**：打开 `demo/J-Trance-Pattern-Editor.html` 可直接点格子改鼓组/乐音 Piano Roll，支持试听全曲、切换当前 Pattern、拖拽音符长度，改完导出独立 JSON；
+- **MIDI 分轨导出**：试听页可下载 `demo/J-Trance-v12.mid`（12 分轨）与 `demo/J-Trance-v12-drums.mid`，详见 [`docs/bgm-midi.md`](docs/bgm-midi.md)；
+- **19 条合成器轨道**：**v7 Electro Tech Lead**（Drop 主音）、**v7 Hybrid Wide Saw**（Build / Drop 2 升华）、**v7 Crystal FM Lead**（钟琴/对位）、**v7 晶莹 Trance 钢琴**、带限 supersaw pad、16 分 Trance Gate pad、
+  反拍 8 分贝斯（全曲仅反拍）、反拍 stab、25% 方波 Chiptune、合唱 formant、**v7 史诗弦乐 Pad**、
+  **中低音对位 M6 / Pedal Point / 柱式钢琴 / Mid-Bass**、riser / impact 等；
+- **Drop 逐 8 小节加层**：M1 → +M2 → +高八度 → +M8 前兆；Drop 2 再来 `M1b+M2 → +M8 → M1c+双音色 → 双声部收束`；
+- 游戏内曲式固定不跳段，局势风险等级只控制第 2–4 级加花层（详见 `docs/bgm.md`）；
+- 母带链有软削波 + 限幅，**整曲离线渲染实测峰值 0.766 / RMS 0.171 / 峰均比 4.48**，不靠推音量换响度；
+- **卡顿与「卡一下就无声」已修**：44.1kHz + playback 延迟、0.5s 排程前瞻、镲/路镲/沙锤每小节一条噪声包络、
+  主音/Stab/Arp 等节点瘦身（Drop 2 含 Wide Saw 约 160 声源/秒，仍远低于优化前 250–300）；卡顿 >0.4s 立即补声并自动降级装饰层 4s；
+- 设置里可分别控制「背景音乐」「音乐音量」「动态配乐」。
+
+- 逐段旋律/音色编排表：[docs/bgm-arrangement-v12.md](docs/bgm-arrangement-v12.md)
+- 引擎接口 / 调试 / 验证记录：[docs/bgm.md](docs/bgm.md)
+- 完整试听 / 导出 WAV：`demo/J-Trance完整版.html`（单文件，双击即可播放）
 - 实验室页 / 挖掘挑战页不加载 `bgm.js`，引擎里的调用在它不存在时全部 no-op
+
+> 试听页提示：点「播放完整作品」从 Intro 听到 Outro；右上音量默认 85%（游戏内默认 55%）。
+> 「导出 WAV」走离线渲染，比实时慢，页面会显示提示。
+
 
 ## 注意：自学习会覆盖默认基因
 

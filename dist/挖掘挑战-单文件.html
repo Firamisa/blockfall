@@ -640,8 +640,9 @@ body.dig-page .topbar{gap:10px}
         </div>
         
         <div class="field">
-          <label>跨块蓄力<i>接续：按住不放，新块出场直接接着跑（可预蓄 DAS）；每块重置：新块出场先走 1 格，再重新蓄满 DAS</i></label>
-          <select id="inDasCarry" style="background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit"><option value="carry">接续（跨块）</option><option value="reset">每块重置</option></select>
+          <label>跨块接续延迟（DAS Cut Delay, DCD）<i>跨块时保持按住方向键，新块出场后的这段时间内暂停 DAS 充能，窗口结束再从原进度继续；0 = 关闭（保持原接续手感）</i></label>
+          <input type="range" id="inDcd" min="0" max="200" step="5">
+          <output id="outDcd"></output>
         </div>
         <div class="field">
           <label>Lock Delay · 锁定延迟<i>19 级前直接用此值；20 级起取此值与高阶锁定表的较小值（M1 对应 20 级、M21 对应 40 级）</i></label>
@@ -704,7 +705,7 @@ body.dig-page .topbar{gap:10px}
         </div>
         <div class="field">
           <label>序列种子<i>填一个整数：每次重开都用这条完全相同的方块序列（同种子 = 同序列，方便复现和对比）；留空 = 每局随机。也可以直接在网址后面加 #seed=123</i></label>
-          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:110px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
+          <input id="inBagSeed" type="number" min="0" step="1" placeholder="随机" style="width:130px;background:#111634;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit">
         </div>
         <div class="field">
           <label>旋转系统 SRS+<i>开启时 I 块的踢墙表左右对称（顺时针与逆时针两侧一致）；关闭则用原版 SRS 的 I 块踢墙表</i></label>
@@ -890,7 +891,7 @@ const ACTIONS = [
   ["undo","撤销","练习模式：撤回上一次落块（Ctrl+Z）"],
   ["redo","重做","练习模式：恢复被撤销的落块（Ctrl+Y）"]
 ];
-const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dasCarry:"carry", dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
+const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
 
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
@@ -899,6 +900,9 @@ function versusMode(){ return tune.mode === "versus"; }
 function soloBackfireMode(){ return tune.mode === "backfire"; }
 /* 核弹练习：攻击「直接」变成自己的待抬垃圾（不进攻击条的正常抵消 / 吃下队列） */
 function soloNukeMode(){ return tune.mode === "nuke"; }
+/* 垃圾训练：单人 + 按块数固定波次注入垃圾（复用 Backfire 的单场地/队列语义，但不回弹攻击）。
+   通过 window.__garbageTrain 标记启用；不对应独立 tune.mode，避免复制一整套布局/模式代码。 */
+function garbageTrainMode(){ return !!window.__garbageTrain && soloBackfireMode(); }
 /* 零重力规则：练习模式、人机对战、单人反噬练习 / 核弹练习都固定 0G、锁定与重置无限 */
 function endlessRules(){ return practiceMode() || versusMode() || soloBackfireMode() || soloNukeMode(); }
 function resetLimit(){ return endlessRules() ? Infinity : Math.max(0, Number(tune.resets) || 0); }
@@ -1025,8 +1029,8 @@ try{
 function overflowViewOn(){ return tune.overflowView !== false; }
 function overflowReserveOn(){ return overflowViewOn() && tune.overflowReserve === true; }
 let held = {
-  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false },
-  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false },
+  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
+  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
   active:null, soft:false
 };
 /* 横移计时用「真实按键时刻」，不用每帧累加：
@@ -1050,6 +1054,17 @@ function updateHeldClock(){
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
+    /* DCD：跨块接续延迟窗口内，DAS 充能冻结在接续瞬间的进度，
+       窗口结束后从同一进度继续，不把窗口时间算进按住时长。 */
+    if(st.dcdUntil){
+      if(now < st.dcdUntil){
+        st.t = st.dcdT;
+        st.charged = st.t >= st.next;
+        continue;
+      }
+      st.downAt = now - st.dcdT;
+      st.dcdUntil = 0;
+    }
     const heldMs = now - st.downAt;
     st.t = heldMs > 0 ? heldMs : 0;
     if(st.t >= st.next) st.charged = true;
@@ -1141,6 +1156,7 @@ function pressShift(side, evTs){
   const st = held[side];
   st.down = true; st.downAt = at; st.t = Math.max(0, gameNow() - at);
   st.next = tune.das; st.blocked = false; st.charged = false;
+  st.dcdUntil = 0; st.dcdT = 0;
   held.active = side;
   // 场上没有方块（消行 / 出块窗口里按下的）：这一下按键的 1 格留到出块时补
   st.pending = !cur;
@@ -1155,6 +1171,7 @@ function releaseShift(side, evTs){
   const heldMs = Math.max(0, upEv - st.downAt);
   inLogUpAt[side] = upNow;      // 记录“松开被处理”的时刻，供 !!JUMP 判断同帧松开
   st.down = false; st.pending = false;
+  st.dcdUntil = 0; st.dcdT = 0;
   inLogEnsureT0();
   ilog("KEY↑", side + " 松开 按住" + heldMs.toFixed(1) + "ms" + inEvText(upEv, upNow - upEv) + " " + inHeldText());
   if(held.active !== side) return;
@@ -1165,17 +1182,20 @@ function releaseShift(side, evTs){
    已充满就按 ARR 续移（出块前蓄 DAS：ARR=0 时一出场贴墙），没充满就接着蓄剩下的部分。
    只有「松开再按」才会在 pressShift 里把 t 清回 0。 */
 function rearmShift(){
+  const now = gameNow();
+  const dcd = Math.max(0, Number(tune.dcd) || 0);
   let any = null;
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
     any = k;
-    if(tune.dasCarry === "reset"){
-      /* 每块重置手感：把这块当成一次「刚按下」——计时从现在开始，先补 1 格即时位移，
-         然后重新蓄满 DAS。按住不放时，每个新块都要重新等一个 DAS。 */
-      st.downAt = gameNow(); st.t = 0; st.next = tune.das;
-      st.blocked = false; st.charged = false; st.pending = true;
-      continue;
+    /* DCD 只作用于「跨块时已经按住」的方向：出块窗口里刚按下的键（pending）
+       仍按新按下处理，不冻结它的 DAS。 */
+    if(dcd > 0 && !st.pending){
+      st.dcdUntil = now + dcd;
+      st.dcdT = st.t;
+    } else {
+      st.dcdUntil = 0; st.dcdT = 0;
     }
     if(st.blocked || st.charged || st.t >= st.next){ st.blocked = false; st.next = st.t; }
   }
@@ -1210,7 +1230,7 @@ function releaseWallBlock(){
 function clearInputState(){
   for(const k of ["L","R"]){
     const st = held[k];
-    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false;
+    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false; st.dcdUntil = 0; st.dcdT = 0;
   }
   held.active = null; held.soft = false;
   keyPhys = {}; downActs = {}; clearPreInput();
@@ -1326,6 +1346,9 @@ function fits(type, rot, x, y){
    它们一次消行调多少次取决于帧数 —— 共用一条流的话，同样是种子 5，第二袋就不一样了。
    单独一条流以后，实际对局里「同种子同序列」才真的成立，回放和 A/B 才有意义。 */
 let bagSeedIn = 0, bagSeedState = 0;
+/* 没填种子（随机模式）时，每局开始生成一个随机种子，并真的用它驱动洗袋/垃圾列：
+   这样设置里显示的「本局种子」是可复现的（把该值填回输入框即可重放同一序列）。 */
+let randomSeedForRun = 0;
 /* 垃圾行的「空缺列」也要跟种子走：否则同一种子每局吃到的垃圾列不同，
    回放/对比就没法复现。这里用**独立的**随机流（种子派生），
    不和方块队列共用，避免"吃垃圾"改变方块顺序。 */
@@ -1335,7 +1358,7 @@ function garbSetSeed(s){
   garbSeedState = v || 0;
 }
 function garbRand(){
-  if(!bagSeedIn) return Math.random();
+  if(!garbSeedState) return Math.random();
   let x = garbSeedState || 1;
   x ^= x << 13; x >>>= 0;
   x ^= x >>> 17;
@@ -1351,8 +1374,15 @@ function bagSetSeed(s){
      "同一个种子"会跑出不同开局（实测种子 5 一次 L,J,I… 另一次 T,O,T…）。 */
   try{ bag = []; queue = []; }catch(e){}
 }
-function bagSeedReset(){ bagSeedState = bagSeedIn; garbSetSeed(bagSeedIn); }
+function bagSeedReset(){
+  if(!bagSeedIn) randomSeedForRun = ((Math.random() * 0xffffffff) >>> 0) || 1;
+  const s = bagSeedIn || randomSeedForRun;
+  bagSeedState = s;
+  garbSetSeed(s);
+}
 function bagSeed(){ return bagSeedIn; }
+/* 当前这一局实际生效的种子：用户填了就用用户的，否则用本局生成的随机种子（供设置面板显示） */
+function bagSeedActive(){ return bagSeedIn || randomSeedForRun; }
 function bagRand(){
   if(!bagSeedState) return Math.random();
   let x = bagSeedState;
@@ -1372,14 +1402,16 @@ try{
      两者互斥；同时给时 Nuke 优先。 */
   if(/(?:^|[#&])nuke=1/.test((location.hash || ""))){ window.__nuke = true; window.__backfire = false; }
   else if(/(?:^|[#&])backfire=1/.test((location.hash || ""))) window.__backfire = true;
+  /* 序列种子不做跨刷新持久化：刷新后回到随机（要固定序列请用 URL #seed=... 或重新填写）。
+     顺手清掉旧版本留下的持久化键，避免「刷新后又变回上次的种子」。 */
   if(!window.__backfire && !window.__nuke){
-    const __sv = parseInt(localStorage.getItem("blockfall.seed.v1") || "0", 10);
-    if(__sv > 0) bagSetSeed(__sv);
+    try{ localStorage.removeItem("blockfall.seed.v1"); }catch(e){}
   }
   const __cm = /(?:^|[#&])bfcap=(\d+)/.exec((location.hash || ""));
   if(__cm) BF_CAP_H = Math.max(0, Math.min(20, parseInt(__cm[1], 10) || 0));
   window.__bagSetSeed = bagSetSeed;          // 控制台 / 测试入口
   window.__bagSeed = bagSeed;
+  window.__bagSeedActive = bagSeedActive;
 }catch(e){}
 /* 当前生效的反噬上限：hash 覆盖优先，否则读 tune.bfCap（默认 14，夹在 8~20） */
 function bfCapLimit(){
@@ -1513,9 +1545,13 @@ function spawn(type, fromHold, preRot){
      0 消行时吃下最老一波 → playerGarbagePending；这里再按 cap 限制抬升量，
      多余行保留在 pending 队列（正常对局语义，不再像旧实现那样直接丢弃）。 */
   if(backfirePending > 0){ playerGarbagePending += backfirePending; backfirePending = 0; }
+  /* 垃圾训练：到达波次块数就先 enqueue 一波攻击（真实队列语义：消行可抵消、0 消行才吃下） */
+  if(garbageTrainMode()){ try{ garbageTrainStep(); }catch(e){} }
   if((versusMode() || soloBackfireMode() || soloNukeMode()) && playerGarbagePending > 0){
-    const capMode = soloBackfireMode() || soloNukeMode() ||
-      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke));
+    /* 垃圾训练不设高度上限：玩家页要测真实水平，垃圾行必须完整抬起（顶死即结束）。
+       只有反噬/核弹练习才用 bfCap 保护。 */
+    const capMode = !garbageTrainMode() && (soloBackfireMode() || soloNukeMode() ||
+      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke)));
     let g = playerGarbagePending;
     if(capMode){
       const capH = bfCapLimit();
@@ -1795,7 +1831,12 @@ function snapState(useSpawn){
     b2bChain: b2bChain,
     lastClear: { spin: lastClear.spin, lines: lastClear.lines, b2b: lastClear.b2b, combo: lastClear.combo },
     clearInfoMs: clearInfoMs,
-    pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending
+    pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending,
+    playerAtk: (typeof playerAtk !== "undefined") ? playerAtk.slice() : [],
+    playerGarbagePending: (typeof playerGarbagePending === "number") ? playerGarbagePending : 0,
+    gtWaves: (typeof gtWaves === "number") ? gtWaves : 0,
+    gtNextAt: (typeof gtNextAt === "number") ? gtNextAt : 0,
+    labTrain: (function(){ try{ return (typeof window !== "undefined" && typeof window.__labTrainSnapshot === "function") ? window.__labTrainSnapshot() : null; }catch(e){ return null; } })()
   };
 }
 function restoreState(s){
@@ -1813,6 +1854,11 @@ function restoreState(s){
   renderClearInfo();
   hideAllClear();
   pieces = s.pieces; pieceUid = s.pieceUid; clutchPending = s.clutchPending;
+  try{ if(Array.isArray(s.playerAtk)) playerAtk = s.playerAtk.slice(); }catch(e){}
+  try{ if(typeof s.playerGarbagePending === "number") playerGarbagePending = s.playerGarbagePending; }catch(e){}
+  try{ if(typeof s.gtWaves === "number") gtWaves = s.gtWaves; }catch(e){}
+  try{ if(typeof s.gtNextAt === "number") gtNextAt = s.gtNextAt; }catch(e){}
+  try{ if(s.labTrain && typeof window !== "undefined" && typeof window.__labTrainRestore === "function") window.__labTrainRestore(s.labTrain); }catch(e){}
   clearing = null; clearAcc = 0; spawnWait = null;
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false;
   forceLock = false; forcedFall = false; hardDropLock = false;
@@ -1838,6 +1884,25 @@ function undoMove(){
   toast("撤销", false);
   beep(300, .04, "triangle", .02);
 }
+/* 实验室「BOT 每落一块→记录/撤销→手动指定落点」的桥：直接暴露快照/恢复，
+   不受练习模式限制（只在实验室纠错模式里由页面调用）。 */
+function labCorrectionSnap(){
+  return snapState(true);
+}
+function labCorrectionRestore(snap){
+  if(!snap) return false;
+  try{
+    restoreState(snap);
+    redoStack.length = 0;
+    toast("已撤销 BOT 落点，请手动指定", false);
+    return true;
+  }catch(e){ return false; }
+}
+try{
+  window.__labCorrectionSnap = labCorrectionSnap;
+  window.__labCorrectionRestore = labCorrectionRestore;
+}catch(e){}
+
 function redoMove(){
   if(!practiceMode()) return;
   if(!running || paused || over) return;
@@ -1961,7 +2026,7 @@ function lockPiece(){
     for(const p of csA2){ const c = p[0], r = p[1]; if(r >= 0 && r < TOT && c >= 0 && c < COLS){ if(board[r][c]) ovA++; const nr = r + 1; if(nr >= TOT || (nr >= 0 && board[nr][c])) canFallA = false; } }
     if(ovA || canFallA){ (window.__botLockLog = window.__botLockLog || []).push({ side:"A", type:cur.type, rot:cur.rot, x:cur.x, y:cur.y, overlap:ovA, float: canFallA ? 1 : 0, oob:0, rows:[] }); }
   }catch(e){}
-  if(practiceMode()) pushUndoSnapshot(); // 练习模式：落块前先存一份，供撤销还原
+  if(practiceMode() || window.__labCorrectionOn) pushUndoSnapshot(); // 练习/实验室纠错：落块前先存快照
   const viaHardDrop = hardDropLock; hardDropLock = false;
   const spin = detectSpin();
   for(const p of occupied(cur.type, cur.rot, cur.x, cur.y)){
@@ -1977,6 +2042,8 @@ function lockPiece(){
       holdType: holdType, canHold: canHold, spin: !!(spin && spin.spin) }); }catch(e){}
   }
   try{ playRecord(cur.type, cur.rot, cur.x, cur.y, full.length, spin); }catch(e){}
+  /* 实验室做题模式：锁定瞬间回报真实落点（不能靠轮询，硬降在同一帧就锁定了） */
+  try{ if(typeof window !== "undefined" && window.__labQuizOnLock) window.__labQuizOnLock({ type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: full.length, spin: spin ? { spin: !!spin.spin, mini: !!spin.mini } : null }); }catch(e){}
   clearing = full.length ? full : null; clearAcc = 0;
   clutchPending = full.length > 0; // 刚消过行：下一块被堵时可以 Clutch 抬升
   if(!clearing) spawnWait = 0;
@@ -2133,7 +2200,10 @@ function applyScore(n, spin, fullRows){
     if(n > 0){
       const atk = attackLines(n, spin, isB2B, perfect, extraAtk);
       if(atk > 0){
-        if(nuke) backfirePending += atk;
+        if(garbageTrainMode()){
+          /* 垃圾训练：攻击只用来抵消待受垃圾，剩余不发回自己（没有对手可发） */
+          try{ cancelAtk(playerAtk, atk); }catch(e){}
+        } else if(nuke) backfirePending += atk;
         else applyBackfireAttack(atk);
         if(bf){ bf.atkOut += atk; bfEv.atk += atk; }
         try{ window.__bfPush = (window.__bfPush || 0) + 1; }catch(e){}
@@ -2163,7 +2233,8 @@ function reset(){
   board = [];
   for(let r=0;r<TOT;r++) board.push(new Array(COLS).fill(0));
   bag = []; queue = []; queueEnd = []; holdType = null; canHold = true;
-  bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始
+  bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始；随机模式则生成本局种子
+  try{ if(window.__updateSeedUI) window.__updateSeedUI(); }catch(e){}
   if(labSameSeq) seqReset();   // 新局：两侧游标归零，从同一条 bag 序列重新开始
   score = 0; lines = 0; level = 1; combo = -1; b2b = false; tspins = 0;
   b2bChain = 0; lastClear = { spin:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
@@ -2180,6 +2251,7 @@ function reset(){
   if(soloBackfireMode() || soloNukeMode()) bfRunReset(); else bfRunClear();
   /* 单人反噬/核弹练习：开局往攻击条放 N 波待受攻击（默认 2 波 × 4 行）；不再预铺开局垃圾行 */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfSoloInitPressure(); }catch(e){} }
+  if(garbageTrainMode()){ try{ garbageTrainReset(); }catch(e){} }
   ensureQueue();
   spawn(null, false);
 }
@@ -2234,7 +2306,7 @@ function finish(){
     "得分 " + score + " · 消行 " + lines + " · 等级 " + level + " · T-Spin " + tspins + " 次" +
     " · 落块 " + pieces + " · 用时 " + fmtTime(playMs) + " · PPS " + pps.toFixed(2) +
     (record ? "　★ 新纪录" : "") +
-    (ranked ? "" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）"))), "再来一局");
+    (ranked ? "" : (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局");
   /* 单人反噬练习：本局结束 → 在场地遮罩上显示「本局表现评估卡」（含洞指标 / 评级 / 导出 JSON） */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfEvalOpen(); }catch(e){ try{ console.warn("bfEvalOpen", e); }catch(_){} } }
   bgmEndMusic();
@@ -2355,6 +2427,7 @@ function loop(ts){
   for(const k of ["L","R"]){
     const st = held[k];
     if(!st.down) continue;
+    if(st.dcdUntil && gameNow() < st.dcdUntil) continue; // 跨块接续延迟：窗口内不移动、不续 ARR
     let guard = 0;
     while(held.active === k && !st.blocked && !forceLock && st.t >= st.next && guard++ < 30){
       if(!tryMove(k === "L" ? -1 : 1, 0)){ st.blocked = true; break; }
@@ -4079,7 +4152,7 @@ function updateHud(){
   put(["hScore", "sScore"], score);
   put(["hLines", "sLines"], lines);
   put(["hLevel", "sLevel"], level);
-  el("sMode").textContent = versusMode() ? "人机对战" : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")));
+  el("sMode").textContent = versusMode() ? "人机对战" : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))));
   el("sSpeed").textContent = gravityText();
   el("sTime").textContent = fmtTime(playMs);
   el("sPps").textContent = ppsNow().toFixed(2);
@@ -4124,7 +4197,7 @@ function renderTuneHints(){
   if(!hint) return; // 游玩界面已不再重复展示手感参数（都在设置里）
   hint.textContent = "";
   const tips = [
-    ["模式", soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))],
+    ["模式", garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")))],
     ["重力", gravityText() + (speedG() >= 20 ? " · 20G（1200 格/秒）" : "")],
     ["DAS", tune.das + "ms"],
     ["ARR", tune.arr === 0 ? "即至" : tune.arr + "ms"],
@@ -6076,6 +6149,8 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     const med = (srt[(COLS >> 1) - 1] + srt[COLS >> 1]) / 2;
     if(heights[topHoleCol] < med) coverEff = 0;
   }
+  /* 多井应急：取消新洞惩罚，改优先消行/降高度（先降下来，再回头挖） */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   let dig = 0;
   if(digOn && pvCover > 0){
     /* 挖掘的唯一目标是：用最少块数把预判洞上方的覆盖削掉，且不造新洞
@@ -6136,13 +6211,13 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(dCover > 0) digProgress -= dCover * BOT_DIG_BURY_W;
   }
   let holePen = 0;
-  if(digOn && newHoleN > 0){
+  if(!mwRelax && digOn && newHoleN > 0){
     holePen = BOT_HOLE_PEN_N * newHoleN + BOT_HOLE_PEN_W * newHoleW;
     /* 不再因为「这一手能挖洞」而减免新洞惩罚：那会诱导先造洞再挖
        挖洞奖励本身也只newHoleN === 0 时给*/
   }
   if(digOn){
-    if(newHoleN > 0) dig -= newHoleN * 3;                                // 挖洞罚分（新洞代价加大）
+    if(newHoleN > 0 && !mwRelax) dig -= newHoleN * 3;                    // 挖洞罚分（多井应急时先放宽）
     else if(DIG_REWARD && newHoleN === 0) dig += Math.max(0, pvHoles - holes) * 1.5;
   }
   // 洞越深，代价增长越快：这样它在「压一行」和「挖两行」之间会主动选挖
@@ -6235,15 +6310,20 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(c === COLS-1 && gl >= 3) mwD = gl;
     if(mwD > 0) multiWellPen += mwD;
   }
+  let mwBonus = 0;
+  if(mwRelax){
+    if(cleared > 0) mwBonus += cleared * BOT_MW_CLEAR_W;
+    mwBonus += Math.max(0, BOT_MW_TARGET_H - maxH) * BOT_MW_LOWH_W;
+  }
   const score = -g.agg * agg + g.lines * cleared - g.holes * holes
               - coverCost - deeW * dee
               - highW * high + digW * dig - holePen
               - g.bump * bump - wallPen - iOnlyPen - bandHole * BOT_BAND_HOLE_W - narrowHole * BOT_NARROW_HOLE_W - unfillable * BOT_UNFILLABLE_W - qmodeHolePen + g.atk * attack + tsW * tsPot + tsdSlot + tsShape + bonus + well + BOT_I_POT_W * iPot - BOT_VALLEY_W * valley - BOT_MULTIWELL_W * multiWellPen - bandPen - bottomPen - buryPen - stepPen - topPen + learnBonus + (BOT_DIG_ENABLED ? clearDig : 0) + digProgress
               - BOT_BUMPALL_W * bumpAll - BOT_BUMPALL_SQ_W * bumpAllSq - BOT_IMBAL_W * imbal + wellColBias
               - BOT_CAVITY_W * cavityCells - BOT_WALL_DIP_W * wallDip
-              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles;
+              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles + mwBonus;
   return { score: score, agg: agg, bump: bump, step: stepPen, iPot: iPot, holes: holes, cover: cover, dee: dee, high: high,
-    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0,
+    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0, mwRelax: mwRelax,
     lMax: lMaxNow, rMax: rMaxNow, cavity: cavityCells,
     wallL: wallL, outL: outL, wallR: wallR, outR: outR };
 }
@@ -6483,6 +6563,8 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      全枚举时没必要每个候选都算：先按不含 T 槽的地形分排序，只给K 个补算，
      再重排。和「每个都算」相比只是把几乎不可能入选的落点省掉，选择基本不变*/
   const wantTS = botTSpotOn && !noTSpot;
+  /* 多井应急：取消“只从干净落点里挑”的预筛；允许为了消行/降高度先造洞，之后再挖 */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   /* 廉价预筛（不建棋盘、不评分）：
        用「每列第一个实心行」直接算出硬降落点（botDropYFrom）；
        数出这一手会新增几个洞、填掉几个原有的—纯整数运算
@@ -6517,7 +6599,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
     }
   }
   let pool = pre;
-  if(pre.length > 1){
+  if(pre.length > 1 && !mwRelax){
     const clean = [];
     for(const p of pre) if(p.net <= 0) clean.push(p);
     if(clean.length){
@@ -6535,6 +6617,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
       pool = pre.slice(0, BOT_PRESIM_K);
     }
   }
+  if(mwRelax && pool.length > BOT_PRESIM_K * 3) pool = pool.slice(0, BOT_PRESIM_K * 3);
   for(const p of pool){
     const sim = botSimulate(board, type, p.rot, p.x, afterType, wantTS ? true : noTSpot, prevHS, p.y);
     if(sim) out.push({ rot: p.rot, x: p.x, y: p.y, sim: sim });
@@ -6546,7 +6629,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      堆得很高 BOT_NO_ORD_MAXH）时放行自救；只有一个落点都不普通消行时才回退*/
   /* 注意：这*不要**要求 botWellCol >= 0 —开局前几块井列可能还没选出来，
      以前加了这个条件，导致种5 3 块就打了个普通单消（开局禁令根本没生效）*/
-  if(botAOnly && BOT_NO_ORD_HARD && botGoal !== "dig" && out.length > 1 &&
+  if(botAOnly && BOT_NO_ORD_HARD && !mwRelax && botGoal !== "dig" && out.length > 1 &&
      (BOT_NO_ORD_ALLH || stackHeight(board) <= BOT_NO_ORD_MAXH)){
     /* 普通消行禁令的前提是「还有别的干净落点」。两种口径：
        · 默认（严格）：直接砍掉所有 1~3 行消行（旧行为，调参就按这个）；
@@ -7492,8 +7575,8 @@ let BOT_BAND_HOLE_W = 20;   // 四消带（井底往4 行）里出现洞：每�
                             /* 试过 90/110/140/180，在"真·固定序下与 40 逐块完全一致（6 个种子）保持 40
                                之前"140 更好"是随机序列造成的假象*/
 let BOT_NO_ORD_MAXH = 8;   // 「不许普通消行」只在堆这个值时生效；更高就允许自救（离线调参结果）
-let BOT_NO_ORD_W = 20;      // 井的健康时打普通消行（1~3 行）：扣多少
-let BOT_NO_ORD_HARD = 1;
+let BOT_NO_ORD_W = 0;       // 普通消行（1~3 行）惩罚：0 = 放开，允许打 Combo；四消仍优先
+let BOT_NO_ORD_HARD = 0;    // 0 = 不再硬禁普通消行
 /* [fix3/diag A] 换牌支线里「I 要留给四消」的硬禁（IswapBlockedB）只在「直接落这一块还有干净落点」时生效。
    旧行为：只要井没就绪（iPot<1）就禁止换 I → 直接落全造洞时无路可走（14 个失败种子里 12 个是这条）。
    0 = 旧行为，1 = 修好后行为。 */
@@ -7502,7 +7585,7 @@ let BOT_ISWAP_GUARD = 1;
    整段禁令跳过 → 高位时主动打普通单消。1 = 始终先剔除 1~3 行消、只有剔完没候选才回退。 */
 let BOT_NO_ORD_ALLH = 1;
 /* [fix3/diag C] 根层「直接落有干净候选时，hold 支线第一手也不许造洞」。0 = 旧行为。 */
-let BOT_HOLD_CLEAN_ROOT = 1;    // AI-A 纯四消：普通消行直接剔除（堆高 > BOT_NO_ORD_MAXH 时放行）
+let BOT_HOLD_CLEAN_ROOT = 0;    // 0 = 不再在序列根层剔除普通消行（放开 Combo）
 let BOT_UNFILLABLE_W = 12; // 「Next 窗口里没有块型能填」的洞：每格扣多少（I 不算，井列不算）
 let BOT_NARROW_HOLE_W = 0;  // 1 格的洞（只有 I/J/L 竖着能填）每格额外罚多少
 let BOT_FLEX_ONLY_SZO = 0; // 1 = 只统S/Z/O（已改为下面的新口径
@@ -7559,6 +7642,12 @@ let BOT_TSD_W = 40;
 /* 根层「有 T-Spin 路线就先打」的最低攻击门槛 = 只认 TSD/TST（四消级别）
    1~2 = T-Spin 单消也接受（用来验证这条管线通不通，不属于纯四消目标）*/
 let BOT_TS_MIN_ATK = 4;
+/* T-Spin 最少消几行才允许执行：1 = 允许 T-Spin Single/Mini（容易在井列/洞上方造洞），
+   2 = 只认 T-Spin Double/Triple（默认，用户要求：单消做完会堵洞，收益只有 1~2 攻击）。
+   botTSpinOptions 里所有候选统一过滤，避免通过序列搜索/portfolio 等路径漏掉 TSS。 */
+let BOT_TS_SINGLE_CLEAN = 1;   // 1 = 允许“不堵洞”的 TSS/Mini（不新造洞、不占井）；0 = 只做 TSD/TST+
+/* TSS/Mini 的额外优先级扣分（同一局面有 TSD 时优先 TSD；0 = 不额外扣） */
+let BOT_TS_SINGLE_PEN = 30;
 /* 只认「踢墙进入」的 T-Spin：没有屋檐、纯硬降就能到的位置一律不算（见 botTSpinIsKickIn）。
    默认 0：常规 T-Spin 里也有"落点就是自然位置"的合法情况。 */
 /* 「原地转」（没踢墙）最多能消几行。用户的规则：原地转最多 T-Spin Single / Mini 单消；
@@ -7697,6 +7786,14 @@ let BOT_OPEN_HOLE_W = 50;   // 这一手直接把最高洞cover 削到 0（洞�
 let BOT_WELL_WAIVE_COVER = false; // 最高洞所在的列还矮于中位高度时，填它不算「压洞
 let BOT_VALLEY_W = 6;       // 除井列外，比中位BOT_VALLEY_GAP 行以上的列：每差一行扣多少分（补低处，优先于高处平整）
 let BOT_MULTIWELL_W = 3;    // 多井惩罚：某列比左右两侧都低  行时，按“两侧最小落差”扣分（意外第二口井
+/* 多井（防多井已触发）时：先取消「造新洞」惩罚、优先消行降高度，再回头挖。
+   对应 botMultiWell != null 的局面（多口 I-only 深缝 / I 不够分）。 */
+let BOT_MW_RELAX = 1;       // 1 = 多井时临时放开新洞惩罚
+let BOT_MW_CLEAR_W = 160;   // 多井时每消 1 行额外奖励（优先降高度）
+let BOT_MW_LOWH_W = 8;      // 多井时高度越低额外奖励 / 每行（目标高度见下）
+let BOT_MW_TARGET_H = 20;   // 多井降高目标：maxH 越低于它奖励越多
+let BOT_MW_MIN_H = 10;      // 只有当前堆高 >= 这个值才启动「多井降高应急」；低堆时保持原严格评估
+let botMultiWellHigh = false; // 本次规划是否多井 + 高堆（决定是否放开新洞惩罚）
 let BOT_VALLEY_GAP = 2;     // 矮这么多行以内不算深
 let BOT_COVER_CAP = 0;      // 「压在洞上」的代价到这么多行就封顶 = 不封顶；实测封顶会让挖垃圾时乱压洞）
 let botWellCol = -1;        // 当前井列（-1 = 这次不攒井）。宽井时是左边那一列。
@@ -9775,6 +9872,7 @@ function botPlanActionsInner(state){
   /* 防多井（AI-A）：场上「只I 能填」的深缝 + 当前 口，而手上的 I（当暂存/Next）不够分 
      放弃靠中间的，井只保最外侧那一口：外侧填起来更容易，也不容易被后续块封住*/
   botMultiWell = null;
+  botMultiWellHigh = false;
   botAbandonWells = [];
   if(botAOnly && BOT_ANTI_MULTI_WELL && BOT_WELL){
     const slots = botIOnlySlots(state.board);
@@ -9822,6 +9920,8 @@ function botPlanActionsInner(state){
         if(mwPick >= 0) botWellCol = mwPick;
         botAbandonWells = slots.filter(function(w){ return w !== botWellCol; });
         botMultiWell = { wells: slots.slice(), iAvail: iAvail, well: botWellCol, abandon: botAbandonWells.slice() };
+        botMultiWellHigh = stackHeight(state.board) >= (BOT_MW_MIN_H | 0);
+        try{ window.__multiWellN = (window.__multiWellN || 0) + 1; }catch(e){}
       }
     }
   }
@@ -10070,7 +10170,7 @@ function botPlanActionsInner(state){
     botProtectWell = false;
     botPreQuadOn = false;
     botTSlotNext = false; botTSlotCol = -1; botTSlotTarget = null;
-    botAbandonWells = []; botMultiWell = null;
+    botAbandonWells = []; botMultiWell = null; botMultiWellHigh = false;
     botGoal = "well";
     botSpawnProbe = nextType || null;
     const seqC = botSequencePlan(state);
@@ -10663,6 +10763,19 @@ function botHasTSpinPocket(board){
   }
   return false;
 }
+/* TSS/Mini 过滤：TSS 也有不堵洞的解法，不能直接排除；
+   只拒绝「占井列 / 新造洞 / 增加已有洞的覆盖」的 TSS/Mini。TSD+ 全部放行。 */
+function botTSpinCandidateOK(board, sim, rot, x, y){
+  if(!sim) return false;
+  if((sim.lines | 0) >= 2) return true;
+  if(!BOT_TS_SINGLE_CLEAN) return false;
+  if(botProtectWell && botWellW === 1 && botUsesWell("T", rot, x, y)) return false;
+  try{
+    const h0 = botHoleState(board);
+    const h1 = botHoleState(sim.grid);
+    return (h1.holes <= h0.holes) && (h1.coverSum <= h0.coverSum);
+  }catch(e){ return false; }
+}
 function botTSpinOptions(board, cur){
   if(!cur || cur.type !== "T") return [];
   if(!botHasTSpinPocket(board)) return [];
@@ -10715,11 +10828,13 @@ function botTSpinOptions(board, cur){
           if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
           // 地形分用同一套评估（含深/ 起伏），攻击权重放低一档：
           // 这样「朝左还是朝右」两种单T-Spin 会按留下的地形来挑，而不是只看攻击数
-          let sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0);
+          let sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) -
+                   ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0);
           if(lifted.dead) sc -= 200;
           if(botGarbage > 0) sc += botGarbage * 2;   // 有攻击在路上：先把攻击条吃掉更
           /* 井列保护：单列井期间 T 不许碰井列（BOT_TS_WELL_OK=1 TSD/TST 例外*/
           if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, fx, fy)) continue;
+          if(!botTSpinCandidateOK(board, sim, rot, fx, fy)) continue;
           cands.push({ preRot: preRot, px: px, py: py, dir: dir, rot: rot, x: fx, y: fy, ki: i, atk: atk,
             score: sc, sim: sim, mini: mini });
         }
@@ -10770,7 +10885,9 @@ function botTSpinOptions(board, cur){
               const lifted = botLiftWithGarbage(sim.grid, botGarbage);
               if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
               if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rotB, bx, by)) continue;
-              const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1;   // 多转一步，略降优先
+              const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1 -
+                         ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0);   // 多转一步，略降优先
+              if(!botTSpinCandidateOK(board, sim, rotB, bx, by)) continue;
               cands.push({ preRot: preRot, px: px, py: py, dir: dir1, dir2: dir2, rot: rotB, x: bx, y: by,
                            ki: ib, atk: atk, score: sc, sim: sim, mini: mini, twoStep: true });
             }
@@ -10797,8 +10914,10 @@ function botTSpinOptions(board, cur){
       const atk = attackLines(sim.lines, { spin:true, mini:mini }, false, false);
       if(atk < 1) continue;
       if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, x, y)) continue;   // 同上
+      if(!botTSpinCandidateOK(board, sim, rot, x, y)) continue;
       cands.push({ rot: rot, x: x, y: y, direct: true, atk: atk, mini: mini, sim: sim,
-        score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) });
+        score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) -
+               ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0) });
     }
   }
   if(!cands.length) return cands;
@@ -11005,7 +11124,7 @@ function botRegionSource(){
    做法：建 Worker 源码时把当前值序列化进去，Worker 启动时回填同名全局变量。
    ⚠ BOT_FLAG_NAMES 不再手工维护：tools/build.mjs 在构建时扫描 src/shared/bot/ 里
      所有顶层 BOT_* 声明自动生成（原 134 个的手写清单曾长期与实际开关对不上）。 */
-var BOT_FLAG_NAMES = ["BOT_CC_EVAL","BOT_CLEAN","BOT_CC_TOPHALF","BOT_CC_ATK_W","BOT_CC_CLEAR1","BOT_CC_BAND","BOT_CC_TSLOT_ON","BOT_GARB_EV","BOT_TSD_PLAN2","BOT_TSD_P2_K","BOT_TSD_P2_DIST","BOT_TS_SLOT","BOT_ROOT_CAND_CACHE","BOT_HOLD_PLAN","BOT_CLEAR_W","BOT_SINGLE_PEN","BOT_DIG_ENABLED","BOT_WELL","BOT_WELL_W","BOT_WELL_BONUS","BOT_WELL_DEPTH","BOT_WELL_OVER_W","BOT_NOCHOICE_HOLE_W","BOT_STEP_W","BOT_WELL_STICKY","BOT_WELL_WALL_W","BOT_BUMPALL_W","BOT_IMBAL_W","BOT_WELLCOL_W","BOT_CAVITY_W","BOT_BALANCE_HARD","BOT_ROOT_REGION","BOT_RISK_DEPTH","BOT_RISK_DIP","BOT_SEARCH_MODE","BOT_BEAM_W","BOT_BEAM_K","BOT_BEAM_DEPTH","BOT_BEAM_HOLD","BOT_BEAM_SIG","BOT_WALL_DIP_W","BOT_WALL_SCHED","BOT_SMALL_REGION_W","BOT_IONLY_W","BOT_IONLY_MIN_DIG","BOT_TOP_W","BOT_TOP_FROM","BOT_LOOKAHEAD_W2","BOT_LOOKAHEAD_LAYERS","BOT_LOOKAHEAD_BRANCH","BOT_LOOKAHEAD_TOPK","BOT_LOOKAHEAD_MARGIN","BOT_LOOKAHEAD_DEAD","BOT_LEARN_W","BOT_ANTI_MULTI_WELL","BOT_IONLY_DIG","BOT_ROOT_SAFE","BOT_BF_MODE","BOT_BF_MAXH_HARD","BOT_BF_TOP_SOFT","BOT_BF_HEIGHT_W","BOT_BF_FILL9_W","BOT_BF_FILL8_W","BOT_BF_DIG_W","BOT_BF_GAPFILL_W","BOT_BF_COVER_W","BOT_BF_SINGLE_W","BOT_BF_CLEAR_W","BOT_BF_QUAD_SAFE_H","BOT_BF_QUAD_PEN","BOT_BF_HOLE_W","BOT_BF_2PLY","BOT_BF_2PLY_W","BOT_BF3_ADAPT","BOT_BF3_AFIX","BOT_BF3_TRAP_MAXH","BOT_BF3_TRAP_HOLES","BOT_BF3_TRAP_WAVE","BOT_BF3_TRAP_COVER","BOT_BF3_TRAP_WAVE_MAXH","BOT_BF3_A1","BOT_BF3_A2","BOT_BF3_A3","BOT_BF3_A4","BOT_BF3_CREEP","BOT_BF3_CREEP_MAXH","BOT_BF3_CREEP_GARB","BOT_BF3_CREEP_TOPSOFT","BOT_BF3_CREEP_HEIGHT_W","BOT_BF3_CREEP_FILL9_W","BOT_BF3_SAFEFIRE","BOT_BF3_SAFEFIRE_W","BOT_BF3_SAFE_MAXH","BOT_BF3_LOG","BOT_BF_ATK_RISK_W","BOT_BF_RESCUE_W","BOT_BF_HIHEIGHT_W","BOT_BF_BURIED_COVER_W","BOT_BF_BURY_PEN","BOT_BF4_HYST","BOT_BF4_TRAP_EXIT_N","BOT_BF4_TRAP_EXIT_MAXH","BOT_BF4_TRAP_EXIT_HOLES","BOT_BF4_CREEP_EXIT_N","BOT_BF4_CREEP_EXIT_MAXH","BOT_BF4_CREEP_EXIT_GARB","BOT_BF4_BANDS","BOT_BF4_HI_COVER","BOT_BF4_HI_BURIED_W","BOT_BF4_HI_BURY_PEN","BOT_BF4_HI_RESCUE_W","BOT_BF4_HI_HIHEIGHT_W","BOT_BF4_LOG","BOT_BFI_BANDS","BOT_BFI_REQ","BOT_BFI_REQ_HOLES","BOT_BFI_REQ_MAXH","BOT_BFI_REQ_TAKEN","BOT_BFI_REQ_PIECES","BOT_BFI_REQ_DEMOTE","BOT_BFI_A3_REQ","BOT_BFI_A4_REQ","BOT_BFI_MID_COVER","BOT_BFI_MID_BURIED_W","BOT_BFI_MID_BURY_PEN","BOT_BFI_MID_RESCUE_W","BOT_BFI_MID_HIHEIGHT_W","BOT_BFI_ULTRA_COVER","BOT_BFI_ULTRA_BURIED_W","BOT_BFI_ULTRA_BURY_PEN","BOT_BFI_ULTRA_RESCUE_W","BOT_BFI_ULTRA_HIHEIGHT_W","BOT_BFI_PHASE","BOT_BFI_EARLY_PIECES","BOT_BFI_EARLY_CAP","BOT_BFI_TAKEN_MIN","BOT_BFI_TAKEN_CAP","BOT_BFI_TAKEN_FLOOR","BOT_BFI_TAKEN_FLOOR_TIER","BOT_BFI_LOG","BOT_BFK_HOLD","BOT_BFJ_HOLD_MARGIN","BOT_BFK_HH_PEN","BOT_BFK_HH_MIN","BOT_BFK_LOG","BOT_VS_MODE","BOT_VS_NOA1","BOT_VS_QUAD_PEN","BOT_VS_DIG_W","BOT_VS_COVER_W","BOT_VS_GAPFILL_W","BOT_VS_HI_H","BOT_VS_HI_W","BOT_VS_A3","BOT_VS_RESCUE_H","BOT_VS_RESCUE_W","BOT_VS_A4","BOT_VS_BURIED_COVER_W","BOT_VS_BURY_PEN","BOT_VS_LOG","BOT_ROOT_SAFE_PEN","BOT_NO_NEW_WELL","BOT_ABANDON_W","BOT_DIG_FILL_W","BOT_I_EDGE_W","BOT_QUADMODE_HOLE_W","BOT_BAND_HOLE_W","BOT_NO_ORD_MAXH","BOT_NO_ORD_W","BOT_NO_ORD_HARD","BOT_ISWAP_GUARD","BOT_NO_ORD_ALLH","BOT_HOLD_CLEAN_ROOT","BOT_UNFILLABLE_W","BOT_NARROW_HOLE_W","BOT_FLEX_ONLY_SZO","BOT_FLEX_NO_I","BOT_FLEX_SZO_X2","BOT_FLEX_W","BOT_FLEX_HARD","BOT_FLEX_EITHER_FIRST","BOT_FLEX_BINARY","BOT_FLEX_POW","BOT_FLEX_SKIP_WELL","BOT_I_WELL_W","BOT_I_WELL_QUAD_ONLY","BOT_I_WASTE_W","BOT_I_EARLY_W","BOT_I_POT_W","BOT_I_RESERVE","BOT_I_RESERVE_W","BOT_I_RESERVE_MIN","BOT_TS_PRED_W","BOT_TS_POT_A","BOT_TS_A","BOT_WELL_HARD","BOT_TSD_A","BOT_TSD_W","BOT_TS_MIN_ATK","BOT_TS_WELL_OK","BOT_TS_SHAPE_W","BOT_TS_SHAPE_T1","BOT_TS_SHAPE_T2","BOT_TS_SHAPE_PIT","BOT_TS_BFS","BOT_TS_HOLD_SEARCH","BOT_TS_INPLACE_ONLY","BOT_TS_SEARCH_ROUTE","BOT_TS_REST_ONLY","BOT_TS_LOG","BOT_TS_PREP_W","BOT_TS_PREP_PEN","BOT_TSD_PLAN","BOT_TSD_PLAN_WIN","BOT_TSD_PLAN_NEED","BOT_TSD_PLAN_W","BOT_TSD_PLAN_PEN","BOT_TSD_PLAN_MAXH","BOT_TSD_PLAN_TMO","BOT_TSD_PLAN_HARD","BOT_TSD_HOLD","BOT_I_HOLD","BOT_I_GET_OUT","BOT_WELL_REPICK","BOT_BACKFIRE","BOT_PORTFOLIO","BOT_PREFETCH","BOT_FLEX_CAP","BOT_FLEX_REF","BOT_WELL_BAND","BOT_WELL_BAND_W","BOT_DEEP_GAP","BOT_DEEP_W","BOT_WELL_MAXH","BOT_WELL_MAXHOLES","BOT_WELL_MAXG","BOT_HOLE_PEN_N","BOT_HOLE_PEN_W","BOT_BURY_W","BOT_DIG_HEIGHT_W","BOT_DIG_PROGRESS_W","BOT_DIG_BURY_W","BOT_CLEAR_DIG_W","BOT_CLEAR_FILL_W","BOT_CLEAR_NODIG_PEN","BOT_TOP_DIG_W","BOT_OPEN_HOLE_W","BOT_WELL_WAIVE_COVER","BOT_VALLEY_W","BOT_MULTIWELL_W","BOT_VALLEY_GAP","BOT_COVER_CAP","BOT_WELL_HOLE_PICK","BOT_DIG_OFF_WELL","BOT_DIG_STALE","BOT_WELL_PANIC","BOT_THINK_MS","BOT_MAX_DEPTH","BOT_FIXED_DEPTH","BOT_EARLY_PIECES","BOT_TS_WAIVE","BOT_TS_WAIVE_A","BOT_TS_WAIVE_W","BOT_TS_WAIVE_MIN","BOT_TS_CHECK_PER_NODE","BOT_PRESIM_K","BOT_PRESIM_HOLE_K","BOT_RELAX_FALLBACK","BOT_ATK_FIRST","BOT_PC_HARD","BOT_WELL_FILL","BOT_PREQUAD_A","BOT_PREQUAD_MIN_OPEN","BOT_QUAD_FILL_W","BOT_QUAD_NO_HOLE","BOT_CC_NODES","BOT_CC_DEPTH","BOT_CC_HOLD","BOT_CC_B2B","BOT_CC_USE_HAND","BOT_CC_QUAD_ONLY","BOT_CC_SPIN","BOT_CC_PROB","BOT_DEPTH","BOT_BEAM","BOT_TERM_W","BOT_HOLD_EDGE","BOT_HOLD_DEEP","BOT_HOLD_MARGIN"];
+var BOT_FLAG_NAMES = ["BOT_CC_EVAL","BOT_CLEAN","BOT_CC_TOPHALF","BOT_CC_ATK_W","BOT_CC_CLEAR1","BOT_CC_BAND","BOT_CC_TSLOT_ON","BOT_GARB_EV","BOT_TSD_PLAN2","BOT_TSD_P2_K","BOT_TSD_P2_DIST","BOT_TS_SLOT","BOT_ROOT_CAND_CACHE","BOT_HOLD_PLAN","BOT_CLEAR_W","BOT_SINGLE_PEN","BOT_DIG_ENABLED","BOT_WELL","BOT_WELL_W","BOT_WELL_BONUS","BOT_WELL_DEPTH","BOT_WELL_OVER_W","BOT_NOCHOICE_HOLE_W","BOT_STEP_W","BOT_WELL_STICKY","BOT_WELL_WALL_W","BOT_BUMPALL_W","BOT_IMBAL_W","BOT_WELLCOL_W","BOT_CAVITY_W","BOT_BALANCE_HARD","BOT_ROOT_REGION","BOT_RISK_DEPTH","BOT_RISK_DIP","BOT_SEARCH_MODE","BOT_BEAM_W","BOT_BEAM_K","BOT_BEAM_DEPTH","BOT_BEAM_HOLD","BOT_BEAM_SIG","BOT_WALL_DIP_W","BOT_WALL_SCHED","BOT_SMALL_REGION_W","BOT_IONLY_W","BOT_IONLY_MIN_DIG","BOT_TOP_W","BOT_TOP_FROM","BOT_LOOKAHEAD_W2","BOT_LOOKAHEAD_LAYERS","BOT_LOOKAHEAD_BRANCH","BOT_LOOKAHEAD_TOPK","BOT_LOOKAHEAD_MARGIN","BOT_LOOKAHEAD_DEAD","BOT_LEARN_W","BOT_ANTI_MULTI_WELL","BOT_IONLY_DIG","BOT_ROOT_SAFE","BOT_BF_MODE","BOT_BF_MAXH_HARD","BOT_BF_TOP_SOFT","BOT_BF_HEIGHT_W","BOT_BF_FILL9_W","BOT_BF_FILL8_W","BOT_BF_DIG_W","BOT_BF_GAPFILL_W","BOT_BF_COVER_W","BOT_BF_SINGLE_W","BOT_BF_CLEAR_W","BOT_BF_QUAD_SAFE_H","BOT_BF_QUAD_PEN","BOT_BF_HOLE_W","BOT_BF_2PLY","BOT_BF_2PLY_W","BOT_BF3_ADAPT","BOT_BF3_AFIX","BOT_BF3_TRAP_MAXH","BOT_BF3_TRAP_HOLES","BOT_BF3_TRAP_WAVE","BOT_BF3_TRAP_COVER","BOT_BF3_TRAP_WAVE_MAXH","BOT_BF3_A1","BOT_BF3_A2","BOT_BF3_A3","BOT_BF3_A4","BOT_BF3_CREEP","BOT_BF3_CREEP_MAXH","BOT_BF3_CREEP_GARB","BOT_BF3_CREEP_TOPSOFT","BOT_BF3_CREEP_HEIGHT_W","BOT_BF3_CREEP_FILL9_W","BOT_BF3_SAFEFIRE","BOT_BF3_SAFEFIRE_W","BOT_BF3_SAFE_MAXH","BOT_BF3_LOG","BOT_BF_ATK_RISK_W","BOT_BF_RESCUE_W","BOT_BF_HIHEIGHT_W","BOT_BF_BURIED_COVER_W","BOT_BF_BURY_PEN","BOT_BF4_HYST","BOT_BF4_TRAP_EXIT_N","BOT_BF4_TRAP_EXIT_MAXH","BOT_BF4_TRAP_EXIT_HOLES","BOT_BF4_CREEP_EXIT_N","BOT_BF4_CREEP_EXIT_MAXH","BOT_BF4_CREEP_EXIT_GARB","BOT_BF4_BANDS","BOT_BF4_HI_COVER","BOT_BF4_HI_BURIED_W","BOT_BF4_HI_BURY_PEN","BOT_BF4_HI_RESCUE_W","BOT_BF4_HI_HIHEIGHT_W","BOT_BF4_LOG","BOT_BFI_BANDS","BOT_BFI_REQ","BOT_BFI_REQ_HOLES","BOT_BFI_REQ_MAXH","BOT_BFI_REQ_TAKEN","BOT_BFI_REQ_PIECES","BOT_BFI_REQ_DEMOTE","BOT_BFI_A3_REQ","BOT_BFI_A4_REQ","BOT_BFI_MID_COVER","BOT_BFI_MID_BURIED_W","BOT_BFI_MID_BURY_PEN","BOT_BFI_MID_RESCUE_W","BOT_BFI_MID_HIHEIGHT_W","BOT_BFI_ULTRA_COVER","BOT_BFI_ULTRA_BURIED_W","BOT_BFI_ULTRA_BURY_PEN","BOT_BFI_ULTRA_RESCUE_W","BOT_BFI_ULTRA_HIHEIGHT_W","BOT_BFI_PHASE","BOT_BFI_EARLY_PIECES","BOT_BFI_EARLY_CAP","BOT_BFI_TAKEN_MIN","BOT_BFI_TAKEN_CAP","BOT_BFI_TAKEN_FLOOR","BOT_BFI_TAKEN_FLOOR_TIER","BOT_BFI_LOG","BOT_BFK_HOLD","BOT_BFJ_HOLD_MARGIN","BOT_BFK_HH_PEN","BOT_BFK_HH_MIN","BOT_BFK_LOG","BOT_VS_MODE","BOT_VS_NOA1","BOT_VS_QUAD_PEN","BOT_VS_DIG_W","BOT_VS_COVER_W","BOT_VS_GAPFILL_W","BOT_VS_HI_H","BOT_VS_HI_W","BOT_VS_A3","BOT_VS_RESCUE_H","BOT_VS_RESCUE_W","BOT_VS_A4","BOT_VS_BURIED_COVER_W","BOT_VS_BURY_PEN","BOT_VS_LOG","BOT_ROOT_SAFE_PEN","BOT_NO_NEW_WELL","BOT_ABANDON_W","BOT_DIG_FILL_W","BOT_I_EDGE_W","BOT_QUADMODE_HOLE_W","BOT_BAND_HOLE_W","BOT_NO_ORD_MAXH","BOT_NO_ORD_W","BOT_NO_ORD_HARD","BOT_ISWAP_GUARD","BOT_NO_ORD_ALLH","BOT_HOLD_CLEAN_ROOT","BOT_UNFILLABLE_W","BOT_NARROW_HOLE_W","BOT_FLEX_ONLY_SZO","BOT_FLEX_NO_I","BOT_FLEX_SZO_X2","BOT_FLEX_W","BOT_FLEX_HARD","BOT_FLEX_EITHER_FIRST","BOT_FLEX_BINARY","BOT_FLEX_POW","BOT_FLEX_SKIP_WELL","BOT_I_WELL_W","BOT_I_WELL_QUAD_ONLY","BOT_I_WASTE_W","BOT_I_EARLY_W","BOT_I_POT_W","BOT_I_RESERVE","BOT_I_RESERVE_W","BOT_I_RESERVE_MIN","BOT_TS_PRED_W","BOT_TS_POT_A","BOT_TS_A","BOT_WELL_HARD","BOT_TSD_A","BOT_TSD_W","BOT_TS_MIN_ATK","BOT_TS_SINGLE_CLEAN","BOT_TS_SINGLE_PEN","BOT_TS_WELL_OK","BOT_TS_SHAPE_W","BOT_TS_SHAPE_T1","BOT_TS_SHAPE_T2","BOT_TS_SHAPE_PIT","BOT_TS_BFS","BOT_TS_HOLD_SEARCH","BOT_TS_INPLACE_ONLY","BOT_TS_SEARCH_ROUTE","BOT_TS_REST_ONLY","BOT_TS_LOG","BOT_TS_PREP_W","BOT_TS_PREP_PEN","BOT_TSD_PLAN","BOT_TSD_PLAN_WIN","BOT_TSD_PLAN_NEED","BOT_TSD_PLAN_W","BOT_TSD_PLAN_PEN","BOT_TSD_PLAN_MAXH","BOT_TSD_PLAN_TMO","BOT_TSD_PLAN_HARD","BOT_TSD_HOLD","BOT_I_HOLD","BOT_I_GET_OUT","BOT_WELL_REPICK","BOT_BACKFIRE","BOT_PORTFOLIO","BOT_PREFETCH","BOT_FLEX_CAP","BOT_FLEX_REF","BOT_WELL_BAND","BOT_WELL_BAND_W","BOT_DEEP_GAP","BOT_DEEP_W","BOT_WELL_MAXH","BOT_WELL_MAXHOLES","BOT_WELL_MAXG","BOT_HOLE_PEN_N","BOT_HOLE_PEN_W","BOT_BURY_W","BOT_DIG_HEIGHT_W","BOT_DIG_PROGRESS_W","BOT_DIG_BURY_W","BOT_CLEAR_DIG_W","BOT_CLEAR_FILL_W","BOT_CLEAR_NODIG_PEN","BOT_TOP_DIG_W","BOT_OPEN_HOLE_W","BOT_WELL_WAIVE_COVER","BOT_VALLEY_W","BOT_MULTIWELL_W","BOT_MW_RELAX","BOT_MW_CLEAR_W","BOT_MW_LOWH_W","BOT_MW_TARGET_H","BOT_MW_MIN_H","BOT_VALLEY_GAP","BOT_COVER_CAP","BOT_WELL_HOLE_PICK","BOT_DIG_OFF_WELL","BOT_DIG_STALE","BOT_WELL_PANIC","BOT_THINK_MS","BOT_MAX_DEPTH","BOT_FIXED_DEPTH","BOT_EARLY_PIECES","BOT_TS_WAIVE","BOT_TS_WAIVE_A","BOT_TS_WAIVE_W","BOT_TS_WAIVE_MIN","BOT_TS_CHECK_PER_NODE","BOT_PRESIM_K","BOT_PRESIM_HOLE_K","BOT_RELAX_FALLBACK","BOT_ATK_FIRST","BOT_PC_HARD","BOT_WELL_FILL","BOT_PREQUAD_A","BOT_PREQUAD_MIN_OPEN","BOT_QUAD_FILL_W","BOT_QUAD_NO_HOLE","BOT_CC_NODES","BOT_CC_DEPTH","BOT_CC_HOLD","BOT_CC_B2B","BOT_CC_USE_HAND","BOT_CC_QUAD_ONLY","BOT_CC_SPIN","BOT_CC_PROB","BOT_DEPTH","BOT_BEAM","BOT_TERM_W","BOT_HOLD_EDGE","BOT_HOLD_DEEP","BOT_HOLD_MARGIN"];
 function botFlagSnapshot(){
   var o = {};
   for(var i=0;i<BOT_FLAG_NAMES.length;i++){
@@ -11179,11 +11298,18 @@ function botWarmClient(c){
 }
 let vsBotPlan = [];
 let vsBotImpl = null;
+/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
+   没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
 const DEFAULT_BOT = {
-  name: "内置 AI",
+  name: "对战 BOT",
   next: function(state){
     if(!state.cur) return null;
-    if(!vsBotPlan.length) vsBotPlan = botPlanActions(state);
+    if(!vsBotPlan.length){
+      try{
+        if(typeof aiASimplePlan === "function") vsBotPlan = aiASimplePlan(state) || ["hard"];
+        else vsBotPlan = botPlanActions(state) || ["hard"];
+      }catch(e){ vsBotPlan = ["hard"]; }
+    }
     return vsBotPlan.shift() || null;
   }
 };
@@ -12695,7 +12821,7 @@ function getInputLog(){
   out.push("方块狂潮 · 人机对战 输入 / 走位日志");
   out.push("时间: " + new Date().toLocaleString());
   out.push("参数: DAS " + tune.das + "ms | ARR " + tune.arr + "ms | SDF " + tune.sdf + "ms | 出现延迟 " + tune.spawnWait + "ms | 锁定 " + tune.lock + "ms / 重置 " + tune.resets + " 次");
-  out.push("横移手感: 计时=精确(按键时刻) | 跨块=" + (tune.dasCarry === "reset" ? "每块重置" : "接续"));
+  out.push("横移手感: 计时=精确(按键时刻) | 跨块接续延迟 DCD=" + (Math.max(0, Number(tune.dcd) || 0)) + "ms");
   out.push("键位: ← " + keys.left + " | → " + keys.right + " | 硬降 " + keys.hard + " | 暂存 " + keys.hold + " | 软降 " + keys.soft);
   out.push("当前: 模式 " + tune.mode + " | 落块 " + pieces + " | cur " + inCurText() + " | " + inHeldText());
   out.push("      spawnWait=" + (spawnWait === null ? "-" : spawnWait) + " clearing=" + (clearing ? "Y" : "n") + " paused=" + paused + " over=" + over);
@@ -12825,6 +12951,9 @@ function refreshModeButtons(){
   if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode());
   const nkBtn = el("ovModeNuke");
   if(nkBtn) nkBtn.classList.toggle("on", soloNukeMode());
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.classList.toggle("on", garbageTrainMode());
+  if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode() && !garbageTrainMode());
   document.body.classList.toggle("versus", versusMode());
   document.body.classList.toggle("solo-bf", soloBackfireMode());
   document.body.classList.toggle("solo-nuke", soloNukeMode());
@@ -12860,6 +12989,7 @@ function showOverlay(title, text, btn, mode){
   alignOverlayToField();
 }
 function pickMode(m){
+  window.__garbageTrain = false;
   tune.mode = (m === "practice" || m === "versus" || m === "backfire" || m === "nuke") ? m : "marathon";
   saveTune();
   refreshModeButtons();
@@ -12881,6 +13011,8 @@ el("ovModeVersus").addEventListener("click", function(){ pickMode("versus"); bee
   if(bfBtn) bfBtn.addEventListener("click", function(){ pickMode("backfire"); beep(560,.05,"triangle",.04); start(); });
   const nkBtn = el("ovModeNuke");
   if(nkBtn) nkBtn.addEventListener("click", function(){ pickMode("nuke"); beep(500,.05,"triangle",.04); start(); });
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.addEventListener("click", function(){ pickMode("backfire"); window.__garbageTrain = true; beep(540,.05,"triangle",.04); start(); });
 })();
 
 /* ==========================================================================
@@ -12907,6 +13039,19 @@ const BF_BASE = {
   botLineageMean: 4.62, botLineageP90: 13, botLineageMax: 73,
   atkPer100: 18.4, quadsPer100: 0.33, digRatio: 93.2,
   label: "AI BF5 · Nuke/直返口径 · 6 seeds n=1000 · bfCap 14"
+};
+
+/* 垃圾训练的 BOT 基线（无高度上限、固定波次；离线 runTraining 生产 BOT 3 seeds n=300） */
+const GARBAGE_TRAIN_BASE = {
+  pieces: 231.3,
+  atkPerPiece: 0.5084,
+  atkPer100: 50.84,
+  quadsPer100: 7.5,
+  linesPerPiece: 0.689,
+  noClearPct: 66.7,
+  avgHoles: 3.45,
+  avgHeight: 9.25,
+  label: "BOT 垃圾训练基线（无高度上限 · 固定波次 · 3 seeds n=300；其中 1 个种子打到 300 块上限）"
 };
 
 let bfRun = null;          // 本局跟踪状态（只在 solo Backfire 下存在）
@@ -13215,6 +13360,7 @@ function bfTrackGapRows(bf, hole, g){
 /* 单人反噬/核弹练习：开局往攻击条里放 N 波待受攻击（默认 3 波 × 4 行 = 12 行），开局就能吃垃圾 */
 function bfSoloInitPressure(){
   const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
   if(!bf || !tune.bfTrainingPressure) return 0;
   const waves = Math.max(0, Math.min(8, Math.floor(Number(tune.bfStartWaves) || 0)));
   for(let i=0;i<waves;i++) playerAtk.push(4);
@@ -13222,9 +13368,42 @@ function bfSoloInitPressure(){
   bf.startRows = waves * 4;
   return waves;
 }
+/* ---------- 垃圾训练波次（玩家页「垃圾训练」模式） ----------
+   第 10 块后每 12 块一波攻击（4 行，每 6 波 +1，封顶 6 行）；波次进 playerAtk，
+   消行正常抵消、0 消行才吃下、下一块出块前抬起。默认参数与实验室/离线跑分一致。 */
+let gtWaves = 0, gtNextAt = 10;
+function garbageTrainReset(){
+  gtWaves = 0; gtNextAt = 10;
+  try{ playerAtk = []; playerGarbagePending = 0; backfirePending = 0; }catch(e){}
+  try{ window.__garbageTrainInfo = { waves: 0, nextAt: gtNextAt, lastRows: 0 }; }catch(e){}
+}
+function garbageTrainStep(){
+  if(!garbageTrainMode()) return 0;
+  let added = 0;
+  while(pieces >= gtNextAt){
+    const rows = Math.min(6, 4 + Math.floor(gtWaves / 6));
+    try{ playerAtk.push(rows); }catch(e){}
+    gtWaves++; added += rows;
+    gtNextAt += 12;
+    try{ window.__garbageTrainInfo = { waves: gtWaves, nextAt: gtNextAt, lastRows: rows, pieces: pieces }; }catch(e){}
+    try{ toast("垃圾训练 · 第 " + gtWaves + " 波：" + rows + " 行", false); }catch(e){}
+  }
+  if(added) { try{ updateHud(); }catch(e){} }
+  return added;
+}
+try{
+  window.__garbageTrainStep = garbageTrainStep;
+  window.__garbageTrainReset = garbageTrainReset;
+  window.__garbageTrainState = function(){
+    return { waves: gtWaves, nextAt: gtNextAt, active: garbageTrainMode(), pieces: pieces,
+      atkQueue: (playerAtk || []).slice(), pending: playerGarbagePending | 0 };
+  };
+}catch(e){}
+
 /* 方块放置后：如果场上垃圾行 < 4，就补一波 4 行「攻击」进待受队列（不是直接铺垃圾） */
 function bfSoloMaybeAfterLockWave(){
   const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
   if(!bf || !tune.bfTrainingPressure) return 0;
   if(!bf.pendingWaveCheck) return 0;
   bf.pendingWaveCheck = false;
@@ -13299,6 +13478,7 @@ function bfRunFinish(){
   const linStat = bfStatOf(endedLin.map(function(l){ return l.duration; }));
   let avgHoles = 0;
   if(bf.samples.length){ let sum = 0; for(const s of bf.samples) sum += (s.holes || 0); avgHoles = sum / bf.samples.length; }
+  const heightStat = bfStatOf(bf.samples.map(function(s){ return s.maxH || 0; }));
   const noClearCount = bf.samples.filter(function(s){ return (s.lines || 0) === 0; }).length;
   const holesNow = bfGeomHoles(board).length;
   const summary = {
@@ -13324,7 +13504,10 @@ function bfRunFinish(){
     quads: bf.quads | 0,
     quadsPer100: +((bf.quads / piecesN) * 100).toFixed(2),
     maxH: bf.maxH | 0,
-    cap: bfCapLimit(),
+    height: {
+      mean: heightStat.mean, p50: heightStat.p50, p90: heightStat.p90, max: heightStat.max
+    },
+    cap: garbageTrainMode() ? null : bfCapLimit(),
     garbageRowsAdded: bf.garbageRows | 0,
     raises: bf.raises | 0,
     raisedRows: bf.raisedRows | 0,
@@ -13350,7 +13533,7 @@ function bfRunFinish(){
       mean: linStat.mean, p50: linStat.p50, p90: linStat.p90, max: linStat.max,
       ended: linStat.n, total: tr.botLineages.length, inherited: tr.botInherit | 0
     },
-    baseline: BF_BASE,
+    baseline: garbageTrainMode() ? GARBAGE_TRAIN_BASE : BF_BASE,
     samples: bf.samples.slice(-3000)
   };
   summary.rating = bfEvalGrade(summary);
@@ -13372,6 +13555,29 @@ function bfRunFinish(){
    建议最多 2 条，按优先级：生存 → 洞多 → 垃圾最高洞 → 缺口 → 攻击过高。 */
 function bfEvalGrade(s){
   const tips = [];
+  /* 垃圾训练：和 BOT 同波次基线比（BF5 基线是 Nuke/直返口径，攻击/四消不具可比性） */
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    let score = 0;
+    if(s.pieces >= G.pieces * 1.5) score += 2;
+    else if(s.pieces >= G.pieces) score += 1;
+    else tips.push("存活低于 BOT 基线（" + G.pieces + " 块）：先稳堆、别为了四消留太高。");
+    if(s.atkPer100 >= G.atkPer100 * 1.5) score += 2;
+    else if(s.atkPer100 >= G.atkPer100) score += 1;
+    else tips.push("攻击/100 低于 BOT 基线 " + G.atkPer100 + "：四消/B2B 节奏还没打出来。");
+    if(s.quadsPer100 >= G.quadsPer100 * 1.2) score += 1;
+    if(s.linesPerPiece >= G.linesPerPiece) score += 1;
+    if(s.holes.avgPerSample <= G.avgHoles) score += 1;
+    /* 堆叠稳定性：平均高度 / p90 高度，低压力堆死的核心指标（无消行占比受打法影响，不参与评分） */
+    if(s.height && s.height.mean <= 10) score += 1;
+    else if(s.height && s.height.mean > 14) { score -= 1; tips.push("平均堆高偏高：" + s.height.mean.toFixed(1) + " 行，低压力下也容易被自己堆死。"); }
+    let grade = score >= 6 ? "S" : (score >= 4 ? "A" : (score >= 2 ? "B" : "C"));
+    if(!tips.length){
+      tips.push(score >= 6 ? "攻击/生存都优于 BOT 基线：保持四消节奏，注意别让峰值堆高。"
+        : "已接近 BOT 基线：优先降洞/减少无消行块，再提攻击。");
+    }
+    return { grade: grade, score: score, tips: tips.slice(0, 2) };
+  }
   const isBf = s.mode !== "nuke";
   const hp = s.holes.per100, tg = s.topGarbage.mean, bl = s.botLineage.mean;
   const dr = (s.dig.totalRatio != null ? s.dig.totalRatio : s.dig.ratio), atk = s.atkPer100, q = s.quadsPer100;
@@ -13387,8 +13593,10 @@ function bfEvalGrade(s){
   if(hp > 35) tips.push("洞偏多：落块前看幽灵落点，避免盖出孤立空格。");
   if(tg <= BF_BASE.topGarbageMean) score += 2; else if(tg <= 12) score += 1; else score -= 1;
   if(tg > BF_BASE.topGarbageMean) tips.push("顶部垃圾洞清理偏慢：优先挖 / 盖后单消，别让最高洞停留太多块。");
-  if(bl <= BF_BASE.botLineageMean) score += 2; else if(bl <= 7) score += 1; else score -= 1;
-  if(bl > 7 && tips.length < 2) tips.push("自造洞链（lineage）偏长：有洞的列优先补，别用新洞盖旧洞续命。");
+  /* 自造洞 lineage 弱化：T-Spin / 挖 T 槽打法必然会自造洞，不能按纯 6-3 口径重罚。
+     只保留「明显偏长」时的轻提示；不再给 +2 高额加分。 */
+  if(bl <= BF_BASE.botLineageMean * 1.2) score += 1;
+  else if(bl > 10 && tips.length < 2) tips.push("自造洞链（lineage）偏长：T-Spin 打法会自造洞，这个指标只作参考；优先保证洞被及时清理。");
   if(dr == null){ /* 本局没有抬升 → 不参与评分 */ }
   else if(dr >= BF_BASE.digRatio) score += 2;
   else if(dr >= 85) score += 1;
@@ -13426,6 +13634,16 @@ function bfEvalCompare(s){
     list.push({ key: key, label: label, value: ok ? value : null, base: base, dir: dir,
       better: better, pct: pct == null ? null : +pct.toFixed(1), fmt: fmt || "num" });
   };
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    add("pieces", "存活块数", s.pieces, G.pieces, "higher");
+    add("atkPer100", "攻击/100", s.atkPer100, G.atkPer100, "higher");
+    add("quadsPer100", "四消/100", s.quadsPer100, G.quadsPer100, "higher");
+    add("linesPerPiece", "消行/块", s.linesPerPiece, G.linesPerPiece, "higher");
+    add("avgHoles", "平均洞数", s.holes.avgPerSample, G.avgHoles, "lower");
+    add("avgHeight", "平均高度", s.height.mean, G.avgHeight, "lower");
+    return list;
+  }
   add("holesPer100", "洞/100", s.holes.per100, BF_BASE.holesPer100, "lower");
   add("topGarbage", "垃圾最高洞", s.topGarbage.mean, BF_BASE.topGarbageMean, "lower");
   add("botLineage", "自造洞 lineage", s.botLineage.mean, BF_BASE.botLineageMean, "lower");
@@ -13444,7 +13662,8 @@ function bfEvalDiffText(list){
     if(x.better === null || Math.abs(x.pct) < 0.5) return x.label + " 持平";
     return x.label + (x.better ? " 好 " : " 差 ") + Math.abs(x.pct).toFixed(0) + "%";
   });
-  return "对比 " + BF_BASE.label + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
+  const baseLabel = garbageTrainMode() ? GARBAGE_TRAIN_BASE.label : BF_BASE.label;
+  return "对比 " + baseLabel + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
 }
 
 /* ---------- 评估卡 DOM ---------- */
@@ -13506,10 +13725,12 @@ function bfEvalShow(summary){
   const card = el("bfEval");
   if(!card) return false;
   const title = el("bfEvalTitle"), sub = el("bfEvalSub"), gradeEl = el("bfEvalGrade"), body = el("bfEvalBody");
-  if(title) title.textContent = (summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估";
+  if(title) title.textContent = garbageTrainMode() ? "垃圾训练 · 本局评估" : ((summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估");
   if(sub){
     sub.textContent = "落块 " + summary.pieces + " · 消行 " + summary.lines + " · 用时 " + fmtTime(summary.durationMs) +
-      " · PPS " + summary.pps.toFixed(2) + " · 反噬上限 " + summary.cap;
+      " · PPS " + summary.pps.toFixed(2) + (garbageTrainMode()
+        ? (" · 垃圾训练 波" + gtWaves + " · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 3) + " · 无高度上限")
+        : (" · 反噬上限 " + summary.cap));
   }
   if(gradeEl){
     gradeEl.textContent = summary.rating.grade;
@@ -13523,7 +13744,8 @@ function bfEvalShow(summary){
     bfKV(s1, "时长", fmtTime(summary.durationMs));
     bfKV(s1, "PPS", summary.pps.toFixed(2));
     bfKV(s1, "消行 / 块", bfFmtNum(summary.linesPerPiece, 2));
-    if(summary.noClear) bfKV(s1, "无消行块占比", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.noClear) bfKV(s1, "无消行块占比（打法相关）", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.height) bfKV(s1, "平均 / p90 高度", summary.height.mean.toFixed(1) + " / " + summary.height.p90.toFixed(1) + " 行（峰值 " + summary.maxH + "）");
     if(summary.pressure) bfKV(s1, "压力期 / 空窗期", summary.pressure.pieces + " / " + summary.pressure.empty + " 块（压力覆盖 " + summary.pressure.pct.toFixed(1) + "%）");
     bfKV(s1, "攻击 / 块", bfFmtNum(summary.atkPerPiece, 3));
     /* ② 压力处理 */
@@ -13575,6 +13797,13 @@ function bfEvalShow(summary){
     tbl.appendChild(tbody);
     s4.appendChild(tbl);
     s4.appendChild(bfNode("p", "bf-note", summary.diffText));
+    if(garbageTrainMode()){
+      const G = GARBAGE_TRAIN_BASE;
+      s4.appendChild(bfNode("p", "bf-note",
+        "垃圾训练 BOT 基线（同波次/无高度上限，离线 3 seeds n=300）：存活 " + G.pieces.toFixed(1) + " 块 · 攻击/块 " + G.atkPerPiece.toFixed(4) +
+        " · 平均洞 " + G.avgHoles.toFixed(2) + "。本局：存活 " + summary.pieces + " 块 · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 4) +
+        " · 平均洞 " + summary.holes.avgPerSample.toFixed(2) + "。"));
+    }
     s4.appendChild(bfNode("p", "bf-note", "绿色 = 优于 AI 基线，红色 = 差于基线，灰色 = 持平 / 无数据。" +
       "「自造洞 lineage」原 hole-audit2 口径是 cover 为普通方块的洞（AI 视角叫 BOT 自造洞）。" +
       "AI 基线是 BF5 直返（即 Nuke）口径；反噬练习（队列语义）与它的压力模型略不同，仅作参照。"));
@@ -13611,7 +13840,13 @@ function bfEvalExportBuild(){
   return {
     v: 1,
     game: "blockfall",
-    mode: s.mode || "backfire",
+    mode: garbageTrainMode() ? "garbage" : (s.mode || "backfire"),
+    garbTrain: garbageTrainMode() ? {
+      waves: gtWaves, nextAt: gtNextAt,
+      botBaseline: { pieces: GARBAGE_TRAIN_BASE.pieces, atkPerPiece: GARBAGE_TRAIN_BASE.atkPerPiece,
+        atkPer100: GARBAGE_TRAIN_BASE.atkPer100, quadsPer100: GARBAGE_TRAIN_BASE.quadsPer100,
+        avgHoles: GARBAGE_TRAIN_BASE.avgHoles, note: "离线 runTraining（无高度上限、同固定波次），3 seeds n=300" }
+    } : undefined,
     exportedAt: new Date().toISOString(),
     baseline: BF_BASE,
     summary: {
@@ -13619,7 +13854,7 @@ function bfEvalExportBuild(){
       lines: s.lines, linesPerPiece: s.linesPerPiece,
       atkOut: s.atkOut, atkPerPiece: s.atkPerPiece, atkPer100: s.atkPer100,
       quads: s.quads, quadsPer100: s.quadsPer100,
-      maxH: s.maxH, cap: s.cap,
+      maxH: s.maxH, height: s.height, cap: s.cap,
       garbageRowsAdded: s.garbageRowsAdded, raises: s.raises, raisedRows: s.raisedRows,
       dig: s.dig, holes: s.holes, topGarbage: s.topGarbage, botLineage: s.botLineage,
       grade: s.rating.grade, score: s.rating.score, tips: s.rating.tips,
@@ -13637,7 +13872,7 @@ function bfEvalExport(){
     const blob = new Blob([txt], { type: "application/json;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "blockfall-backfire-eval-" + bfTsName() + ".json";
+    a.download = (garbageTrainMode() ? "blockfall-garbage-train-" : "blockfall-backfire-eval-") + bfTsName() + ".json";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -13893,7 +14128,8 @@ function syncTuneUI(){
   el("inDas").value = tune.das; el("outDas").textContent = tune.das + "ms";
   el("inArr").value = tune.arr; el("outArr").textContent = tune.arr === 0 ? "0（即至）" : tune.arr + "ms";
   el("inSdf").value = tune.sdf; el("outSdf").textContent = tune.sdf === 0 ? "0（即落）" : tune.sdf + "ms";
-  el("inDasCarry").value = tune.dasCarry === "reset" ? "reset" : "carry";
+  const dcdVal = Math.max(0, Number(tune.dcd) || 0);
+  el("inDcd").value = dcdVal; el("outDcd").textContent = dcdVal === 0 ? "0（关闭）" : dcdVal + "ms";
     el("inLock").value = tune.lock;
   el("outLock").textContent = lockText();
   el("inReset").value = tune.resets; el("outReset").textContent = practiceMode() ? "∞（练习模式）" : (tune.resets + " 次");
@@ -13968,7 +14204,7 @@ function syncTuneUI(){
   range("inDas","das", function(v){ return v + "ms"; });
   range("inArr","arr", function(v){ return v === 0 ? "0（即至）" : v + "ms"; });
   range("inSdf","sdf", function(v){ return v === 0 ? "0（即落）" : v + "ms"; });
-  selTune("inDasCarry", "dasCarry");
+  range("inDcd","dcd", function(v){ return v === 0 ? "0（关闭）" : v + "ms"; });
     range("inLock","lock", function(v){ return v + "ms"; });
   range("inReset","resets", function(v){ return v + " 次"; });
   range("inSpawn","spawnWait", function(v){ return v + "ms"; });
@@ -14088,11 +14324,17 @@ function syncTuneUI(){
      留空 = 用 Math.random 每局随机。改完立刻按新种子重开一局。 */
   const seedInp = el("inBagSeed");
   if(seedInp){
-    const syncSeedUI = function(){ seedInp.value = bagSeed() ? String(bagSeed()) : ""; };
+    const syncSeedUI = function(){
+      const fixed = bagSeed();
+      seedInp.value = fixed ? String(fixed) : "";              /* 只在用户设了种子时填入值 */
+      const active = bagSeedActive();
+      seedInp.placeholder = fixed ? "随机" : (active ? String(active) : "随机");  /* 随机时只显示本局种子数字，不填值 */
+      seedInp.style.width = "130px";   /* 10 位种子也能完整显示（不依赖各页模板里的旧宽度） */
+    };
+    try{ window.__updateSeedUI = syncSeedUI; }catch(e){}
     seedInp.addEventListener("change", function(){
       const v = Math.max(0, Math.floor(Number(seedInp.value) || 0));
       bagSetSeed(v);
-      try{ localStorage.setItem("blockfall.seed.v1", v ? String(v) : ""); }catch(e){}
       syncSeedUI();
       toast(v ? ("序列种子 " + v + "（重开生效）") : "方块序列恢复随机", false);
       start();
@@ -17624,8 +17866,9 @@ window.addEventListener("resize", layout);
     if(botSt){
       if(DIG.botBusy) botSt.textContent = "BOT 计算中…";
       else if(DIG.bot) botSt.textContent = DIG.bot.solved
-        ? ("BOT：解开 · 用块 " + DIG.bot.used + (DIG.bot.strategy ? "（" + DIG.bot.strategy + "）" : ""))
-        : ("BOT：未解开（" + (DIG.bot.reason || "?") + "，用块 " + DIG.bot.used + "）");
+        ? ("BOT：解开 · 用块 " + DIG.bot.used + (DIG.bot.strategy ? "（" + DIG.bot.strategy + "）" : "") +
+           (DIG.bot.expands != null ? " · 展开 " + DIG.bot.expands : ""))
+        : ("BOT：未解开（" + (DIG.bot.reason || "?") + "，用块 " + DIG.bot.used + (DIG.bot.strategy ? "，" + DIG.bot.strategy : "") + "）");
       else botSt.textContent = "BOT：未试做";
     }
   }
@@ -17782,6 +18025,75 @@ window.addEventListener("resize", layout);
     try{ toast("题目 " + DIG.puzzle.seedInput + " · 清掉所有洞", false); }catch(e){}
   }
 
+  /* ---------- 落点枚举：不同模型 ----------
+     drop = 旧模型：任意 rot/x 从上方直落（等价于“出生后只横移/旋转，再硬降”的一个子集）；
+     kick = 硬降模型：从真实生成位 BFS（左右/顺逆时针/180° 旋转含踢墙，**不下软降**），
+            每个可达姿态再硬降到落点 —— 能覆盖“旋转踢墙后再硬降”的屋檐位；
+     full = kick + 软降（战斗 BOT 的口径）。 */
+  function digSpawnPose(type){
+    try{
+      if(typeof findSpawn === "function"){
+        var sp = findSpawn(type);
+        if(sp) return { rot: sp.rot | 0, x: sp.x | 0, y: sp.y | 0 };
+      }
+    }catch(e){}
+    return { rot: 0, x: type === "O" ? 4 : 3, y: BUF };
+  }
+  function digPlacements(bd, type, allowSoft){
+    var sp = digSpawnPose(type);
+    if(!simpleFits(bd, type, sp.rot, sp.x, sp.y)) return [];
+    var seen = {}, out = {}, list = [];
+    var q = [{ rot: sp.rot, x: sp.x, y: sp.y }];
+    seen[sp.rot + "," + sp.x + "," + sp.y] = 1;
+    var guard = 0;
+    function push(rot, x, y){
+      var k = rot + "," + x + "," + y;
+      if(seen[k]) return;
+      seen[k] = 1;
+      q.push({ rot: rot, x: x, y: y });
+    }
+    while(q.length && guard++ < 5000){
+      var st = q.shift();
+      var y = st.y;
+      while(simpleFits(bd, type, st.rot, st.x, y + 1)) y++;
+      var key = st.rot + "," + st.x + "," + y;
+      if(!out[key]){ out[key] = 1; list.push({ rot: st.rot, x: st.x, y: y }); }
+      if(simpleFits(bd, type, st.rot, st.x - 1, st.y)) push(st.rot, st.x - 1, st.y);
+      if(simpleFits(bd, type, st.rot, st.x + 1, st.y)) push(st.rot, st.x + 1, st.y);
+      if(allowSoft && simpleFits(bd, type, st.rot, st.x, st.y + 1)) push(st.rot, st.x, st.y + 1);
+      for(var dir = 1; dir >= -1; dir -= 2){
+        var to = (st.rot + dir + 4) % 4;
+        var table = kickTable(type)[String(st.rot) + String(to)] || [[0, 0]];
+        for(var ki = 0; ki < table.length; ki++){
+          var kk = table[ki];
+          if(simpleFits(bd, type, to, st.x + kk[0], st.y + kk[1])){ push(to, st.x + kk[0], st.y + kk[1]); break; }
+        }
+      }
+      var to2 = (st.rot + 2) % 4;
+      if(typeof KICK_180 === "object"){
+        var table2 = KICK_180[String(st.rot) + String(to2)] || KICK_180["02"] || [[0, 0]];
+        for(var k2 = 0; k2 < table2.length; k2++){
+          var kk2 = table2[k2];
+          if(simpleFits(bd, type, to2, st.x + kk2[0], st.y + kk2[1])){ push(to2, st.x + kk2[0], st.y + kk2[1]); break; }
+        }
+      }
+    }
+    return list;
+  }
+  function digPlacementList(bd, type, model){
+    if(model === "drop"){
+      var out = [];
+      for(var rot = 0; rot < 4; rot++){
+        for(var x = 0; x < COLS; x++){
+          var y = simpleDropY(bd, type, rot, x);
+          if(y >= 0) out.push({ rot: rot, x: x, y: y });
+        }
+      }
+      return out;
+    }
+    return digPlacements(bd, type, model === "full");
+  }
+
   /* ---------- 挖掘专用搜索：按“最少用块数”做 beam search（不依赖 BOT 默认权重） ----------
      状态：board + 下一块队列位置 + hold + 当前块 + 是否还能 hold。
      每次扩展所有旋转/列（含 hold 分支），BFS 深度 = 用块数；先到洞=0 即当前最少块数。
@@ -17793,8 +18105,14 @@ window.addEventListener("resize", layout);
     var queue = p.queue.slice();
     var beamW = Math.max(20, Math.min(800, opt.beam || 320));
     var maxPieces = Math.max(1, Math.min(24, opt.maxPieces || 20));
-    var timeLimit = opt.timeLimit || 3500;
+    /* 确定性预算：按「展开的状态数」限制，而不是墙钟时间 ——
+       同一个题面 + 同一组参数在任何机器/负载下都得到同样的结果。
+       timeLimit 只作为极端情况的保险（设得很大，正常不会触发）。 */
+    var maxExpands = Math.max(1000, Math.min(2000000, opt.maxExpands || 12000));
+    var hardTimeLimit = opt.timeLimit || 8000;
+    var placeModel = opt.placeModel || "kick";
     var t0 = performance.now();
+    var expands = 0, hitBudget = false;
     var initBoard = cloneBoardSimple(p.board);
     function garbageRows(bd){
       var n = 0;
@@ -17817,12 +18135,26 @@ window.addEventListener("resize", layout);
       return h * 1000 + g * 40 + b.maxH * 8 + b.bump * 2;
     }
     function signature(st){
-      return st.board.map(function(row){ return row.map(function(v){ return v || "."; }).join(""); }).join("/") +
-        "|" + st.qi + "|" + (st.hold || "-") + "|" + st.piece + "|" + (st.canHold ? 1 : 0);
+      /* 便宜的状态指纹：对盘面逐格做 FNV-1a（400 格），比拼 400 字符串快好几倍；
+         再混合队列/持有/当前块/能否换牌。碰撞概率极低（2^32 空间 + 这里只有几万状态）。 */
+      var h = 0x811c9dc5;
+      var bd = st.board;
+      for(var r=0;r<TOT;r++){
+        var row = bd[r];
+        for(var c=0;c<COLS;c++){
+          var v = row[c];
+          h ^= v ? ((v === "G" ? 71 : (v.charCodeAt ? v.charCodeAt(0) : 65)) + 1) : 0;
+          h = (h * 0x01000193) >>> 0;
+        }
+      }
+      var extra = (st.qi | 0) + "|" + (st.hold || "-") + "|" + st.piece + "|" + (st.canHold ? 1 : 0);
+      for(var i=0;i<extra.length;i++){ h ^= extra.charCodeAt(i); h = (h * 0x01000193) >>> 0; }
+      return h >>> 0;
     }
     function addState(list, st){
       if(st.topout) return false;
-      if(countHoles(st.board) === 0){ st.solved = true; return true; }
+      var h = (st.holes !== undefined) ? st.holes : countHoles(st.board);
+      if(h === 0){ st.solved = true; return true; }
       list.push(st);
       return false;
     }
@@ -17834,6 +18166,9 @@ window.addEventListener("resize", layout);
       var next = [], seen = {};
       for(var fi=0; fi<frontier.length && !solved; fi++){
         var st = frontier[fi];
+        if(expands >= maxExpands){ hitBudget = true; break; }
+        if(performance.now() - t0 > hardTimeLimit){ hitBudget = true; break; }
+        expands++;
         var variants = [];
         /* 直接使用当前块 */
         variants.push({ piece: st.piece, hold: st.hold, qi: st.qi, holdUsed: false });
@@ -17847,23 +18182,24 @@ window.addEventListener("resize", layout);
         }
         for(var vi=0; vi<variants.length && !solved; vi++){
           var vr = variants[vi];
-          for(var rot=0; rot<4; rot++){
-            for(var x=0; x<COLS; x++){
-              var y = simpleDropY(st.board, vr.piece, rot, x);
-              if(y < 0) continue;
+          var plist = digPlacementList(st.board, vr.piece, placeModel);
+          for(var pi=0; pi<plist.length; pi++){
+            var rot = plist[pi].rot, x = plist[pi].x, y = plist[pi].y;
+            {
               var step = simpleApply(st.board, vr.piece, rot, x, y);
               if(!step) continue;
               var act = { type: vr.piece, rot: rot, x: x, y: y, lines: step.lines, hold: st.hold || null, holdUsed: !!vr.holdUsed };
-              act.holes = countHoles(step.board);
+              var childHoles = countHoles(step.board);
+              act.holes = childHoles;
               var nq = vr.qi;
               var nextPiece = queue[nq];
               var child = {
                 board: step.board, qi: nq + 1, hold: vr.hold, piece: nextPiece || null,
-                canHold: true, used: st.used + 1, actions: st.actions.concat([act]), topout: !!step.topout
+                canHold: true, used: st.used + 1, actions: st.actions.concat([act]), topout: !!step.topout, holes: childHoles
               };
               if(step.topout) continue;
-              if(countHoles(child.board) === 0){
-                solved = { solved:true, used: child.used, records: child.actions, reason:"", finalBoard: child.board };
+              if(childHoles === 0){
+                solved = { solved:true, used: child.used, records: child.actions, reason:"", finalBoard: child.board, expands: expands };
                 break;
               }
               if(child.used >= maxDepth) continue;
@@ -17875,33 +18211,40 @@ window.addEventListener("resize", layout);
             }
           }
         }
-        if(performance.now() - t0 > timeLimit) break;
       }
       if(solved) break;
       next.sort(function(a,b){ return (a.score|0) - (b.score|0); });
       if(next.length > beamW) next = next.slice(0, beamW);
       frontier = next;
-      if(performance.now() - t0 > timeLimit) break;
+      if(hitBudget) break;
     }
     if(solved) return solved;
-    return { solved:false, used:maxDepth, reason:"search-limit", records:[] };
+    return { solved:false, used:maxDepth, reason: hitBudget ? "search-budget" : "search-limit", records:[], expands:expands, hitBudget:hitBudget };
   }
 
 
   function digBotBestAttemptSync(p, opts){
     /* 先尝试“最少块数”beam 搜索；搜索失败再退回 Backfire 预设（保证 BOT 仍能给出结果）。
-       opts.fast：批量评估时缩短搜索时间，单次“让 BOT 试做”用完整搜索。 */
+       opts.fast：批量评估用更小的确定性预算（结果稳定但可能不是最少）；
+       单次「让 BOT 试做」用完整预算。两者都不是墙钟时间，同参数结果可复现。 */
     var fast = !!(opts && opts.fast);
     var s = null;
-    try{ s = digBotSolveSync(p, { beam: fast ? 160 : 220, maxPieces: fast ? 16 : 18, timeLimit: fast ? 900 : 1800 }); }catch(e){ s = null; }
+    try{
+      s = digBotSolveSync(p, fast
+        ? { beam: 220, maxPieces: 18, maxExpands: 2500, timeLimit: 2500 }
+        : { beam: 220, maxPieces: 20, maxExpands: 12000, timeLimit: 6000 });
+    }catch(e){ s = null; }
     if(s && s.solved && s.used > 0){
       var lines = 0;
       for(var i=0;i<s.records.length;i++) lines += (s.records[i].lines | 0);
-      return { solved:true, used:s.used, records:s.records, reason:"", where:s.used, lines:lines, finalBoard:s.finalBoard, strategy:"挖掘搜索" };
+      return { solved:true, used:s.used, records:s.records, reason:"", where:s.used, lines:lines, finalBoard:s.finalBoard, strategy:"挖掘搜索", expands:s.expands, budgetUsed:fast ? "fast" : "full" };
     }
     try{
       var b = digBotAttemptSync(p);
-      if(b) b.strategy = "Backfire";
+      if(b){
+        b.strategy = "Backfire（回退：挖掘搜索未在预算内解开）";
+        b.searched = s || null;
+      }
       return b;
     }catch(e){ return null; }
   }
@@ -18094,7 +18437,9 @@ window.addEventListener("resize", layout);
       if(viewBtn) viewBtn.classList.toggle("hide", !(DIG.bot && DIG.bot.records && DIG.bot.records.length));
       if(DIG.bot && DIG.bot.records && DIG.bot.records.length) digBotViewOpen(true);
       try{
-        toast(DIG.bot.solved ? ("BOT 搜索解开 · 用块 " + DIG.bot.used) : ("BOT 未解开（" + DIG.bot.reason + "）"), false);
+        toast(DIG.bot.solved
+          ? ("BOT 解开 · 用块 " + DIG.bot.used + (DIG.bot.strategy ? "（" + DIG.bot.strategy + "）" : ""))
+          : ("BOT 未解开（" + (DIG.bot.reason || "?") + (DIG.bot.strategy ? " · " + DIG.bot.strategy : "") + "）"), false);
       }catch(e){}
     }, 0);
   }
