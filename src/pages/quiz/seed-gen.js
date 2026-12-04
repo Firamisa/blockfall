@@ -1,8 +1,10 @@
-/* 种子驱动的做题生成器：随机堆出中期盘面 → BOT 规划 → CC top-K */
+/* 种子驱动的做题生成器：
+   从空场跑 BOT 对局（固定垃圾波）→ 截取中期局面 → BOT 落点 + CC top-K。
+   地形来自真实 BOT 对局，不再是随机堆块。 */
 (function(){
   "use strict";
   var E2C = { I:0, O:1, T:2, L:3, J:4, S:5, Z:6 };
-  var TYPES = ["I","J","L","O","S","T","Z"]; // 引擎顺序
+  var TYPES = ["I","J","L","O","S","T","Z"];
   function rng32(seed){
     var x = (seed >>> 0) || 1;
     return function(){ x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x >>> 0; };
@@ -16,7 +18,7 @@
     }
     return function(){ if(!bag.length) refill(); return bag.shift(); };
   }
-  function emptyBoard(){ var b=[]; for(var r=0;r<40;r++){ b.push(new Array(10).fill(null)); } return b; }
+  function emptyBoard(){ var b=[]; for(var r=0;r<40;r++) b.push(new Array(10).fill(null)); return b; }
   function cellsOf(type,rot,x,y){
     var st = SHAPES[type] && SHAPES[type][rot];
     if(!st) return [];
@@ -31,23 +33,21 @@
     }
     return true;
   }
-  function lockCells(board,type,rot,x,y){
-    var cs = cellsOf(type,rot,x,y);
-    for(var i=0;i<cs.length;i++){ var c=cs[i][0],r=cs[i][1]; if(r>=0&&r<40&&c>=0&&c<10) board[r][c]=type; }
-    return cs;
-  }
-  function clearLines(board){
-    var kept = board.filter(function(row){ return row.some(function(v){ return !v; }); });
-    while(kept.length < 40) kept.unshift(new Array(10).fill(null));
-    return kept;
-  }
-  function hardDrop(board,type,rot,x,y0){
-    var y = y0 == null ? 0 : y0;
+  function dropY(board,type,rot,x,y0){
+    var y=(y0==null?0:y0);
     while(fits(board,type,rot,x,y+1)) y++;
-    var cells = lockCells(board,type,rot,x,y);
-    var nb = clearLines(board);
-    board.length = 0; for(var i=0;i<nb.length;i++) board.push(nb[i]);
-    return { x:x, y:y, rot:rot, cells:cells };
+    return y;
+  }
+  function place(board,type,rot,x,y){
+    var cs=cellsOf(type,rot,x,y), lines=[];
+    for(var i=0;i<cs.length;i++){ var c=cs[i][0],r=cs[i][1]; if(r>=0&&r<40&&c>=0&&c<10) board[r][c]=type; }
+    for(var r=0;r<40;r++){ var full=true; for(var c=0;c<10;c++) if(!board[r][c]){ full=false; break; } if(full) lines.push(r); }
+    if(lines.length){
+      var kept=board.filter(function(row,i){ return lines.indexOf(i)<0; });
+      while(kept.length<40) kept.unshift(new Array(10).fill(null));
+      board.length=0; for(var j=0;j<kept.length;j++) board.push(kept[j]);
+    }
+    return lines.length;
   }
   function boardStats(board){
     var holes=0,maxH=0;
@@ -61,139 +61,134 @@
     }
     return {holes:holes,maxH:maxH};
   }
-  function boardChars(board){ return board.map(function(row){ return row.map(function(v){ return v || null; }); }); }
-  function dropY(board,type,rot,x){
-    var y=-2;
-    while(fits(board,type,rot,x,y+1)) y++;
-    return y;
-  }
-  function growBoard(seed, target){
-    var rnd=rng32(seed ^ 0x9e3779b9);
-    var bag=makeBag(rnd), board=emptyBoard();
-    for(var i=0;i<target;i++){
-      var type=bag();
-      var cands=[];
-      for(var rot=0;rot<4;rot++){
-        for(var x=-2;x<10;x++){
-          if(!fits(board,type,rot,x,-2)) continue;
-          var y=dropY(board,type,rot,x);
-          /* y 是最终锚点行；越大越低。只接受不会完全落在可见区外的落点。 */
-          var cs=cellsOf(type,rot,x,y);
-          var top=Math.min.apply(null, cs.map(function(p){return p[1];}));
-          if(top>=0) cands.push({rot:rot,x:x,y:y});
-        }
-      }
-      if(!cands.length) return null;
-      cands.sort(function(a,b){ return b.y-a.y; });
-      /* 取相对较低的一组里随机，形成堆叠但不总是同一列 */
-      var lim=Math.min(cands.length, 6);
-      var pick=cands[(rnd()%lim)|0];
-      hardDrop(board,type,pick.rot,pick.x,pick.y);
+  function boardChars(board){ return board.map(function(row){ return row.map(function(v){ return v||null; }); }); }
+  function spawn(type){ return { type:type, rot:0, x:type==="O"?4:3, y:20 }; }
+  function executePlan(board, curType, hold0, queue, plan){
+    var cur=spawn(curType), hold=hold0, canHold=true, result=null;
+    function doHard(){
+      var y=dropY(board,cur.type,cur.rot,cur.x,cur.y);
+      var cells=cellsOf(cur.type,cur.rot,cur.x,y);
+      var lines=place(board,cur.type,cur.rot,cur.x,y);
+      result={ type:cur.type, rot:cur.rot, x:cur.x, y:y, cells:cells, lines:lines };
+      return true;
     }
-    var st=boardStats(board);
-    if(st.maxH<4 || st.maxH>12) return null;
-    return board;
-  }
-  function nextBagPieces(seed, n){
-    var rnd=rng32(seed ^ 0x1234567);
-    var bag=makeBag(rnd), out=[];
-    for(var i=0;i<n;i++) out.push(bag());
-    return out;
-  }
-  function simBot(state){
-    var plan=null;
-    try{ plan = (typeof aiASimplePlan === "function") ? aiASimplePlan(state) : ["hard"]; }catch(e){ plan=["hard"]; }
-    if(!plan || !plan.length) plan=["hard"];
-    var board=state.board.map(function(row){ return row.slice(); });
-    var cur={ type: state.cur.type, rot: 0, x: state.cur.type === "O" ? 4 : 3, y: 20 };
-    var hold=state.hold || null, q=state.next.slice();
-    function spawn(t){ cur = { type:t, rot:0, x:t==="O"?4:3, y:20 }; }
-    for(var i=0;i<plan.length && i<200;i++){
+    for(var i=0;i<plan.length && i<300;i++){
       var a=plan[i];
       if(a==="hold"){
-        if(hold==null){ hold=cur.type; spawn(q.shift() || "T"); }
-        else { var t=cur.type; spawn(hold); hold=t; }
+        if(!canHold) continue;
+        if(hold==null){ hold=cur.type; cur=spawn(queue.shift()||"T"); }
+        else { var t=cur.type; cur=spawn(hold); hold=t; }
+        canHold=false;
       } else if(a==="left" || a==="right"){
-        var dx = a==="left" ? -1 : 1;
-        if(fits(board,cur.type,cur.rot,cur.x+dx,cur.y)) cur.x += dx;
+        var dx=a==="left"?-1:1;
+        if(fits(board,cur.type,cur.rot,cur.x+dx,cur.y)) cur.x+=dx;
       } else if(a==="soft"){
         if(fits(board,cur.type,cur.rot,cur.x,cur.y+1)) cur.y++;
       } else if(a==="cw" || a==="ccw"){
         if(cur.type!=="O"){
-          var from=cur.rot, to=(from + (a==="cw"?1:3))%4;
-          var table=null;
-          try{ table = (typeof kickTable === "function") ? kickTable(cur.type)[String(from)+String(to)] : null; }catch(e){ table=null; }
+          var from=cur.rot, to=(from+(a==="cw"?1:3))%4, table=null;
+          try{ table=(typeof kickTable==="function")?kickTable(cur.type)[String(from)+String(to)]:null; }catch(e){}
           if(!table) table=[[0,0]];
           for(var k=0;k<table.length;k++){
             var kk=table[k];
-            if(fits(board,cur.type,to,cur.x+kk[0],cur.y+kk[1])){
-              cur.rot=to; cur.x+=kk[0]; cur.y+=kk[1]; break;
-            }
+            if(fits(board,cur.type,to,cur.x+kk[0],cur.y+kk[1])){ cur.rot=to; cur.x+=kk[0]; cur.y+=kk[1]; break; }
           }
         }
       } else if(a==="hard"){
-        var y=cur.y; while(fits(board,cur.type,cur.rot,cur.x,y+1)) y++;
-        var cells=cellsOf(cur.type,cur.rot,cur.x,y);
-        return { type:cur.type, rot:cur.rot, x:cur.x, y:y, cells:cells, plan:plan.slice() };
+        doHard(); break;
       }
     }
-    var y2=cur.y; while(fits(board,cur.type,cur.rot,cur.x,y2+1)) y2++;
-    return { type:cur.type, rot:cur.rot, x:cur.x, y:y2, cells:cellsOf(cur.type,cur.rot,cur.x,y2), plan:plan.slice() };
+    if(!result) doHard();
+    return { placement:result, hold:hold, queue:queue, canHold:canHold };
   }
-  function key(cells){ return cells.map(function(p){ return p[0]+","+p[1]; }).sort().join(";"); }
+  function addGarbage(board, lines, rnd, stats){
+    var hole=(rnd()%10)|0;
+    for(var i=0;i<lines;i++){
+      var top=board.shift();
+      if(top && top.some(function(v){return v;})) stats.topout=true;
+      var row=new Array(10).fill(null);
+      for(var c=0;c<10;c++) if(c!==hole) row[c]="G";
+      board.push(row);
+    }
+    stats.rises=(stats.rises||0)+1;
+    return board;
+  }
+  function key(cells){ return cells.map(function(p){return p[0]+","+p[1];}).sort().join(";"); }
   function ccCells(c){
-    var type = window.CCTopK.TYPES[c.piece];
-    try{ return occupied(type, c.rotation, c.x, 39 - c.y); }catch(e){ return []; }
+    var type=window.CCTopK.TYPES[c.piece];
+    try{ return occupied(type,c.rotation,c.x,39-c.y); }catch(e){ return []; }
+  }
+  function playGame(seed, out, want, dbg){
+    var rnd=rng32(seed ^ 0x9e3779b9), bag=makeBag(rnd);
+    var board=emptyBoard(), hold=null, queue=[], pieces=0, pending=0, nextWave=10;
+    for(var i=0;i<8;i++) queue.push(bag());
+    while(pieces<120 && out.length<want){
+      var curType=queue.shift(); queue.push(bag());
+      var st=boardStats(board);
+      var cand = pieces>=10 && pieces<=85 && st.maxH>=4 && st.maxH<=13 && (rnd()%100)<42;
+      var q=null;
+      if(cand){
+        q={
+          seed:seed, step:out.length+1, pieces:pieces,
+          cur:spawn(curType), hold:hold, next:queue.slice(0,5), canHold:true,
+          beforeChars:boardChars(board), stats:st,
+        };
+      }
+      var state={
+        board:boardChars(board), cur:spawn(curType), hold:hold, next:queue.slice(),
+        pieces:pieces, canHold:true, garbage:0, garbageOpp:0,
+        garbageWaves:[], garbageOppWaves:[], lines:0, b2b:false, combo:0,
+        quads:0, quadsOpp:0, backfire:false, vs:true,
+      };
+      var plan=null;
+      try{ plan=aiASimplePlan(state); }catch(e){ plan=null; }
+      if(!plan || !plan.length) plan=["hard"];
+      var cc=null;
+      if(q){
+        try{
+          cc=window.CCTopK.query(state,24).map(function(c){
+            return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
+          });
+        }catch(e){ cc=null; dbg.ccErr++; }
+      }
+      var res;
+      try{ res=executePlan(board,curType,hold,queue,plan); }catch(e){ dbg.planErr++; break; }
+      hold=res.hold;
+      if(!res.placement || !res.placement.cells || !res.placement.cells.length){ dbg.dead++; break; }
+      if(res.placement.cells.some(function(p){ return p[1]<0; })){ dbg.dead++; break; }
+      if(q && cc && cc.length>=6){
+        var botKey=key(res.placement.cells), botRank=-1;
+        for(var k=0;k<cc.length;k++) if(key(cc[k].cells)===botKey){ botRank=k; break; }
+        q.bot={ type:res.placement.type, rot:res.placement.rot, x:res.placement.x, y:res.placement.y,
+          cells:res.placement.cells, plan:plan.slice(), rank:botRank };
+        q.cc=cc;
+        out.push(q); dbg.ok++;
+      }
+      pieces++;
+      if(pieces>=nextWave){ pending+=4; nextWave+=12; }
+      if(pending>0 && res.placement.lines===0){
+        addGarbage(board,pending,rnd,dbg); pending=0;
+        if(dbg.topout) break;
+      } else if(res.placement.lines>0){
+        pending=0;
+      }
+      if(boardStats(board).maxH>=20) break;
+    }
   }
   async function generate(seed, count){
-    seed = (seed >>> 0) || 1;
+    seed=(seed>>>0)||1;
     await window.CCTopK.init();
-    count = Math.max(1, Math.min(count || 10, 20));
-    var out=[];
-    var attempts=0;
-    var dbg={attempts:0,boardNull:0,statsBad:0,botThrow:0,ccShort:0,botNoCells:0,ok:0};
-    while(out.length<count && attempts<count*40){
-      attempts++; dbg.attempts++;
-      var qs = (seed + attempts * 7919) >>> 0;
-      var target = 14 + (rng32(qs ^ 0x51ed270b)() % 30);
-      var board = growBoard(qs, target);
-      if(!board){ dbg.boardNull++; continue; }
-      var st = boardStats(board);
-      if(st.maxH < 4 || st.maxH > 12){ dbg.statsBad++; continue; }
-      var pieces = nextBagPieces(qs, 10);
-      var cur = pieces[0], hold = (attempts % 3 === 0) ? pieces[1] : null;
-      var next = pieces.slice(hold ? 2 : 1, (hold ? 2 : 1) + 5);
-      var q = {
-        seed: seed, step: out.length + 1, pieces: target,
-        cur: { type: cur, rot: 0, x: cur === "O" ? 4 : 3, y: 20 },
-        hold: hold, next: next, canHold: true, beforeChars: boardChars(board), stats: st,
-      };
-      var state = {
-        board: q.beforeChars, cur: q.cur, hold: hold, next: next.slice(),
-        pieces: target, canHold: true, garbage: 0, garbageOpp: 0,
-        garbageWaves: [], garbageOppWaves: [], lines: 0, b2b: false, combo: 0,
-        quads: 0, quadsOpp: 0, backfire: false, vs: true,
-      };
-      var bot;
-      try{ bot = simBot(state); }catch(e){ dbg.botThrow++; continue; }
-      if(!bot.cells || !bot.cells.length){ dbg.botNoCells++; continue; }
-      var cc;
-      try{
-        cc = window.CCTopK.query(state, 24).map(function(c){
-          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
-        });
-      }catch(e){ dbg.ccShort++; continue; }
-      if(!cc || cc.length < 6){ dbg.ccShort++; continue; }
-      var botKey = key(bot.cells);
-      var botRank = -1;
-      for(var i=0;i<cc.length;i++) if(key(cc[i].cells)===botKey){ botRank=i; break; }
-      q.bot = { type:bot.type, rot:bot.rot, x:bot.x, y:bot.y, cells:bot.cells, plan:bot.plan, rank:botRank };
-      q.cc = cc;
-      out.push(q); dbg.ok++;
+    count=Math.max(1,Math.min(count||10,20));
+    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0};
+    var all=[];
+    for(var g=0; g<8 && all.length<count; g++){
+      dbg.games++;
+      playGame((seed + g*104729)>>>0, all, count, dbg);
     }
-    window.QuizSeedGen._debug = dbg;
-    if(!out.length) throw new Error("种子生成失败 " + JSON.stringify(dbg));
-    return out;
+    if(all.length<count) all=all.slice(0,count);
+    if(!all.length) throw new Error("种子生成失败 " + JSON.stringify(dbg));
+    window.QuizSeedGen._debug=dbg;
+    return all;
   }
-  window.QuizSeedGen = { generate: generate, boardChars: boardChars };
+  window.QuizSeedGen={ generate:generate, boardChars:boardChars };
 })();
