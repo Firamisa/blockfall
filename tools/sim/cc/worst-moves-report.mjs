@@ -14,7 +14,8 @@ function boardStats(bd){
   for(let c=0;c<10;c++){
     let seen=false, h=0;
     for(let r=0;r<40;r++){
-      if(bd[r][c]){ if(!seen){ seen=true; h=40-r; } }
+      const filled = bd[r][c] && bd[r][c] !== ".";
+      if(filled){ if(!seen){ seen=true; h=40-r; } }
       else if(seen) holes++;
     }
     if(h>maxH) maxH=h;
@@ -72,16 +73,11 @@ for(const r of records){
   r.rankEff = r.rank<0 ? 1000 : r.rank;
   r.damage = Math.max(0,r.holesAfter-r.holesBefore)*2 + Math.max(0,r.maxHAfter-r.maxHBefore);
 }
-const usable=records.filter(r=>!r.deadAfter && r.maxHAfter<30);
-const pool=usable.length>=10?usable:records.filter(r=>!r.deadAfter);
-pool.sort((a,b)=> b.rankEff-a.rankEff || b.maxHAfter-a.maxHAfter || b.holesAfter-a.holesAfter || b.damage-a.damage || b.pieces-a.pieces);
+records.sort((a,b)=> b.rankEff-a.rankEff || b.maxHAfter-a.maxHAfter || b.holesAfter-a.holesAfter || b.damage-a.damage || b.pieces-a.pieces);
 const N=Math.max(1,Math.ceil(records.length*0.1));
-let worst=pool.slice(0,N);
-if(worst.length<N){
-  const seen=new Set(worst.map(r=>r.step));
-  for(const r of records){ if(worst.length>=N) break; if(!seen.has(r.step)){ worst.push(r); seen.add(r.step); } }
-}
-const out={seed, steps:records.length, selected:N, top1valid:records.filter(r=>r.top1ok).length, worst};
+/* 10%~20% 区间：跳过最极端的 top10%，取下一段 10% */
+const worst=records.slice(N, Math.min(records.length, N*2));
+const out={seed, steps:records.length, selected:worst.length, bandStart:N, bandEnd:Math.min(records.length,N*2), top1valid:records.filter(r=>r.top1ok).length, worst};
 fs.writeFileSync("docs/cc-worst-moves-20261204.json",JSON.stringify(out,null,1));
 /* HTML report */
 const esc = t => String(t).replace(/[&<>"]/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[m]));
@@ -108,7 +104,7 @@ let html='<!doctype html><html><head><meta charset="utf-8"><title>CC top-K worst
 +'.row{display:flex}.cell{width:20px;height:20px;margin:1px;background:#1a2444;display:flex;align-items:center;justify-content:center;font-size:10px;color:#aeb9e8;border-radius:2px}'
 +'.cell.bot{background:#ffb02e;color:#211400;font-weight:700}.cell.cc1{outline:2px solid #37d0ff;color:#37d0ff}'
 +'table{border-collapse:collapse}td,th{border:1px solid #2b3560;padding:3px 6px;text-align:left}.bad{color:#ff6b6b}code{color:#a7f3d0}'
-+'</style></head><body><h1>BOT 落点 · CC 优先级最差样本（前 10%）</h1>'
++'</style></head><body><h1>BOT 落点 · CC 优先级最差 10%～20% 区间</h1>'
 +'<p>seed='+seed+' · 步数='+records.length+' · top1 校验='+records.filter(r=>r.top1ok).length+'/'+records.length
 +' · BOT 落在 CC top64 之外：'+records.filter(r=>r.rank<0).length+' 步</p>'
 +'<p>橙色=BOT 落点，蓝框=CC top1 落点；坐标 x=列, y=行（引擎底行 39）。</p>';
@@ -125,4 +121,4 @@ worst.forEach((r,i)=>{
 });
 html+='</body></html>';
 fs.writeFileSync("docs/cc-worst-moves-20261204.html",html);
-console.log(JSON.stringify({steps:records.length,outside:records.filter(r=>r.rank<0).length,inside:records.filter(r=>r.rank>=0).length,selected:N,top1valid:out.top1valid,list:worst.map(r=>({step:r.step,pieces:r.pieces,type:r.type,rank:r.rank,maxH:r.maxHAfter,holes:r.holesAfter,current:r.current,plan:r.plan}))},null,1));
+console.log(JSON.stringify({steps:records.length,outside:records.filter(r=>r.rank<0).length,inside:records.filter(r=>r.rank>=0).length,selected:out.selected,band:[out.bandStart,out.bandEnd],top1valid:out.top1valid,list:worst.map(r=>({step:r.step,pieces:r.pieces,type:r.type,rank:r.rank,maxH:r.maxHAfter,holes:r.holesAfter,current:r.current,plan:r.plan}))},null,1));
