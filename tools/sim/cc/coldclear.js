@@ -158,6 +158,7 @@ const SIZE = Object.freeze({
   placement: 32, // CCPlanPlacement
   board: 400,
   u32: 4,
+  rootCandidate: 24, // TOPK PATCH: CCRootCandidate (repr(C))
 });
 const PLAN_CAPACITY = 64; // max placements read back from one move
 const MAX_QUEUE = 64;     // max pieces passed to cc_launch_with_board_async
@@ -174,6 +175,9 @@ const OFF = Object.freeze({
   planPiece: 0, planTspin: 4, planExpectedX: 8, planExpectedY: 12, planClearedLines: 16,
   // CCWeights trailing bools
   weightsUseBag: 176, weightsTimedJeopardy: 177, weightsStackPcDamage: 178,
+  // CCRootCandidate (TOPK PATCH)
+  rootPiece: 0, rootRotation: 1, rootX: 4, rootY: 8, rootHold: 12,
+  rootOriginalRank: 16, rootLines: 20, rootTspin: 21,
 });
 
 /** i32 field index -> name for CCWeights. */
@@ -658,22 +662,75 @@ export class ColdClearBot {
    * Requests a move and runs Cold Clear's search synchronously.
    * Returns a plan object, or null when the engine is waiting for more pieces.
    */
-  plan() {
+  /** Runs the synchronous search without consuming the best move. */
+  requestNextMove() {
     this._assertAlive();
-    if (!this.bot) throw new Error('ColdClearBot.plan(): call update(state) first');
+    if (!this.bot) throw new Error('ColdClearBot.requestNextMove(): call update(state) first');
+    this.cc.fns.cc_request_next_move(this.bot, this.options.incoming >>> 0);
+  }
 
+  /** TOPK PATCH: reads the root candidate list (must be called after requestNextMove, before pollPlan). */
+  rootCandidates(max = 6) {
+    this._assertAlive();
+    if (!this.bot) throw new Error('ColdClearBot.rootCandidates(): call update(state) first');
     const cc = this.cc;
-    const t0 = now();
-    cc.fns.cc_request_next_move(this.bot, this.options.incoming >>> 0);
+    const fn = cc.fns.cc_get_root_candidates;
+    if (typeof fn !== 'function') throw new Error('coldclear.wasm has no cc_get_root_candidates export (use the topk build)');
+    const n = Math.max(0, Math.min(max | 0, 64));
+    const bytes = SIZE.rootCandidate * n;
+    const ptr = cc.alloc(bytes);
+    try {
+      const count = fn(this.bot, ptr, n) >>> 0;
+      const dv = cc.dv();
+      const out = [];
+      for (let i = 0; i < count; i++) {
+        const base = ptr + i * SIZE.rootCandidate;
+        out.push({
+          piece: dv.getUint8(base + OFF.rootPiece),
+          rotation: dv.getUint8(base + OFF.rootRotation),
+          x: dv.getInt32(base + OFF.rootX, true),
+          y: dv.getInt32(base + OFF.rootY, true),
+          hold: dv.getUint8(base + OFF.rootHold) !== 0,
+          rank: dv.getUint32(base + OFF.rootOriginalRank, true),
+          linesCleared: dv.getUint8(base + OFF.rootLines),
+          tspin: dv.getUint8(base + OFF.rootTspin),
+        });
+      }
+      return out;
+    } finally {
+      cc.free(ptr, bytes);
+    }
+  }
+
+  /** Reads the move after requestNextMove(); does not run the search again. */
+  pollPlan() {
+    this._assertAlive();
+    if (!this.bot) throw new Error('ColdClearBot.pollPlan(): call update(state) first');
+    const cc = this.cc;
     cc.writeU32(this.planLenPtr, PLAN_CAPACITY);
     const status = cc.fns.cc_poll_next_move(this.bot, this.movePtr, this.planPtr, this.planLenPtr);
-    const t1 = now();
-    this.elapsedMs = t1 - t0;
-
     if (status === POLL_STATUS.WAITING) { this.status = 'waiting'; return null; }
     if (status === POLL_STATUS.DEAD) { this.status = 'dead'; return null; }
     this.status = 'ok';
-    const plan = this._readPlan();
+    return this._readPlan();
+  }
+
+  plan() {
+    this._assertAlive();
+    if (!this.bot) throw new Error('ColdClearBot.plan(): call update(state) first');
+    const cc = this.cc;
+    const t0 = now();
+    this.requestNextMove();
+    /* TOPK PATCH: capture candidates before poll (poll plays and advances the root).
+       Old wasm has no export → behave exactly as before. */
+    let candidates = null;
+    if (typeof cc.fns.cc_get_root_candidates === 'function') {
+      try { candidates = this.rootCandidates(6); } catch (e) { candidates = null; }
+    }
+    const plan = this.pollPlan();
+    this.elapsedMs = now() - t0;
+    if (!plan) return null;
+    if (candidates) plan.candidates = candidates;
     plan.ms = this.elapsedMs;
     plan.status = 'ok';
     return plan;

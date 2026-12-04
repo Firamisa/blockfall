@@ -1,0 +1,182 @@
+
+diff --git a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/lib.rs b/_debug/cc-topk-build/cold-clear-src/bot/src/lib.rs
+index 5bbe4a4..7a9f63d 100644
+--- a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/lib.rs
++++ b/_debug/cc-topk-build/cold-clear-src/bot/src/lib.rs
+@@ -89,5 +89,32 @@ impl Default for Options {
+     }
+ }
+ 
++/* TOPK PATCH: root candidate snapshot exposed through the C API.
++   Fields are plain primitives so the C API does not depend on evaluator internals. */
++#[derive(Copy, Clone, Debug)]
++pub struct RootCandidate {
++    pub piece: u8,
++    pub rotation: u8,
++    pub x: i32,
++    pub y: i32,
++    pub hold: bool,
++    pub original_rank: u32,
++    pub lines_cleared: u8,
++    pub tspin: u8,
++}
++pub fn piece_index(piece: Piece) -> u8 {
++    match piece {
++        Piece::I => 0, Piece::O => 1, Piece::T => 2,
++        Piece::L => 3, Piece::J => 4, Piece::S => 5, Piece::Z => 6,
++    }
++}
++pub fn rotation_index(rot: RotationState) -> u8 {
++    // Engine rotation: 0=N, 1=E, 2=S, 3=W. Cold Clear enum order is N,S,E,W.
++    match rot {
++        RotationState::North => 0, RotationState::East => 1,
++        RotationState::South => 2, RotationState::West => 3,
++    }
++}
++
+ use serde_big_array::big_array;
+ big_array!( BigArray; 40, );
+diff --git a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/modes/normal.rs b/_debug/cc-topk-build/cold-clear-src/bot/src/modes/normal.rs
+index a858b0d..1bf3c88 100644
+--- a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/modes/normal.rs
++++ b/_debug/cc-topk-build/cold-clear-src/bot/src/modes/normal.rs
+@@ -4,7 +4,7 @@ use opening_book::Book;
+ use serde::{Deserialize, Serialize};
+ 
+ // use crate::tree::{ ChildData, TreeState, NodeId };
+-use crate::dag::{ChildData, DagState, NodeId};
++use crate::dag::{ChildData, DagState, MoveCandidate, NodeId};
+ use crate::evaluation::Evaluator;
+ use crate::Options;
+ 
+@@ -77,6 +77,11 @@ impl<E: Evaluator> BotState<E> {
+         self.tree.is_dead()
+     }
+ 
++    /* TOPK PATCH: snapshot the current root children with their original search ranks. */
++    pub fn root_candidates(&self) -> Vec<MoveCandidate<E::Value>> {
++        self.tree.get_next_candidates()
++    }
++
+     /// Adds a new piece to the queue.
+     pub fn add_next_piece(&mut self, piece: Piece) {
+         self.tree.add_next_piece(piece);
+diff --git a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/modes/mod.rs b/_debug/cc-topk-build/cold-clear-src/bot/src/modes/mod.rs
+index 15095d3..f62c760 100644
+--- a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/modes/mod.rs
++++ b/_debug/cc-topk-build/cold-clear-src/bot/src/modes/mod.rs
+@@ -4,7 +4,7 @@ use opening_book::Book;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::evaluation::Evaluator;
+-use crate::{BotMsg, Info, Move, Options};
++use crate::{BotMsg, Info, Move, Options, RootCandidate};
+ 
+ pub mod normal;
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -215,6 +215,27 @@ impl<'a, E: Evaluator> ModeSwitchedBot<'a, E> {
+             false
+         }
+     }
++
++    /* TOPK PATCH: flatten root candidates for the C API. */
++    pub fn root_candidates(&self) -> Vec<RootCandidate> {
++        match &self.mode {
++            Mode::Normal(bot) => bot.root_candidates().into_iter().map(|c| RootCandidate {
++                piece: crate::piece_index(c.mv.kind.0),
++                rotation: crate::rotation_index(c.mv.kind.1),
++                x: c.mv.x,
++                y: c.mv.y,
++                hold: c.hold,
++                original_rank: c.original_rank,
++                lines_cleared: c.lock.cleared_lines.len() as u8,
++                tspin: match c.mv.tspin {
++                    TspinStatus::None => 0,
++                    TspinStatus::Mini => 1,
++                    TspinStatus::Full => 2,
++                },
++            }).collect(),
++            _ => vec![],
++        }
++    }
+ }
+ 
+ impl Task {
+diff --git a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/sync.rs b/_debug/cc-topk-build/cold-clear-src/bot/src/sync.rs
+index cc5f903..93bcbc4 100644
+--- a/_debug/cc-src-probe/_stage/cc/cold-clear-src/bot/src/sync.rs
++++ b/_debug/cc-topk-build/cold-clear-src/bot/src/sync.rs
+@@ -130,6 +130,14 @@ impl Interface {
+         }
+     }
+ 
++    /* TOPK PATCH: snapshot root candidates before the best move is consumed by poll/play. */
++    pub fn root_candidates(&self) -> Vec<crate::RootCandidate> {
++        match &self.bot {
++            Some(bot) => bot.root_candidates(),
++            None => vec![],
++        }
++    }
++
+     /// Adds a new piece to the end of the queue.
+     pub fn add_next_piece(&mut self, piece: Piece) {
+         self.board.add_next_piece(piece);
+diff --git a/_debug/cc-src-probe/_stage/cc/cold-clear-src/c-api/src/lib.rs b/_debug/cc-topk-build/cold-clear-src/c-api/src/lib.rs
+index 3fb7044..b428948 100644
+--- a/_debug/cc-src-probe/_stage/cc/cold-clear-src/c-api/src/lib.rs
++++ b/_debug/cc-topk-build/cold-clear-src/c-api/src/lib.rs
+@@ -14,6 +14,19 @@ type CCAsyncBot = cold_clear::Interface;
+ 
+ type CCBook = cold_clear::Book;
+ 
++/* TOPK PATCH: plain-C struct for one root candidate. */
++#[repr(C)]
++pub struct CCRootCandidate {
++    pub piece: u8,
++    pub rotation: u8,
++    pub x: i32,
++    pub y: i32,
++    pub hold: u8,
++    pub original_rank: u32,
++    pub lines_cleared: u8,
++    pub tspin: u8,
++}
++
+ macro_rules! cenum {
+     (@match $v:ident $name:ident $($item:ident => $to:expr),*) => {
+         #[allow(unreachable_patterns)]
+@@ -348,6 +361,34 @@ extern "C" fn cc_request_next_move(bot: &mut CCAsyncBot, incoming: u32) {
+     bot.suggest_next_move(incoming);
+ }
+ 
++/* TOPK PATCH: must be called after cc_request_next_move and before cc_poll_next_move
++   (poll plays the best move and advances the root). */
++#[no_mangle]
++pub extern "C" fn cc_get_root_candidates(
++    bot: &mut CCAsyncBot,
++    out: *mut CCRootCandidate,
++    max: u32,
++) -> u32 {
++    if out.is_null() || max == 0 { return 0; }
++    let candidates = bot.root_candidates();
++    let n = candidates.len().min(max as usize);
++    for (i, c) in candidates.into_iter().take(n).enumerate() {
++        unsafe {
++            *out.add(i) = CCRootCandidate {
++                piece: c.piece,
++                rotation: c.rotation,
++                x: c.x,
++                y: c.y,
++                hold: if c.hold { 1 } else { 0 },
++                original_rank: c.original_rank,
++                lines_cleared: c.lines_cleared,
++                tspin: c.tspin,
++            };
++        }
++    }
++    n as u32
++}
++
+ fn convert_plan_placement(
+     (falling_piece, lock_result): &(FallingPiece, LockResult),
+ ) -> CCPlanPlacement {
