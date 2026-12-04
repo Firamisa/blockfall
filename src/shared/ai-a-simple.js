@@ -48,7 +48,8 @@
   var W_FILL = 12;        /* 底部 4 行（除井列）每填 1 格 */
   var W_OCC_WELL = 2600;  /* 非四消地占用井列 */
   var W_BREAK_B2B = 320;  /* 消 1~3 行（断 B2B）额外罚分 */
-  var W_TS_SINGLE = 400;  /* T-Spin Single/Mini 额外罚分：只给 1~2 攻击却容易在井列/洞上方造洞，默认重罚；0=关 */
+  var W_TS_SINGLE_BAD = 400;   /* 会堵洞/占井/增加覆盖的 TSS/Mini 额外罚分 */
+  var W_TS_SINGLE_CLEAN = 0;   /* 干净的 TSS/Mini（不新造洞、不占井、不增加覆盖）不额外罚：TSS 也有不堵洞的解法 */
   var W_DIG_LINE = 60;    /* DIG 模式每消 1 行 */
   var W_GARBAGE_LINE = 160; /* 有垃圾待受时每消 1 行的额外奖励（挖/抵消，按待受量最多 ×3） */
   var W_HOLD_I = 600;     /* 井深不够时把 I 存进 HOLD */

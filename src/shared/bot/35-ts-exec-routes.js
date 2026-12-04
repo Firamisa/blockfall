@@ -282,6 +282,19 @@ function botHasTSpinPocket(board){
   }
   return false;
 }
+/* TSS/Mini 过滤：TSS 也有不堵洞的解法，不能直接排除；
+   只拒绝「占井列 / 新造洞 / 增加已有洞的覆盖」的 TSS/Mini。TSD+ 全部放行。 */
+function botTSpinCandidateOK(board, sim, rot, x, y){
+  if(!sim) return false;
+  if((sim.lines | 0) >= 2) return true;
+  if(!BOT_TS_SINGLE_CLEAN) return false;
+  if(botProtectWell && botWellW === 1 && botUsesWell("T", rot, x, y)) return false;
+  try{
+    const h0 = botHoleState(board);
+    const h1 = botHoleState(sim.grid);
+    return (h1.holes <= h0.holes) && (h1.coverSum <= h0.coverSum);
+  }catch(e){ return false; }
+}
 function botTSpinOptions(board, cur){
   if(!cur || cur.type !== "T") return [];
   if(!botHasTSpinPocket(board)) return [];
@@ -334,12 +347,13 @@ function botTSpinOptions(board, cur){
           if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
           // 地形分用同一套评估（含深/ 起伏），攻击权重放低一档：
           // 这样「朝左还是朝右」两种单T-Spin 会按留下的地形来挑，而不是只看攻击数
-          let sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0);
+          let sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) -
+                   ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0);
           if(lifted.dead) sc -= 200;
           if(botGarbage > 0) sc += botGarbage * 2;   // 有攻击在路上：先把攻击条吃掉更
           /* 井列保护：单列井期间 T 不许碰井列（BOT_TS_WELL_OK=1 TSD/TST 例外*/
           if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, fx, fy)) continue;
-          if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
+          if(!botTSpinCandidateOK(board, sim, rot, fx, fy)) continue;
           cands.push({ preRot: preRot, px: px, py: py, dir: dir, rot: rot, x: fx, y: fy, ki: i, atk: atk,
             score: sc, sim: sim, mini: mini });
         }
@@ -390,8 +404,9 @@ function botTSpinOptions(board, cur){
               const lifted = botLiftWithGarbage(sim.grid, botGarbage);
               if(botSpawnRoom(lifted.board, botSpawnProbe) <= 0) continue;
               if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rotB, bx, by)) continue;
-              const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1;   // 多转一步，略降优先
-              if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
+              const sc = sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) - 1 -
+                         ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0);   // 多转一步，略降优先
+              if(!botTSpinCandidateOK(board, sim, rotB, bx, by)) continue;
               cands.push({ preRot: preRot, px: px, py: py, dir: dir1, dir2: dir2, rot: rotB, x: bx, y: by,
                            ki: ib, atk: atk, score: sc, sim: sim, mini: mini, twoStep: true });
             }
@@ -418,9 +433,10 @@ function botTSpinOptions(board, cur){
       const atk = attackLines(sim.lines, { spin:true, mini:mini }, false, false);
       if(atk < 1) continue;
       if(botProtectWell && botWellW === 1 && !(BOT_TS_WELL_OK && atk >= 4) && botUsesWell("T", rot, x, y)) continue;   // 同上
-      if((sim.lines | 0) < BOT_TS_MIN_LINES) continue;
+      if(!botTSpinCandidateOK(board, sim, rot, x, y)) continue;
       cands.push({ rot: rot, x: x, y: y, direct: true, atk: atk, mini: mini, sim: sim,
-        score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) });
+        score: sim.score + atk * 10 + (mini ? 0 : 8) + (atk >= 4 ? 10 : 0) -
+               ((sim.lines | 0) === 1 ? BOT_TS_SINGLE_PEN : 0) });
     }
   }
   if(!cands.length) return cands;
