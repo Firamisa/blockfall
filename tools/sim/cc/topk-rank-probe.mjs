@@ -20,10 +20,12 @@ for(const seed of [1,2,3]){
   for(let step=0; step<120 && !dead; step++){
     // 固定波次：第10块后每12块一波4行，直接进 atkQueue（同训练环境）
     while(F.pieces >= nextWave){ F.receiveAttack(4); waves++; nextWave+=12; }
-    const st=F.makeState(null,{sideFlag:"A",vs:true});
+    if(!F.cur && !F.dead) F.spawn();
+  if(!F.cur) break;
+  const st=F.makeState(null,{sideFlag:"A",vs:true});
     const cc=newBot({board:st.board,next:st.next,hold:st.hold,options:{minNodes:2000}});
     cc.requestNextMove();
-    const cands=cc.rootCandidates(6);
+    const cands=cc.rootCandidates(64);
     const plan=cc.pollPlan();
     cc.destroy();
     const top1 = plan ? key(plan.cells.map(([x,y])=>[x,39-y])) : "";
