@@ -36,7 +36,7 @@ for(let step=0; step<120 && !F.dead; step++){
   if(!F.cur && !F.dead) F.spawn();
   if(!F.cur) break;
   const st=F.makeState(null,{sideFlag:"A",vs:true});
-  const bot=newBot({board:st.board,next:st.next,hold:st.hold,options:{minNodes:2000}});
+  const bot=newBot({board:st.board.slice().reverse(),next:st.next,hold:st.hold,options:{minNodes:2000}});
   bot.requestNextMove();
   const cands=bot.rootCandidates(64);
   const plan=bot.pollPlan();
@@ -69,7 +69,7 @@ for(let step=0; step<120 && !F.dead; step++){
 }
 // worst 10%: rank outside/top; then board damage
 for(const r of records){
-  r.rankEff = r.rank<0 ? r.candCount + 1 : r.rank;
+  r.rankEff = r.rank<0 ? 1000 : r.rank;
   r.damage = Math.max(0,r.holesAfter-r.holesBefore)*2 + Math.max(0,r.maxHAfter-r.maxHBefore);
 }
 const usable=records.filter(r=>!r.deadAfter && r.maxHAfter<30);
