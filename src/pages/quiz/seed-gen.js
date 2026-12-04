@@ -114,9 +114,31 @@
     return board;
   }
   function key(cells){ return cells.map(function(p){return p[0]+","+p[1];}).sort().join(";"); }
+  /* CC 候选锚点/旋转偏移与引擎 occupied 不同；沿用 Node 验证过的 BASE_CELLS 映射。 */
+  var CC_BASE = [
+    [[-1,0],[0,0],[1,0],[2,0]],
+    [[0,0],[1,0],[0,1],[1,1]],
+    [[-1,0],[0,0],[1,0],[0,1]],
+    [[-1,0],[0,0],[1,0],[1,1]],
+    [[-1,0],[0,0],[1,0],[-1,1]],
+    [[-1,0],[0,0],[0,1],[1,1]],
+    [[-1,1],[0,1],[0,0],[1,0]]
+  ];
+  var ROTEN = [0,2,1,3];
   function ccCells(c){
-    var type=window.CCTopK.TYPES[c.piece];
-    try{ return occupied(type,c.rotation,c.x,39-c.y); }catch(e){ return []; }
+    try{
+      var base=CC_BASE[c.piece]; if(!base) return [];
+      var e=ROTEN[c.rotation];
+      return base.map(function(p){
+        var x=p[0], y=p[1];
+        var rx, ry;
+        if(e===0){ rx=x; ry=y; }
+        else if(e===1){ rx=-x; ry=-y; }
+        else if(e===2){ rx=y; ry=-x; }
+        else { rx=-y; ry=x; }
+        return [c.x+rx, 39-(c.y+ry)];
+      });
+    }catch(e){ return []; }
   }
   function playGame(seed, out, want, dbg){
     var rnd=rng32(seed ^ 0x9e3779b9), bag=makeBag(rnd);
