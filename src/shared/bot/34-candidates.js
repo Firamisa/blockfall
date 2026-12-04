@@ -18,6 +18,8 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      全枚举时没必要每个候选都算：先按不含 T 槽的地形分排序，只给K 个补算，
      再重排。和「每个都算」相比只是把几乎不可能入选的落点省掉，选择基本不变*/
   const wantTS = botTSpotOn && !noTSpot;
+  /* 多井应急：取消“只从干净落点里挑”的预筛；允许为了消行/降高度先造洞，之后再挖 */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   /* 廉价预筛（不建棋盘、不评分）：
        用「每列第一个实心行」直接算出硬降落点（botDropYFrom）；
        数出这一手会新增几个洞、填掉几个原有的—纯整数运算
@@ -52,7 +54,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
     }
   }
   let pool = pre;
-  if(pre.length > 1){
+  if(pre.length > 1 && !mwRelax){
     const clean = [];
     for(const p of pre) if(p.net <= 0) clean.push(p);
     if(clean.length){
@@ -70,6 +72,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
       pool = pre.slice(0, BOT_PRESIM_K);
     }
   }
+  if(mwRelax && pool.length > BOT_PRESIM_K * 3) pool = pool.slice(0, BOT_PRESIM_K * 3);
   for(const p of pool){
     const sim = botSimulate(board, type, p.rot, p.x, afterType, wantTS ? true : noTSpot, prevHS, p.y);
     if(sim) out.push({ rot: p.rot, x: p.x, y: p.y, sim: sim });
@@ -81,7 +84,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      堆得很高 BOT_NO_ORD_MAXH）时放行自救；只有一个落点都不普通消行时才回退*/
   /* 注意：这*不要**要求 botWellCol >= 0 —开局前几块井列可能还没选出来，
      以前加了这个条件，导致种5 3 块就打了个普通单消（开局禁令根本没生效）*/
-  if(botAOnly && BOT_NO_ORD_HARD && botGoal !== "dig" && out.length > 1 &&
+  if(botAOnly && BOT_NO_ORD_HARD && !mwRelax && botGoal !== "dig" && out.length > 1 &&
      (BOT_NO_ORD_ALLH || stackHeight(board) <= BOT_NO_ORD_MAXH)){
     /* 普通消行禁令的前提是「还有别的干净落点」。两种口径：
        · 默认（严格）：直接砍掉所有 1~3 行消行（旧行为，调参就按这个）；

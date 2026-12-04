@@ -115,6 +115,7 @@ function botPlanActionsInner(state){
   /* 防多井（AI-A）：场上「只I 能填」的深缝 + 当前 口，而手上的 I（当暂存/Next）不够分 
      放弃靠中间的，井只保最外侧那一口：外侧填起来更容易，也不容易被后续块封住*/
   botMultiWell = null;
+  botMultiWellHigh = false;
   botAbandonWells = [];
   if(botAOnly && BOT_ANTI_MULTI_WELL && BOT_WELL){
     const slots = botIOnlySlots(state.board);
@@ -162,6 +163,8 @@ function botPlanActionsInner(state){
         if(mwPick >= 0) botWellCol = mwPick;
         botAbandonWells = slots.filter(function(w){ return w !== botWellCol; });
         botMultiWell = { wells: slots.slice(), iAvail: iAvail, well: botWellCol, abandon: botAbandonWells.slice() };
+        botMultiWellHigh = stackHeight(state.board) >= (BOT_MW_MIN_H | 0);
+        try{ window.__multiWellN = (window.__multiWellN || 0) + 1; }catch(e){}
       }
     }
   }
@@ -410,7 +413,7 @@ function botPlanActionsInner(state){
     botProtectWell = false;
     botPreQuadOn = false;
     botTSlotNext = false; botTSlotCol = -1; botTSlotTarget = null;
-    botAbandonWells = []; botMultiWell = null;
+    botAbandonWells = []; botMultiWell = null; botMultiWellHigh = false;
     botGoal = "well";
     botSpawnProbe = nextType || null;
     const seqC = botSequencePlan(state);

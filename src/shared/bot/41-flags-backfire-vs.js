@@ -399,6 +399,14 @@ let BOT_OPEN_HOLE_W = 50;   // 这一手直接把最高洞cover 削到 0（洞�
 let BOT_WELL_WAIVE_COVER = false; // 最高洞所在的列还矮于中位高度时，填它不算「压洞
 let BOT_VALLEY_W = 6;       // 除井列外，比中位BOT_VALLEY_GAP 行以上的列：每差一行扣多少分（补低处，优先于高处平整）
 let BOT_MULTIWELL_W = 3;    // 多井惩罚：某列比左右两侧都低  行时，按“两侧最小落差”扣分（意外第二口井
+/* 多井（防多井已触发）时：先取消「造新洞」惩罚、优先消行降高度，再回头挖。
+   对应 botMultiWell != null 的局面（多口 I-only 深缝 / I 不够分）。 */
+let BOT_MW_RELAX = 1;       // 1 = 多井时临时放开新洞惩罚
+let BOT_MW_CLEAR_W = 160;   // 多井时每消 1 行额外奖励（优先降高度）
+let BOT_MW_LOWH_W = 8;      // 多井时高度越低额外奖励 / 每行（目标高度见下）
+let BOT_MW_TARGET_H = 20;   // 多井降高目标：maxH 越低于它奖励越多
+let BOT_MW_MIN_H = 10;      // 只有当前堆高 >= 这个值才启动「多井降高应急」；低堆时保持原严格评估
+let botMultiWellHigh = false; // 本次规划是否多井 + 高堆（决定是否放开新洞惩罚）
 let BOT_VALLEY_GAP = 2;     // 矮这么多行以内不算深
 let BOT_COVER_CAP = 0;      // 「压在洞上」的代价到这么多行就封顶 = 不封顶；实测封顶会让挖垃圾时乱压洞）
 let botWellCol = -1;        // 当前井列（-1 = 这次不攒井）。宽井时是左边那一列。

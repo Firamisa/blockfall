@@ -527,6 +527,8 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     const med = (srt[(COLS >> 1) - 1] + srt[COLS >> 1]) / 2;
     if(heights[topHoleCol] < med) coverEff = 0;
   }
+  /* 多井应急：取消新洞惩罚，改优先消行/降高度（先降下来，再回头挖） */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   let dig = 0;
   if(digOn && pvCover > 0){
     /* 挖掘的唯一目标是：用最少块数把预判洞上方的覆盖削掉，且不造新洞
@@ -587,13 +589,13 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(dCover > 0) digProgress -= dCover * BOT_DIG_BURY_W;
   }
   let holePen = 0;
-  if(digOn && newHoleN > 0){
+  if(!mwRelax && digOn && newHoleN > 0){
     holePen = BOT_HOLE_PEN_N * newHoleN + BOT_HOLE_PEN_W * newHoleW;
     /* 不再因为「这一手能挖洞」而减免新洞惩罚：那会诱导先造洞再挖
        挖洞奖励本身也只newHoleN === 0 时给*/
   }
   if(digOn){
-    if(newHoleN > 0) dig -= newHoleN * 3;                                // 挖洞罚分（新洞代价加大）
+    if(newHoleN > 0 && !mwRelax) dig -= newHoleN * 3;                    // 挖洞罚分（多井应急时先放宽）
     else if(DIG_REWARD && newHoleN === 0) dig += Math.max(0, pvHoles - holes) * 1.5;
   }
   // 洞越深，代价增长越快：这样它在「压一行」和「挖两行」之间会主动选挖
@@ -686,15 +688,20 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(c === COLS-1 && gl >= 3) mwD = gl;
     if(mwD > 0) multiWellPen += mwD;
   }
+  let mwBonus = 0;
+  if(mwRelax){
+    if(cleared > 0) mwBonus += cleared * BOT_MW_CLEAR_W;
+    mwBonus += Math.max(0, BOT_MW_TARGET_H - maxH) * BOT_MW_LOWH_W;
+  }
   const score = -g.agg * agg + g.lines * cleared - g.holes * holes
               - coverCost - deeW * dee
               - highW * high + digW * dig - holePen
               - g.bump * bump - wallPen - iOnlyPen - bandHole * BOT_BAND_HOLE_W - narrowHole * BOT_NARROW_HOLE_W - unfillable * BOT_UNFILLABLE_W - qmodeHolePen + g.atk * attack + tsW * tsPot + tsdSlot + tsShape + bonus + well + BOT_I_POT_W * iPot - BOT_VALLEY_W * valley - BOT_MULTIWELL_W * multiWellPen - bandPen - bottomPen - buryPen - stepPen - topPen + learnBonus + (BOT_DIG_ENABLED ? clearDig : 0) + digProgress
               - BOT_BUMPALL_W * bumpAll - BOT_BUMPALL_SQ_W * bumpAllSq - BOT_IMBAL_W * imbal + wellColBias
               - BOT_CAVITY_W * cavityCells - BOT_WALL_DIP_W * wallDip
-              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles;
+              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles + mwBonus;
   return { score: score, agg: agg, bump: bump, step: stepPen, iPot: iPot, holes: holes, cover: cover, dee: dee, high: high,
-    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0,
+    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0, mwRelax: mwRelax,
     lMax: lMaxNow, rMax: rMaxNow, cavity: cavityCells,
     wallL: wallL, outL: outL, wallR: wallR, outR: outR };
 }

@@ -2,7 +2,7 @@
    AI-A 经典规划器 · 完整导出（可直接导入游戏页）
    ------------------------------------------------------------
    由 tools/gen-bots.mjs 自动生成，请勿手改（改 src/shared/bot/ 下的模块后重新生成）。
-   来源：src/shared/bot/ 16 模块 · sha256 b5c30479c65f
+   来源：src/shared/bot/ 16 模块 · sha256 615428b7a734
    内容：规划器全部函数/常量 + 引擎依赖检查 + 基因默认值 + 状态驱动。
    依赖：只依赖游戏引擎本身的全局对象（TOT / COLS / BUF / TYPES / SHAPES /
          occupied / kickTable / attackLines / sfxComboAttack / stackHeight /
@@ -1626,6 +1626,8 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     const med = (srt[(COLS >> 1) - 1] + srt[COLS >> 1]) / 2;
     if(heights[topHoleCol] < med) coverEff = 0;
   }
+  /* 多井应急：取消新洞惩罚，改优先消行/降高度（先降下来，再回头挖） */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   let dig = 0;
   if(digOn && pvCover > 0){
     /* 挖掘的唯一目标是：用最少块数把预判洞上方的覆盖削掉，且不造新洞
@@ -1686,13 +1688,13 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(dCover > 0) digProgress -= dCover * BOT_DIG_BURY_W;
   }
   let holePen = 0;
-  if(digOn && newHoleN > 0){
+  if(!mwRelax && digOn && newHoleN > 0){
     holePen = BOT_HOLE_PEN_N * newHoleN + BOT_HOLE_PEN_W * newHoleW;
     /* 不再因为「这一手能挖洞」而减免新洞惩罚：那会诱导先造洞再挖
        挖洞奖励本身也只newHoleN === 0 时给*/
   }
   if(digOn){
-    if(newHoleN > 0) dig -= newHoleN * 3;                                // 挖洞罚分（新洞代价加大）
+    if(newHoleN > 0 && !mwRelax) dig -= newHoleN * 3;                    // 挖洞罚分（多井应急时先放宽）
     else if(DIG_REWARD && newHoleN === 0) dig += Math.max(0, pvHoles - holes) * 1.5;
   }
   // 洞越深，代价增长越快：这样它在「压一行」和「挖两行」之间会主动选挖
@@ -1785,15 +1787,20 @@ function botBoardScore(board, cleared, withTSpot, prevHS, tsPre){
     else if(c === COLS-1 && gl >= 3) mwD = gl;
     if(mwD > 0) multiWellPen += mwD;
   }
+  let mwBonus = 0;
+  if(mwRelax){
+    if(cleared > 0) mwBonus += cleared * BOT_MW_CLEAR_W;
+    mwBonus += Math.max(0, BOT_MW_TARGET_H - maxH) * BOT_MW_LOWH_W;
+  }
   const score = -g.agg * agg + g.lines * cleared - g.holes * holes
               - coverCost - deeW * dee
               - highW * high + digW * dig - holePen
               - g.bump * bump - wallPen - iOnlyPen - bandHole * BOT_BAND_HOLE_W - narrowHole * BOT_NARROW_HOLE_W - unfillable * BOT_UNFILLABLE_W - qmodeHolePen + g.atk * attack + tsW * tsPot + tsdSlot + tsShape + bonus + well + BOT_I_POT_W * iPot - BOT_VALLEY_W * valley - BOT_MULTIWELL_W * multiWellPen - bandPen - bottomPen - buryPen - stepPen - topPen + learnBonus + (BOT_DIG_ENABLED ? clearDig : 0) + digProgress
               - BOT_BUMPALL_W * bumpAll - BOT_BUMPALL_SQ_W * bumpAllSq - BOT_IMBAL_W * imbal + wellColBias
               - BOT_CAVITY_W * cavityCells - BOT_WALL_DIP_W * wallDip
-              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles;
+              - BOT_SMALL_REGION_W * smallRough - BOT_SMALL_HOLE_W * smallHoles + mwBonus;
   return { score: score, agg: agg, bump: bump, step: stepPen, iPot: iPot, holes: holes, cover: cover, dee: dee, high: high,
-    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0,
+    dig: dig, maxH: maxH, well: well, holeW: holeW, holePen: holePen, coverSum: coverSum, minCover: holes ? minCover : 0, mwRelax: mwRelax,
     lMax: lMaxNow, rMax: rMaxNow, cavity: cavityCells,
     wallL: wallL, outL: outL, wallR: wallR, outR: outR };
 }
@@ -2033,6 +2040,8 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      全枚举时没必要每个候选都算：先按不含 T 槽的地形分排序，只给K 个补算，
      再重排。和「每个都算」相比只是把几乎不可能入选的落点省掉，选择基本不变*/
   const wantTS = botTSpotOn && !noTSpot;
+  /* 多井应急：取消“只从干净落点里挑”的预筛；允许为了消行/降高度先造洞，之后再挖 */
+  const mwRelax = botAOnly && BOT_MW_RELAX && !!botMultiWellHigh;
   /* 廉价预筛（不建棋盘、不评分）：
        用「每列第一个实心行」直接算出硬降落点（botDropYFrom）；
        数出这一手会新增几个洞、填掉几个原有的—纯整数运算
@@ -2067,7 +2076,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
     }
   }
   let pool = pre;
-  if(pre.length > 1){
+  if(pre.length > 1 && !mwRelax){
     const clean = [];
     for(const p of pre) if(p.net <= 0) clean.push(p);
     if(clean.length){
@@ -2085,6 +2094,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
       pool = pre.slice(0, BOT_PRESIM_K);
     }
   }
+  if(mwRelax && pool.length > BOT_PRESIM_K * 3) pool = pool.slice(0, BOT_PRESIM_K * 3);
   for(const p of pool){
     const sim = botSimulate(board, type, p.rot, p.x, afterType, wantTS ? true : noTSpot, prevHS, p.y);
     if(sim) out.push({ rot: p.rot, x: p.x, y: p.y, sim: sim });
@@ -2096,7 +2106,7 @@ function botCandidates(board, type, afterType, noTSpot, prevHS){
      堆得很高 BOT_NO_ORD_MAXH）时放行自救；只有一个落点都不普通消行时才回退*/
   /* 注意：这*不要**要求 botWellCol >= 0 —开局前几块井列可能还没选出来，
      以前加了这个条件，导致种5 3 块就打了个普通单消（开局禁令根本没生效）*/
-  if(botAOnly && BOT_NO_ORD_HARD && botGoal !== "dig" && out.length > 1 &&
+  if(botAOnly && BOT_NO_ORD_HARD && !mwRelax && botGoal !== "dig" && out.length > 1 &&
      (BOT_NO_ORD_ALLH || stackHeight(board) <= BOT_NO_ORD_MAXH)){
     /* 普通消行禁令的前提是「还有别的干净落点」。两种口径：
        · 默认（严格）：直接砍掉所有 1~3 行消行（旧行为，调参就按这个）；
@@ -3253,6 +3263,14 @@ let BOT_OPEN_HOLE_W = 50;   // 这一手直接把最高洞cover 削到 0（洞�
 let BOT_WELL_WAIVE_COVER = false; // 最高洞所在的列还矮于中位高度时，填它不算「压洞
 let BOT_VALLEY_W = 6;       // 除井列外，比中位BOT_VALLEY_GAP 行以上的列：每差一行扣多少分（补低处，优先于高处平整）
 let BOT_MULTIWELL_W = 3;    // 多井惩罚：某列比左右两侧都低  行时，按“两侧最小落差”扣分（意外第二口井
+/* 多井（防多井已触发）时：先取消「造新洞」惩罚、优先消行降高度，再回头挖。
+   对应 botMultiWell != null 的局面（多口 I-only 深缝 / I 不够分）。 */
+let BOT_MW_RELAX = 1;       // 1 = 多井时临时放开新洞惩罚
+let BOT_MW_CLEAR_W = 160;   // 多井时每消 1 行额外奖励（优先降高度）
+let BOT_MW_LOWH_W = 8;      // 多井时高度越低额外奖励 / 每行（目标高度见下）
+let BOT_MW_TARGET_H = 20;   // 多井降高目标：maxH 越低于它奖励越多
+let BOT_MW_MIN_H = 10;      // 只有当前堆高 >= 这个值才启动「多井降高应急」；低堆时保持原严格评估
+let botMultiWellHigh = false; // 本次规划是否多井 + 高堆（决定是否放开新洞惩罚）
 let BOT_VALLEY_GAP = 2;     // 矮这么多行以内不算深
 let BOT_COVER_CAP = 0;      // 「压在洞上」的代价到这么多行就封顶 = 不封顶；实测封顶会让挖垃圾时乱压洞）
 let botWellCol = -1;        // 当前井列（-1 = 这次不攒井）。宽井时是左边那一列。
@@ -5331,6 +5349,7 @@ function botPlanActionsInner(state){
   /* 防多井（AI-A）：场上「只I 能填」的深缝 + 当前 口，而手上的 I（当暂存/Next）不够分 
      放弃靠中间的，井只保最外侧那一口：外侧填起来更容易，也不容易被后续块封住*/
   botMultiWell = null;
+  botMultiWellHigh = false;
   botAbandonWells = [];
   if(botAOnly && BOT_ANTI_MULTI_WELL && BOT_WELL){
     const slots = botIOnlySlots(state.board);
@@ -5378,6 +5397,8 @@ function botPlanActionsInner(state){
         if(mwPick >= 0) botWellCol = mwPick;
         botAbandonWells = slots.filter(function(w){ return w !== botWellCol; });
         botMultiWell = { wells: slots.slice(), iAvail: iAvail, well: botWellCol, abandon: botAbandonWells.slice() };
+        botMultiWellHigh = stackHeight(state.board) >= (BOT_MW_MIN_H | 0);
+        try{ window.__multiWellN = (window.__multiWellN || 0) + 1; }catch(e){}
       }
     }
   }
@@ -5626,7 +5647,7 @@ function botPlanActionsInner(state){
     botProtectWell = false;
     botPreQuadOn = false;
     botTSlotNext = false; botTSlotCol = -1; botTSlotTarget = null;
-    botAbandonWells = []; botMultiWell = null;
+    botAbandonWells = []; botMultiWell = null; botMultiWellHigh = false;
     botGoal = "well";
     botSpawnProbe = nextType || null;
     const seqC = botSequencePlan(state);
