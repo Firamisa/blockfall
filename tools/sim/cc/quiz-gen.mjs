@@ -30,6 +30,9 @@ for(const seed of [1,2,3,4]) {
       cc.requestNextMove(); const cands=cc.rootCandidates(24); cc.destroy();
       const beforeChars=bd.map(row=>row.map(cellCh));
       const cur={type:F.cur.type,rot:F.cur.rot,x:F.cur.x,y:F.cur.y};
+      const piecesBefore=F.pieces;
+      const holdBefore=F.hold||null;
+      const canHoldBefore=F.canHold!==false;
       lastPlan=null;
       F.stepPiece(null,{sideFlag:"A",vs:true});
       const lock=F.lastLock;
@@ -39,9 +42,9 @@ for(const seed of [1,2,3,4]) {
         let rank=-1; for(let i=0;i<cands.length;i++) if(key(candCells(cands[i]))===botKey){rank=i;break;}
         if(cands.length>=6){
           pool.push({
-            seed,step:step+1,pieces:F.pieces,beforeChars,
+            seed,step:step+1,pieces:piecesBefore,beforeChars,
             cur:{type:cur.type,rot:cur.rot,x:cur.x,y:cur.y},
-            hold:F.hold||null,next:st.next.slice(0,5),
+            hold:holdBefore, canHold:canHoldBefore, next:st.next.slice(0,5),
             bot:{type:lock.type,rot:lock.rot,x:lock.x,y:lock.y,cells:botCells,plan:(lastPlan||[]).slice(),rank},
             cc:cands.map(c=>({piece:c.piece,rotation:c.rotation,x:c.x,y:c.y,hold:c.hold,rank:c.rank,cells:candCells(c)})),
             stats:bs,

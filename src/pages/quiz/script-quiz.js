@@ -58,7 +58,7 @@
       curState = SHAPES[cur.type][cur.rot];
       holdType = q.hold || null;
       queue = (q.next || []).slice();
-      canHold = true; pieces = q.pieces | 0;
+      canHold = q.canHold !== false; pieces = q.pieces | 0;
       lines = 0; b2b = false; combo = 0;
       playerAtk.length = 0; botAtk.length = 0; playerGarbagePending = 0;
       window.__labInputOff = false;
