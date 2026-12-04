@@ -27,7 +27,6 @@ const PARAMS = [
   { k: "W_RUN", min: 6, max: 30, step: 1 },
   { k: "W_FILL", min: 4, max: 24, step: 1 },
   { k: "W_OCC_WELL", min: 1800, max: 3200, step: 100 },
-  { k: "W_BREAK_B2B", min: 0, max: 320, step: 20 },
   { k: "W_DEAD_H", min: 30, max: 120, step: 5 },
   { k: "W_HIGH_RISK", min: 200, max: 800, step: 20 },
   { k: "DIG_HOLES", min: 2, max: 5, step: 1 },
@@ -37,14 +36,15 @@ const PARAMS = [
   { k: "W_HOLD_I", min: 200, max: 900, step: 50 }
 ];
 const ENVS = {
-  none: { maxPieces: 250, waveStart: 999999, waveEvery: 999999, seeds: [3] },
-  low: { maxPieces: 200, waveStart: 20, waveEvery: 40, waveRows: 4, waveGrowthEvery: 999, waveRowsCap: 4, seeds: [5, 6, 13] },
-  std: { maxPieces: 180, waveStart: 10, waveEvery: 12, waveRows: 4, waveGrowthEvery: 6, waveRowsCap: 6, seeds: [1] }
+  none: { maxPieces: 240, waveStart: 999999, waveEvery: 999999, seeds: [3, 21] },
+  low: { maxPieces: 180, waveStart: 20, waveEvery: 40, waveRows: 4, waveGrowthEvery: 999, waveRowsCap: 4, seeds: [5, 19, 23, 37] },
+  std: { maxPieces: 160, waveStart: 10, waveEvery: 12, waveRows: 4, waveGrowthEvery: 6, waveRowsCap: 6, seeds: [1, 8, 17] }
 };
+/* 最终验收：全新种子（不参与训练/验证选择） */
 const VALID_ENVS = {
-  none: { ...ENVS.none, seeds: [7] },
-  low: { ...ENVS.low, seeds: [11, 17] },
-  std: { ...ENVS.std, seeds: [4] }
+  none: { ...ENVS.none, maxPieces: 240, seeds: [31] },
+  low: { ...ENVS.low, maxPieces: 180, seeds: [41, 43] },
+  std: { ...ENVS.std, maxPieces: 160, seeds: [25] }
 };
 const POP = Math.max(2, parseInt(process.env.EVOLVE_POP || "6", 10));
 const GENS = Math.max(1, parseInt(process.env.EVOLVE_GENS || "4", 10));
@@ -127,21 +127,23 @@ function evaluate(cfg) {
   return out;
 }
 function fitness(m, cfg) {
-  const surv = k => Math.max(0, Math.min(1, m[k].piecesMin / ENVS[k].maxPieces));
+  const minSurv = k => Math.max(0, Math.min(1, m[k].piecesMin / ENVS[k].maxPieces));
   const avgSurv = k => Math.max(0, Math.min(1, m[k].piecesAvg / ENVS[k].maxPieces));
-  /* 堆叠稳定：存活是门槛，洞/高度是主罚分 */
-  let f = 120 * surv("none") + 180 * surv("low") + 70 * avgSurv("low") + 80 * avgSurv("std");
-  f -= 14 * m.none.avgHoles + 12 * m.low.avgHoles + 10 * m.std.avgHoles;
-  f -= 3 * Math.max(0, m.none.hp90 - 10) + 3 * Math.max(0, m.low.hp90 - 12) + 2 * Math.max(0, m.std.hp90 - 12);
-  /* 攻击：普通消行/Combo 放开；四消为主，攻击/Combo 为辅 */
-  f += 8 * m.none.quadsPer100 + 10 * m.low.quadsPer100 + 12 * m.std.quadsPer100;
-  f += 25 * m.std.atkPerPiece + 10 * m.low.atkPerPiece;
-  f += 1.5 * m.std.comboMax + 0.5 * m.low.comboMax;
+  /* 先保证各环境最差种子不死，再谈稳定 */
+  let f = 160 * minSurv("none") + 260 * minSurv("low") + 100 * minSurv("std");
+  f += 25 * avgSurv("none") + 35 * avgSurv("low") + 20 * avgSurv("std");
+  /* 洞/高度：硬指标（W_HOLE/W_COVER 已有下限，不能靠降罚换生存） */
+  f -= 10 * m.none.avgHoles + 10 * m.low.avgHoles + 8 * m.std.avgHoles;
+  f -= 2 * Math.max(0, m.none.hp90 - 10) + 2 * Math.max(0, m.low.hp90 - 12) + 2 * Math.max(0, m.std.hp90 - 12);
+  /* 普通消行/Combo 放开；四消优先，Combo/攻击为辅 */
+  f += 6 * m.none.quadsPer100 + 8 * m.low.quadsPer100 + 10 * m.std.quadsPer100;
+  f += 20 * m.std.atkPerPiece + 8 * m.low.atkPerPiece;
+  f += 2 * m.std.comboMax + 1 * m.low.comboMax + 1 * m.none.comboMax;
   /* 正则：不要离默认值太远，降低过拟合 */
   if (cfg && DEFAULTS) {
     let l1 = 0;
     for (const p of PARAMS) l1 += Math.abs((cfg[p.k] ?? 0) - DEFAULTS[p.k]) / (p.max - p.min);
-    f -= 40 * (l1 / PARAMS.length);
+    f -= 45 * (l1 / PARAMS.length);
   }
   return +f.toFixed(4);
 }
@@ -211,7 +213,7 @@ if (!isMainThread) {
     let bestEval = (await evalBatch([bestCfg]))[0];
     const baselineEval = bestEval;
     log("baseline fit=" + bestEval.fitness + " metrics=" + JSON.stringify(bestEval.metrics));
-    let sigma = QUICK ? 0.12 : 0.22;
+    let sigma = parseFloat(process.env.EVOLVE_SIGMA || (QUICK ? "0.12" : "0.22"));
     let evalCount = 1;
     for (let gen = 1; gen <= GENS; gen++) {
       const cands = [];
