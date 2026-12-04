@@ -88,7 +88,7 @@
     q = Q[idx]; phase = "play"; lock = null; result = null; locks = [];
     piecesToPlay = q.piecesToPlay || ((q.mode === "tspin") ? 5 : 1);
     clearResult(); setNextEnabled(false); setProgress();
-    setStatus((piecesToPlay > 1 ? "T-Spin 5 块题：还需放 " + piecesToPlay + " 块，目标做出 T-Spin。" : "单块题：落子后按 CC 排名判定。") + " ←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。" + (q.garbage ? "（当前待受垃圾 " + q.garbage + " 行）" : ""));
+    setStatus((piecesToPlay > 1 ? "T-Spin 5 块题：5 块内任意一步做出 T-Spin 都算（CC 的解法仅供参考）。已放 0 / " + piecesToPlay + " 块。" : "单块题：落子后按 CC 排名判定。") + " ←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。" + (q.garbage ? "（当前待受垃圾 " + q.garbage + " 行）" : ""));
     try{
       tune.mode = "practice";                 /* 0G：给思考时间，不自动下落 */
       running = true; paused = false; over = false;
@@ -150,13 +150,14 @@
     if(!q || phase !== "play") return;
     phase = "reveal";
     try{ paused = true; window.__labInputOff = true; var ov=$("overlay"); if(ov) ov.classList.add("hide"); }catch(e){}
-    var userFullTs=0, userMiniTs=0, userFullLines=0, userMiniLines=0, lockList=[];
+    var userFullTs=0, userMiniTs=0, userFullLines=0, userMiniLines=0, lockList=[], userFirstTsStep=null;
     for(var i=0;i<locks.length;i++){
       var l=locks[i];
       var spin = !!(l.spin && l.spin.spin);
       var isTs = spin && l.type === "T";
       var isMini = !!(l.spin && l.spin.mini);
       if(isTs){
+        if(userFirstTsStep == null) userFirstTsStep = i + 1;
         if(isMini){ userMiniTs++; userMiniLines += (l.lines|0); }
         else { userFullTs++; userFullLines += (l.lines|0); }
       }
@@ -164,6 +165,8 @@
     }
     var b5=q.bot5 || {ts:0,fullTs:0,miniTs:0,lines:0,moves:[]};
     var userTotal=userFullTs+userMiniTs;
+    var botFirstTsStep=null;
+    for(var bmi=0;bmi<(b5.moves||[]).length;bmi++){ if(b5.moves[bmi].tspin){ botFirstTsStep=bmi+1; break; } }
     var verdict;
     if(userTotal > b5.ts) verdict = "你更好";
     else if(userTotal < b5.ts) verdict = "BOT 更好";
@@ -172,9 +175,10 @@
     if(toppedOut) verdict = "你顶出了（" + verdict + "）";
     result = { mode:"tspin", verdict:verdict, userTs:userTotal, userFullTs:userFullTs, userMiniTs:userMiniTs,
       userFullLines:userFullLines, userMiniLines:userMiniLines, userTsLines:userFullLines+userMiniLines,
-      bot5:b5, locks:lockList, target:q.target, solution:q.solution||[], toppedOut:!!toppedOut };
+      bot5:b5, botFirstTsStep:botFirstTsStep, locks:lockList, target:q.target, solution:q.solution||[], toppedOut:!!toppedOut };
     results.push({ idx:idx, seed:q.seed, pieces:q.pieces, mode:"tspin", verdict:verdict,
       userTs:userTotal, userFullTs:userFullTs, userMiniTs:userMiniTs,
+      userFirstTsStep:userFirstTsStep, botFirstTsStep:botFirstTsStep,
       userFullLines:userFullLines, userMiniLines:userMiniLines,
       userLocks:lockList, bot5:b5, target:q.target, solution:q.solution||[], toppedOut:!!toppedOut,
       question:{ cur:q.cur, hold:q.hold, next:q.next } });
@@ -186,14 +190,14 @@
     var r=$("quizResult"); if(!r || !result) return;
     var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
     var html = '<div class="quiz-verdict ' + cls + '">CC 判定：' + result.verdict + '</div>';
-    html += '<div class="quiz-rank">你的 T-Spin：<b>' + result.userFullTs + '</b> 普通 / <b>' + result.userMiniTs + '</b> Mini（' + result.userFullLines + ' + ' + result.userMiniLines + ' 行）</div>';
-    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + (result.bot5.fullTs|0) + '</b> 普通 / <b>' + (result.bot5.miniTs|0) + '</b> Mini（' + (result.bot5.lines|0) + ' 行）</div>';
+    html += '<div class="quiz-rank">你的 T-Spin：<b>' + result.userFullTs + '</b> 普通 / <b>' + result.userMiniTs + '</b> Mini（' + result.userFullLines + ' + ' + result.userMiniLines + ' 行）' + (result.userFirstTsStep ? ' · 首次第 ' + result.userFirstTsStep + ' 步' : '') + '</div>';
+    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + (result.bot5.fullTs|0) + '</b> 普通 / <b>' + (result.bot5.miniTs|0) + '</b> Mini（' + (result.bot5.lines|0) + ' 行）' + (result.botFirstTsStep ? ' · 首次第 ' + result.botFirstTsStep + ' 步' : '') + '</div>';
     if(result.target){
       var tn = result.target.ts === 1 ? "Mini T-Spin" : "T-Spin";
-      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 <b>' + tn + '</b>（' + result.target.lines + ' 行），从第 ' + result.target.snapshotPieces + ' 块开始共 5 块。</div>';
+      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 <b>' + tn + '</b>（' + result.target.lines + ' 行）。从第 ' + result.target.snapshotPieces + ' 块开始的 5 块内，任意一步做出 T-Spin 都有效；CC 的 5 步解法只是参考。</div>';
     }
     if(result.solution && result.solution.length){
-      html += '<div class="quiz-rank"><b>CC 5 步解法</b>（点击查看对应盘面）</div><div class="quiz-solbtns">';
+      html += '<div class="quiz-rank"><b>CC 参考解法</b>（点击查看对应盘面；不要求照抄）</div><div class="quiz-solbtns">';
       for(var si=0;si<result.solution.length;si++){
         var sm=result.solution[si];
         html += '<button class="btn quiz-solbtn" data-sol="' + si + '">' + (si+1) + '. ' + sm.type + '</button>';
