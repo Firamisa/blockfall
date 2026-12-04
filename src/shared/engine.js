@@ -1039,7 +1039,11 @@ function snapState(useSpawn){
     b2bChain: b2bChain,
     lastClear: { spin: lastClear.spin, lines: lastClear.lines, b2b: lastClear.b2b, combo: lastClear.combo },
     clearInfoMs: clearInfoMs,
-    pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending
+    pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending,
+    playerAtk: (typeof playerAtk !== "undefined") ? playerAtk.slice() : [],
+    playerGarbagePending: (typeof playerGarbagePending === "number") ? playerGarbagePending : 0,
+    gtWaves: (typeof gtWaves === "number") ? gtWaves : 0,
+    gtNextAt: (typeof gtNextAt === "number") ? gtNextAt : 0
   };
 }
 function restoreState(s){
@@ -1057,6 +1061,10 @@ function restoreState(s){
   renderClearInfo();
   hideAllClear();
   pieces = s.pieces; pieceUid = s.pieceUid; clutchPending = s.clutchPending;
+  try{ if(Array.isArray(s.playerAtk)) playerAtk = s.playerAtk.slice(); }catch(e){}
+  try{ if(typeof s.playerGarbagePending === "number") playerGarbagePending = s.playerGarbagePending; }catch(e){}
+  try{ if(typeof s.gtWaves === "number") gtWaves = s.gtWaves; }catch(e){}
+  try{ if(typeof s.gtNextAt === "number") gtNextAt = s.gtNextAt; }catch(e){}
   clearing = null; clearAcc = 0; spawnWait = null;
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false;
   forceLock = false; forcedFall = false; hardDropLock = false;
@@ -1082,6 +1090,25 @@ function undoMove(){
   toast("撤销", false);
   beep(300, .04, "triangle", .02);
 }
+/* 实验室「BOT 每落一块→记录/撤销→手动指定落点」的桥：直接暴露快照/恢复，
+   不受练习模式限制（只在实验室纠错模式里由页面调用）。 */
+function labCorrectionSnap(){
+  return snapState(true);
+}
+function labCorrectionRestore(snap){
+  if(!snap) return false;
+  try{
+    restoreState(snap);
+    redoStack.length = 0;
+    toast("已撤销 BOT 落点，请手动指定", false);
+    return true;
+  }catch(e){ return false; }
+}
+try{
+  window.__labCorrectionSnap = labCorrectionSnap;
+  window.__labCorrectionRestore = labCorrectionRestore;
+}catch(e){}
+
 function redoMove(){
   if(!practiceMode()) return;
   if(!running || paused || over) return;
@@ -1205,7 +1232,7 @@ function lockPiece(){
     for(const p of csA2){ const c = p[0], r = p[1]; if(r >= 0 && r < TOT && c >= 0 && c < COLS){ if(board[r][c]) ovA++; const nr = r + 1; if(nr >= TOT || (nr >= 0 && board[nr][c])) canFallA = false; } }
     if(ovA || canFallA){ (window.__botLockLog = window.__botLockLog || []).push({ side:"A", type:cur.type, rot:cur.rot, x:cur.x, y:cur.y, overlap:ovA, float: canFallA ? 1 : 0, oob:0, rows:[] }); }
   }catch(e){}
-  if(practiceMode()) pushUndoSnapshot(); // 练习模式：落块前先存一份，供撤销还原
+  if(practiceMode() || window.__labCorrectionOn) pushUndoSnapshot(); // 练习/实验室纠错：落块前先存快照
   const viaHardDrop = hardDropLock; hardDropLock = false;
   const spin = detectSpin();
   for(const p of occupied(cur.type, cur.rot, cur.x, cur.y)){

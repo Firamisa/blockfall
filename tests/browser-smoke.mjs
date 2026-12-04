@@ -137,3 +137,25 @@ if (!p5.info || !(p5.info.waves >= 1)) { console.error("FAIL 没有产生垃圾�
 if (!(p5.taken > 0)) { console.error("FAIL 训练波次没有吃下垃圾行: " + JSON.stringify(p5)); process.exit(1); }
 if (!/垃圾训练/.test(p5.status || "")) { console.error("FAIL 状态栏没有显示垃圾训练: " + JSON.stringify(p5)); process.exit(1); }
 console.log("PASS 单人垃圾训练：pieces=" + p5.pieces + " waves=" + p5.info.waves + " taken=" + p5.taken + " status=" + p5.status);
+
+/* 7) 实验室 BOT 纠错模式：BOT 放一块 → 记录/撤销 → 键盘手动指定落点 */
+const corrUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/");
+const env6 = {
+  DSH_URL: corrUrl, DSH_WAIT: "1000", CDP_PORT: "9422",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/lab-correction-probe.js"),
+};
+const r6 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env6, 120000);
+let p6 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r6.out); if (m) p6 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r6.code !== 0 || !p6 || typeof p6 === "string") { console.error("FAIL 纠错模式加载失败：" + r6.out.slice(-700)); process.exit(1); }
+if (!p6.hasCheck || !p6.hasUndo || !p6.hasExport) { console.error("FAIL 纠错模式 UI 缺失: " + JSON.stringify(p6)); process.exit(1); }
+if (!p6.afterBot || !p6.afterBot.botDone) { console.error("FAIL 纠错模式 BOT 没有落一块: " + JSON.stringify(p6)); process.exit(1); }
+if (p6.undoDisabled !== false) { console.error("FAIL BOT 落子后「记录并撤销」不可用: " + JSON.stringify(p6)); process.exit(1); }
+if (!p6.afterUndo || !p6.afterUndo.manual || p6.afterUndo.pieces !== p6.afterBot.pieces - 1) {
+  console.error("FAIL 撤销后没有回到 BOT 落子前且进入手动模式: " + JSON.stringify(p6)); process.exit(1);
+}
+if (!p6.done || !p6.done.last || !p6.done.last.hasUserAfter || p6.done.manual) {
+  console.error("FAIL 手动指定落点没有被记录: " + JSON.stringify(p6)); process.exit(1);
+}
+if (!p6.done.last.hasBotAfter) { console.error("FAIL 纠错记录缺少 BOT 落子后备状态: " + JSON.stringify(p6)); process.exit(1); }
+console.log("PASS BOT 纠错模式：BOT 落子→撤销→手动落子记录，log=" + p6.done.logN);

@@ -310,6 +310,8 @@
   function tick(dt){
     try{ flushPreviewA(); }catch(e){}
     if(!running || paused || over) return;
+    try{ corrWatch(); }catch(e){}
+    if(corrManual) return;                 /* 纠错手动指定阶段：A 不自动走 */
     try{ stepFreezePreview(); }catch(e){}
     if(!stepAllowA()) return;
     tickAt -= dt;
@@ -927,6 +929,13 @@
           '<div class="lab-step lab-imp-row">' +
             '<label title="Nuke：打出的攻击直接变成自己的垃圾（下一块出场前按 cap 抬起，不进攻击条队列）"><input type="checkbox" id="labNuke"> Nuke</label>' +
           '</div>' +
+          '<div class="lab-step lab-imp-row lab-corr-row">' +
+            '<label title="纠错训练：垃圾训练+单步模式下，BOT 每放一块；你觉得不合适就点「记录并撤销」，再用方向键/旋转手动指定正确落点。记录会导出用于学习。"><input type="checkbox" id="labCorrection"> BOT 纠错训练</label>' +
+            '<button type="button" id="labCorrUndo" disabled>记录并撤销</button>' +
+            '<button type="button" id="labCorrResume" disabled>继续 BOT</button>' +
+            '<button type="button" id="labCorrExport" disabled>导出纠错</button>' +
+            '<span id="labCorrState">—</span>' +
+          '</div>' +
           '<div class="lab-note" id="labNote">AI-A 调优 · 基准（玩家页 BOT）</div>' +
         '</details>' +
         '<details class="lab-adv" id="labAtkFold"><summary>攻击实验面板</summary></details>';
@@ -1038,6 +1047,83 @@
   var stepMode = false, stepWait = false, stepA0 = 0, stepB0 = 0, stepAt = 0;
   var stepDoneA = true, stepDoneB = true;
   var STEP_TIMEOUT = 3000;
+  /* BOT 纠错训练：BOT 每放一块 → 记录/撤销 → 用户手动指定落点。 */
+  var corrMode = false, corrManual = false, corrSnap = null, corrPieces = 0;
+  var corrBefore = null, corrBotAfter = null, corrPlan = [], corrEntry = null, corrLog = [];
+  function corrCompact(st){
+    if(!st) return null;
+    return { pieces: st.pieces, cur: st.cur, hold: st.hold, next: (st.next || []).slice(0, 5),
+      board: st.board, pending: st.pending, lines: st.lines, quads: st.quads };
+  }
+  function corrUpdateUi(){
+    var undo = el_("labCorrUndo"), resume = el_("labCorrResume"), exp = el_("labCorrExport"), st = el_("labCorrState");
+    if(undo) undo.disabled = !corrMode || corrManual || !corrBotAfter;
+    if(resume) resume.disabled = !corrMode || !corrManual;
+    if(exp) exp.disabled = !corrLog.length;
+    if(st) st.textContent = !corrMode ? "—" : (corrManual ? "手动指定中：方向键/空格/Z/X/C" : (corrBotAfter ? "BOT 已放一块，可记录撤销" : "点「放一块」让 BOT 落子"));
+  }
+  try{
+    window.__labCorrState = function(){
+      return { mode: corrMode, manual: corrManual, hasSnap: !!corrSnap, botDone: !!corrBotAfter,
+        logN: corrLog.length, pieces: (typeof pieces !== "undefined") ? pieces : -1,
+        last: corrLog.length ? { pieces: corrLog[corrLog.length-1].pieces,
+          botPlan: corrLog[corrLog.length-1].botPlan,
+          hasUserAfter: !!corrLog[corrLog.length-1].userAfter,
+          hasBotAfter: !!corrLog[corrLog.length-1].botAfter } : null };
+    };
+  }catch(e){}
+  function corrWatch(){
+    if(!corrMode) return;
+    if(corrManual && corrEntry && corrSnap && !corrEntry.userAfter && pieces > (corrSnap.pieces | 0)){
+      corrEntry.userAfter = corrCompact(playerState());
+      corrEntry.done = true;
+      corrManual = false; corrEntry = null;
+      plan = []; previewA = null; stepWait = true;
+      try{ window.__labInputOff = true; }catch(e){}
+      toast("已记录你的落点，可继续 BOT", false);
+      corrUpdateUi();
+      return;
+    }
+    if(!corrManual && corrSnap && !corrBotAfter && pieces > (corrSnap.pieces | 0)){
+      corrBotAfter = corrCompact(playerState());
+      corrPlan = (lastPlanCopy || []).slice();
+      corrUpdateUi();
+    }
+  }
+  function corrUndo(){
+    if(!corrMode || !corrSnap || !corrBotAfter){ toast("没有可撤销的 BOT 落点", false); return; }
+    var rec = { id: Date.now(), seed: (typeof bagSeedActive === "function" ? bagSeedActive() : null),
+      pieces: corrPieces, before: corrBefore, botPlan: corrPlan.slice(), botAfter: corrBotAfter, userAfter: null };
+    corrLog.push(rec); corrEntry = rec;
+    if(!window.__labCorrectionRestore(corrSnap)){ toast("撤销失败", false); corrLog.pop(); corrEntry = null; return; }
+    corrManual = true; window.__labCorrectionOn = true;
+    try{ window.__labInputOff = false; }catch(e){}   /* 手动指定阶段：允许引擎键盘接管 */
+    stepWait = false; stepDoneA = true; stepDoneB = true;
+    stepA0 = pieces; stepB0 = (typeof BotField !== "undefined") ? BotField.pieces : 0; stepAt = (typeof performance !== "undefined" ? performance.now() : Date.now());
+    plan = []; previewA = null; tickAt = 0;
+    corrUpdateUi();
+    toast("已撤销 BOT 落点：请手动指定这一块", false);
+  }
+  function corrResume(){
+    if(!corrMode) return;
+    corrManual = false; corrEntry = null; corrSnap = null; corrBotAfter = null; corrPlan = [];
+    try{ window.__labInputOff = true; }catch(e){}
+    window.__labCorrectionOn = true; stepWait = true; plan = []; previewA = null;
+    corrUpdateUi();
+  }
+  function corrExport(){
+    var payload = { exportedAt: new Date().toISOString(), mode: "lab-correction",
+      seed: (typeof bagSeedActive === "function" ? bagSeedActive() : null),
+      seedMode: "garbageTrain", count: corrLog.length, records: corrLog };
+    try{
+      var blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "blockfall-corrections-" + Date.now() + ".json";
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); if(a.parentNode) a.parentNode.removeChild(a); }, 0);
+    }catch(e){ toast("导出失败", false); }
+  }
   /* 单人练习：没有对手、没有垃圾行，只看 AI-A 自己的堆叠。
      做法：停掉右侧 BOT 的推进、把它的块数跟 A 同步（绕开「对手领先 2 块就暂停出块」的限速）、
      并让玩家的垃圾行入口变成空操作。 */
@@ -1106,6 +1192,15 @@
     return !stepDoneB;
   }
   function stepArm(){
+    if(corrMode){
+      try{
+        corrSnap = window.__labCorrectionSnap();
+        corrPieces = pieces;
+        corrBefore = corrCompact(playerState());
+        corrBotAfter = null; corrPlan = []; corrEntry = null; corrManual = false;
+        window.__labCorrectionOn = true;
+      }catch(e){ corrSnap = null; }
+    }
     stepA0 = pieces;
     stepB0 = (typeof BotField !== "undefined") ? BotField.pieces : 0;
     stepAt = performance.now();
@@ -1147,6 +1242,31 @@
         }
         try{ start(); }catch(e){}
       };
+    }
+    /* BOT 纠错训练：强制 垃圾训练 + 单人 + 单步 */
+    var corrCb = el_("labCorrection"), corrUndoBtn = el_("labCorrUndo"), corrResumeBtn = el_("labCorrResume"), corrExpBtn = el_("labCorrExport");
+    if(corrCb){
+      corrCb.onchange = function(){
+        corrMode = !!corrCb.checked;
+        window.__labCorrectionOn = corrMode;
+        if(corrMode){
+          var gt = el_("labGarbageTrain");
+          if(gt && !gt.checked){ gt.checked = true; gt.onchange(); }
+          if(solo && !solo.checked){ solo.checked = true; solo.onchange(); }
+          if(!stepMode && cb){ cb.checked = true; cb.onchange(); }
+          corrSnap = null; corrManual = false; corrBotAfter = null; plan = []; previewA = null;
+        } else {
+          corrManual = false; corrSnap = null; corrEntry = null;
+          try{ window.__labInputOff = true; }catch(e){}
+        }
+        corrUpdateUi();
+      };
+      if(corrUndoBtn) corrUndoBtn.onclick = corrUndo;
+      if(corrResumeBtn) corrResumeBtn.onclick = corrResume;
+      if(corrExpBtn) corrExpBtn.onclick = corrExport;
+      /* 手动指定落点直接复用引擎的全局键盘处理（方向键/空格/Z/X/C）；
+         这里不能再加一份 keydown，否则会双触发。 */
+      corrUpdateUi();
     }
     /* Backfire：打出的攻击进入自己的攻击条（自我攻击）。单人模式下也真的吃垃圾。
        ⚠ 默认关：只有 URL 带 `#backfire=1`（引擎启动时读 hash）才默认勾上。
