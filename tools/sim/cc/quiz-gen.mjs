@@ -26,7 +26,7 @@ for(const seed of [1,2,3,4]) {
     const bd=st.board;
     const bs=stats(bd);
     if(bs.maxH<=13 && F.pieces>=10 && F.pieces<=80 && Math.random()<0.35){
-      const cc=new ColdClearBot(topcc,{board:st.board.slice().reverse(),next:st.next,hold:st.hold,options:{minNodes:2000}});
+      const cc=new ColdClearBot(topcc,{board:st.board.slice().reverse(),next:[F.cur.type].concat(st.next),hold:st.hold,options:{minNodes:2000}});
       cc.requestNextMove(); const cands=cc.rootCandidates(24); cc.destroy();
       const beforeChars=bd.map(row=>row.map(cellCh));
       const cur={type:F.cur.type,rot:F.cur.rot,x:F.cur.x,y:F.cur.y};

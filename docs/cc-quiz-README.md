@@ -43,3 +43,17 @@ node tools/build.mjs quiz           # 生成 CC落点做题.html
 ```
 
 旧的自绘页 `docs/cc-quiz.html` 已被本页取代（保留作对照）。
+
+## 重要修正（CC 输入队列）
+
+CC 的输入队列约定是 **next = [当前块, 后续队列...]**。之前生成题库时漏了当前块，
+CC 实际把 NEXT 第一块当成当前块，所以候选/落点对不上当前块；HOLD 看起来也就更奇怪。
+
+现在已修正并重新生成题库：
+
+- 题目快照在 BOT 落子前取：cur / hold / canHold / next / pieces；
+- CC 输入固定为 `[cur.type, ...next]`；
+- 验证：每个 hold=false 候选的块 = 当前块，hold=true 候选的块 = HOLD 块；
+- 页面对需要 Hold 的候选会标「需先按 C 换牌」。
+
+旧的 top-K 排名报告也受同一 bug 影响，需重新跑。

@@ -23,7 +23,7 @@ for(const seed of [1,2,3]){
     if(!F.cur && !F.dead) F.spawn();
   if(!F.cur) break;
   const st=F.makeState(null,{sideFlag:"A",vs:true});
-    const cc=newBot({board:st.board.slice().reverse(),next:st.next,hold:st.hold,options:{minNodes:2000}});
+    const cc=newBot({board:st.board.slice().reverse(),next:[st.cur.type].concat(st.next),hold:st.hold,options:{minNodes:2000}});
     cc.requestNextMove();
     const cands=cc.rootCandidates(64);
     const plan=cc.pollPlan();

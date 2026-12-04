@@ -94,12 +94,13 @@
     html += '<div class="quiz-rank">你的落点：' + labelRank(result.userRank, q.cc.length) + '</div>';
     html += '<div class="quiz-rank">BOT 落点：' + labelRank(result.botRank, q.cc.length) + '</div>';
     var top = q.cc[0];
-    if(top) html += '<div class="quiz-rank">CC top1：' + ccType(top.piece) + ' · ' + JSON.stringify(top.cells) + '</div>';
+    if(top) html += '<div class="quiz-rank">CC top1：' + ccType(top.piece) + (top.hold ? '（需先按 C 换牌）' : '') + ' · ' + JSON.stringify(top.cells) + '</div>';
+    if(q.bot && q.bot.plan && q.bot.plan.indexOf('hold') >= 0) html += '<div class="quiz-rank">BOT 这一手用了 Hold</div>';
     html += '<div class="quiz-actions"><button class="btn" id="quizShowUser">看我的</button><button class="btn" id="quizShowBot">看 BOT</button><button class="btn" id="quizShowCC">看 CC top1</button></div>';
     html += '<details><summary>CC 前 8 候选</summary><div class="quiz-cands">';
     for(var i=0;i<Math.min(8,q.cc.length);i++){
       var c=q.cc[i];
-      html += '<div><b>#' + (i+1) + '</b> ' + ccType(c.piece) + ' rot' + c.rotation + ' · ' + JSON.stringify(c.cells) + '</div>';
+      html += '<div><b>#' + (i+1) + '</b> ' + ccType(c.piece) + (c.hold ? '（Hold）' : '') + ' rot' + c.rotation + ' · ' + JSON.stringify(c.cells) + '</div>';
     }
     html += '</div></details>';
     r.innerHTML = html;

@@ -1366,12 +1366,12 @@
     var top = quizQ.cc && quizQ.cc[0];
     var html = '<div class="lab-quiz-verdict ' + (quizResult.verdict === "你更好" ? "win" : (quizResult.verdict === "BOT 更好" ? "lose" : "tie")) + '">CC 判定：' + quizResult.verdict + '</div>';
     html += '<div class="lab-quiz-meta">你的落点：' + u + ' · BOT 落点：' + b + '</div>';
-    if(top) html += '<div class="lab-quiz-meta">CC top1：' + quizPieceTypeByCC(top.piece) + ' · ' + JSON.stringify(top.cells) + '</div>';
+    if(top) html += '<div class="lab-quiz-meta">CC top1：' + quizPieceTypeByCC(top.piece) + (top.hold ? '（需先换牌）' : '') + ' · ' + JSON.stringify(top.cells) + '</div>';
     html += '<div class="lab-quiz-meta"><button type="button" id="labQuizShowUser">看我的盘面</button> <button type="button" id="labQuizShowBot">看 BOT 盘面</button> <button type="button" id="labQuizShowCC">看 CC top1</button></div>';
     html += '<details><summary>CC 前 8 候选</summary><div class="lab-quiz-cands">';
     for(var i=0;i<Math.min(8, quizQ.cc.length);i++){
       var c = quizQ.cc[i];
-      html += '<div>#' + (i+1) + ' ' + quizPieceTypeByCC(c.piece) + ' rot' + c.rotation + ' ' + JSON.stringify(c.cells) + '</div>';
+      html += '<div>#' + (i+1) + ' ' + quizPieceTypeByCC(c.piece) + (c.hold ? '（Hold）' : '') + ' rot' + c.rotation + ' ' + JSON.stringify(c.cells) + '</div>';
     }
     html += '</div></details>';
     p.innerHTML = html;
