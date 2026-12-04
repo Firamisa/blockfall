@@ -821,6 +821,23 @@
     trainWaves = 0; trainNextAt = TRAIN_WAVE_START; trainLastPieces = -1;
     try{ window.__trainInfo = { waves: 0, nextAt: trainNextAt }; }catch(e){}
   }
+  /* 纠错撤销：实验室这套波次计数也要跟着还原，否则撤销后 pieces 回退会触发
+     「pieces < trainLastPieces → garbageTrainReset()」，把第 1 波重新注入一遍。 */
+  try{
+    window.__labTrainSnapshot = function(){
+      return { waves: trainWaves | 0, nextAt: trainNextAt | 0, lastPieces: trainLastPieces };
+    };
+    window.__labTrainState = function(){
+      return { waves: trainWaves | 0, nextAt: trainNextAt | 0, lastPieces: trainLastPieces };
+    };
+    window.__labTrainRestore = function(st){
+      if(!st) return;
+      if(typeof st.waves === "number") trainWaves = st.waves;
+      if(typeof st.nextAt === "number") trainNextAt = st.nextAt;
+      if(st.lastPieces !== undefined) trainLastPieces = st.lastPieces;
+      try{ window.__trainInfo = { waves: trainWaves, nextAt: trainNextAt }; }catch(e){}
+    };
+  }catch(e){}
   function garbageTrainStep(){
     if(!window.__garbageTrain) return;
     if(pieces < trainLastPieces) garbageTrainReset();      /* 新一局 / 重开 */

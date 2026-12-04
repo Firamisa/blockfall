@@ -1043,7 +1043,8 @@ function snapState(useSpawn){
     playerAtk: (typeof playerAtk !== "undefined") ? playerAtk.slice() : [],
     playerGarbagePending: (typeof playerGarbagePending === "number") ? playerGarbagePending : 0,
     gtWaves: (typeof gtWaves === "number") ? gtWaves : 0,
-    gtNextAt: (typeof gtNextAt === "number") ? gtNextAt : 0
+    gtNextAt: (typeof gtNextAt === "number") ? gtNextAt : 0,
+    labTrain: (function(){ try{ return (typeof window !== "undefined" && typeof window.__labTrainSnapshot === "function") ? window.__labTrainSnapshot() : null; }catch(e){ return null; } })()
   };
 }
 function restoreState(s){
@@ -1065,6 +1066,7 @@ function restoreState(s){
   try{ if(typeof s.playerGarbagePending === "number") playerGarbagePending = s.playerGarbagePending; }catch(e){}
   try{ if(typeof s.gtWaves === "number") gtWaves = s.gtWaves; }catch(e){}
   try{ if(typeof s.gtNextAt === "number") gtNextAt = s.gtNextAt; }catch(e){}
+  try{ if(s.labTrain && typeof window !== "undefined" && typeof window.__labTrainRestore === "function") window.__labTrainRestore(s.labTrain); }catch(e){}
   clearing = null; clearAcc = 0; spawnWait = null;
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false;
   forceLock = false; forcedFall = false; hardDropLock = false;

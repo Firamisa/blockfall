@@ -159,3 +159,24 @@ if (!p6.done || !p6.done.last || !p6.done.last.hasUserAfter || p6.done.manual) {
 }
 if (!p6.done.last.hasBotAfter) { console.error("FAIL 纠错记录缺少 BOT 落子后备状态: " + JSON.stringify(p6)); process.exit(1); }
 console.log("PASS BOT 纠错模式：BOT 落子→撤销→手动落子记录，log=" + p6.done.logN);
+
+/* 8) 实验室纠错撤销：波次不能被重复注入 */
+const waveUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/");
+const env7 = {
+  DSH_URL: waveUrl, DSH_WAIT: "1000", CDP_PORT: "9423",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/lab-garbage-undo-probe.js"),
+};
+const r7 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env7, 180000);
+let p7 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r7.out); if (m) p7 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r7.code !== 0 || !p7 || typeof p7 === "string" || !p7.ok) { console.error("FAIL 纠错波次回归测试失败：" + r7.out.slice(-800)); process.exit(1); }
+if (p7.afterUndo.lab.waves !== 0 || p7.afterUndo.gt.atkQueue.length !== 0) {
+  console.error("FAIL 撤销后没有回到波前状态: " + JSON.stringify(p7)); process.exit(1);
+}
+if (p7.afterManual.lab.waves !== p7.before.lab.waves || p7.afterManual.lab.nextAt !== p7.before.lab.nextAt) {
+  console.error("FAIL 手动落子后波次重复/错位: " + JSON.stringify(p7)); process.exit(1);
+}
+if (p7.afterManual.gt.atkQueue.length > p7.before.gt.atkQueue.length) {
+  console.error("FAIL 手动落子后垃圾队列重复叠加: " + JSON.stringify(p7)); process.exit(1);
+}
+console.log("PASS 纠错撤销波次：撤销回到 waves=0，手动落子后恢复 waves=" + p7.afterManual.lab.waves + "（未重复）");
