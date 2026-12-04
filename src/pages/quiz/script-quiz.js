@@ -1,9 +1,9 @@
 /* CC 落点做题独立页：复用 engine.js 的真实棋盘/操作，不复制渲染 */
 (function(){
   "use strict";
-  var Q = (window.LAB_QUIZ_DATA || []).slice();
-  /* 每次打开页面随机顺序出题（题库本身是离线生成的固定题） */
-  for(var si=Q.length-1; si>0; si--){ var sj=(Math.random()*(si+1))|0; var st=Q[si]; Q[si]=Q[sj]; Q[sj]=st; }
+  var FIXED = (window.LAB_QUIZ_DATA || []).slice();   /* 生成失败时的兜底 */
+  var Q = FIXED.slice();
+  var seedVal = 0, generating = false;
   var idx = 0, q = null, phase = "idle", lock = null, result = null, uid = 200000, cellUid = 400000;
   var results = [];
   var $ = function(id){ return document.getElementById(id); };
@@ -36,11 +36,39 @@
     return 999;
   }
   function setStatus(t){ var s=$("quizStatus"); if(s) s.textContent = t; }
+  function setSeedInput(v){ var e=$("quizSeed"); if(e) e.value = String(v); }
+  function readSeedInput(){
+    var e=$("quizSeed");
+    var v = e ? (parseInt(String(e.value).replace(/[^0-9]/g, ""), 10) | 0) : 0;
+    if(!(v > 0)) v = 1 + ((Math.random() * 999999999) | 0);
+    return v >>> 0;
+  }
   function setProgress(){
     var p=$("quizProgress");
-    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + q.seed + " · 第 " + q.pieces + " 块";
+    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + seedVal + " · 第 " + q.pieces + " 块";
   }
-  function setNextEnabled(v){ var b=$("quizNext"); if(b) b.disabled = !v; }
+  async function generateQuestions(seed){
+    seed = seed >>> 0 || 1;
+    if(generating) return;
+    generating = true;
+    setSeedInput(seed);
+    setStatus("正在用种子 " + seed + " 生成题目…");
+    setNextEnabled(false);
+    try{
+      await window.CCTopK.init();
+      var qs = await window.QuizSeedGen.generate(seed, 10);
+      Q = qs; seedVal = seed; idx = 0; results.length = 0;
+      load(0);
+      setStatus("种子 " + seed + " · 已生成 " + Q.length + " 题。落子前隐藏 BOT/CC；空格硬降。");
+    }catch(e){
+      Q = FIXED.slice(); seedVal = seed; idx = 0;
+      load(0);
+      setStatus("种子生成失败，临时使用内置题库：" + (e && e.message || e));
+    }finally{
+      generating = false;
+    }
+  }
+    function setNextEnabled(v){ var b=$("quizNext"); if(b) b.disabled = !v; }
   function clearResult(){ var r=$("quizResult"); if(r) r.innerHTML = ""; }
 
   function load(i){
@@ -156,8 +184,15 @@
   }
   bind("quizNext", next);
   bind("quizExport", exportResults);
+  bind("quizGen", function(){
+    if(generating) return;
+    generateQuestions(readSeedInput());
+  });
+  var seedInput = $("quizSeed");
+  if(seedInput) seedInput.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); if(!generating) generateQuestions(readSeedInput()); } });
   try{
-    window.__quizState = function(){ return { idx: idx, phase: phase, q: q ? { seed:q.seed, pieces:q.pieces } : null, lock: lock, result: result, pieces: (typeof pieces !== "undefined" ? pieces : -1) }; };
+    window.__quizState = function(){ return { idx: idx, phase: phase, seed: seedVal, q: q ? { seed:q.seed, pieces:q.pieces } : null, lock: lock, result: result, pieces: (typeof pieces !== "undefined" ? pieces : -1) }; };
+    window.__quizGenerate = function(s){ generateQuestions(s >>> 0); };
     window.__quizLoad = load;
     window.__quizNext = next;
   }catch(e){}
@@ -165,7 +200,14 @@
   function boot(){
     try{
       if(typeof board === "undefined" || typeof SHAPES === "undefined"){ setTimeout(boot, 50); return; }
-      load(0);
+      if(!window.QuizSeedGen || !window.CCTopK || typeof aiASimplePlan !== "function"){
+        seedVal = readSeedInput(); setSeedInput(seedVal);
+        Q = FIXED.slice(); load(0);
+        setStatus("种子生成器未加载，临时使用内置题库。");
+        return;
+      }
+      seedVal = readSeedInput(); setSeedInput(seedVal);
+      generateQuestions(seedVal);
     }catch(e){ setTimeout(boot, 50); }
   }
   setTimeout(boot, 0);

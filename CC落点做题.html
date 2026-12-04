@@ -100,6 +100,10 @@
     <div class="card quiz-card">
       <h3>CC 落点做题</h3>
       <div class="quiz-progress" id="quizProgress">准备中…</div>
+      <div class="quiz-seedrow">
+        <label>种子 <input id="quizSeed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" id="quizGen">生成新题</button>
+      </div>
       <div class="quiz-status" id="quizStatus">正在等待引擎…</div>
       <div class="quiz-result" id="quizResult"></div>
       <div class="quiz-actions">
@@ -6922,8 +6926,16 @@ function botRouteToTSpin(board, cur, c){
 /*#BOT-END*/</script>
 <script src="src/pages/quiz/_dev/script-1b.js"></script>
 <script src="src/shared/bgm.js"></script>
+<script src="src/shared/quiz/cc-topk-wasm-data.js"></script>
+<script src="src/shared/quiz/cc-topk-browser.js"></script>
+<script src="src/shared/ai-a-simple.js"></script>
+<script src="src/pages/quiz/seed-gen.js"></script>
 <script src="src/shared/quiz/quiz-data.js"></script>
 <script src="src/pages/quiz/script-quiz.js"></script>
+
+
+
+
 
 
 
