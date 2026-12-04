@@ -1,0 +1,14 @@
+{
+  "name": "quiz",
+  "source": "CC落点做题.html",
+  "engine": "../../shared/engine.js",
+  "styles": [
+    "../player/style.css",
+    "style.css"
+  ],
+  "scripts": [
+    "../../shared/bgm.js",
+    "../../shared/quiz/quiz-data.js",
+    "script-quiz.js"
+  ]
+}

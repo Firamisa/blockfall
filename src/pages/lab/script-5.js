@@ -1076,7 +1076,7 @@
   var corrBefore = null, corrBotAfter = null, corrPlan = [], corrEntry = null, corrLog = [];
   /* ---------- 做题模式：真实引擎载入随机题；落子前不显示 BOT/CC ---------- */
   var quizMode = false, quizIdx = 0, quizQ = null, quizPhase = "idle";
-  var quizLastCur = null, quizLock = null, quizUserCells = null, quizResult = null, quizUid = 100000;
+  var quizLastCur = null, quizLock = null, quizUserCells = null, quizResult = null, quizUid = 100000, quizCellUid = 500000;
   var quizStartPieces = 0;
   function corrCompact(st){
     if(!st) return null;
@@ -1257,7 +1257,7 @@
     var b = [];
     for(var r=0;r<TOT;r++){
       var row = [];
-      for(var c=0;c<COLS;c++){ var ch = chars && chars[r] ? chars[r][c] : null; row.push(ch ? { t: ch } : null); }
+      for(var c=0;c<COLS;c++){ var ch = chars && chars[r] ? chars[r][c] : null; row.push(ch ? { t: ch, id: ++quizCellUid } : null); }
       b.push(row);
     }
     return b;
@@ -1390,7 +1390,7 @@
     else if(mode === "cc" && quizQ.cc && quizQ.cc[0]){ cells = quizQ.cc[0].cells || []; type = quizPieceTypeByCC(quizQ.cc[0].piece); }
     for(var i=0;i<cells.length;i++){
       var c = cells[i][0], r = cells[i][1];
-      if(r>=0 && r<TOT && c>=0 && c<COLS) base[r][c] = { t: type };
+      if(r>=0 && r<TOT && c>=0 && c<COLS) base[r][c] = { t: type, id: ++quizCellUid };
     }
     try{ board = base; cur = null; paused = true; paint(); }catch(e){}
   }

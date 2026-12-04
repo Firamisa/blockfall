@@ -1,0 +1,33 @@
+/* CC 落点做题独立页：复用 player 样式，只保留单板 + 做题侧栏 */
+body.quiz-page .bot-side,
+body.quiz-page .bot-wrap,
+body.quiz-page #botHoldCol,
+body.quiz-page #botSide,
+body.quiz-page #botWrap{display:none !important;}
+body.quiz-page .topbar #btnStart,
+body.quiz-page .topbar #btnPause,
+body.quiz-page .topbar .chips{display:none !important;}
+body.quiz-page #overlay{display:none !important;}
+body.quiz-page .stat-card,
+body.quiz-page .clear-card{display:none !important;}
+body.quiz-page main.stage{grid-template-columns:auto minmax(300px,auto) minmax(230px,280px);justify-content:center;align-items:start;gap:18px;}
+body.quiz-page .quiz-side{width:260px;max-width:260px;}
+body.quiz-page #rightCol{width:150px;max-width:150px;}
+body.quiz-page .quiz-card{position:sticky;top:16px;}
+.quiz-progress{color:#93a2d6;font-size:12px;margin:4px 0}
+.quiz-status{color:#aebbe4;font-size:12px;margin:6px 0;line-height:1.5}
+.quiz-result{font-size:13px;margin:8px 0}
+.quiz-verdict{font-weight:800;border-radius:8px;padding:8px 10px;margin:6px 0;border:1px solid #355}
+.quiz-verdict.win{background:#103a29;color:#54e69a;border-color:#1f6e4b}
+.quiz-verdict.lose{background:#3b171e;color:#ff8791;border-color:#71313b}
+.quiz-verdict.tie{background:#2b2a14;color:#ecd96a;border-color:#655f27}
+.quiz-rank{color:#9fb0e2;font-size:12px;margin:4px 0}
+.quiz-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.quiz-cands{font-size:11px;color:#8fa3d9;line-height:1.55;max-height:150px;overflow:auto;margin-top:6px}
+.quiz-cands b{color:#c9d5ff}
+@media(max-width:980px){
+  body.quiz-page main.stage{grid-template-columns:auto minmax(220px,1fr);}
+  body.quiz-page #rightCol{display:none !important;}
+  body.quiz-page .quiz-side{grid-column:2;width:auto;max-width:none;}
+  body.quiz-page .quiz-card{position:static;}
+}

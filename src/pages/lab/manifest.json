@@ -12,7 +12,7 @@
     "../../shared/coldclear/cc-wasm-data.js",
     "../../shared/coldclear/cc-adapter.js",
     "../../shared/ai-a-simple.js",
-    "quiz-data.js",
+    "../../shared/quiz/quiz-data.js",
     "script-5.js"
   ]
 }

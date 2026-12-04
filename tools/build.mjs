@@ -21,6 +21,7 @@ const PAGES = [
   { name: "player", out: "方块狂潮.html", shareName: "方块狂潮-单文件.html" },
   { name: "lab", out: "AI对打实验室.html", shareName: "AI对打实验室-单文件.html" },
   { name: "dig", out: "挖掘挑战.html", shareName: "挖掘挑战-单文件.html" },
+  { name: "quiz", out: "CC落点做题.html", shareName: "CC落点做题-单文件.html" },
 ];
 
 /* 从规划器源码里抽出所有顶层 BOT_* 开关名，供引擎的 BOT_FLAG_NAMES 自动生成
@@ -46,7 +47,7 @@ function readPage(name) {
   const sharedPath = path.join(ROOT, "src", "shared", "style.css");
   const sharedCss = fs.existsSync(sharedPath) ? fs.readFileSync(sharedPath, "utf8") : "";
   let pageCss = "";
-  if (manifest.styles.length) pageCss = fs.readFileSync(path.join(dir, manifest.styles[0]), "utf8");
+  if (manifest.styles.length) pageCss = manifest.styles.map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
 
   /* 机器人规划器：源码是 src/shared/bot/ 下的模块（manifest.json 定顺序），
      构建时拼接并注入到 BOT-BEGIN/BOT-END 之间（Worker 需要读整段原文）。 */

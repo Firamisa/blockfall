@@ -1,0 +1,156 @@
+/* CC 落点做题独立页：复用 engine.js 的真实棋盘/操作，不复制渲染 */
+(function(){
+  "use strict";
+  var Q = (window.LAB_QUIZ_DATA || []).slice();
+  /* 每次打开页面随机顺序出题（题库本身是离线生成的固定题） */
+  for(var si=Q.length-1; si>0; si--){ var sj=(Math.random()*(si+1))|0; var st=Q[si]; Q[si]=Q[sj]; Q[sj]=st; }
+  var idx = 0, q = null, phase = "idle", lock = null, result = null, uid = 200000, cellUid = 400000;
+  var results = [];
+  var $ = function(id){ return document.getElementById(id); };
+  function labelRank(r, n){
+    if(r === 999) return "不在 CC 前" + n;
+    return "CC #" + (r + 1);
+  }
+  function ccType(p){
+    return ["I","O","T","L","J","S","Z"][p] || "T";
+  }
+  function boardFromChars(chars){
+    var b = [];
+    for(var r=0;r<TOT;r++){
+      var row = [];
+      for(var c=0;c<COLS;c++){ var ch = chars && chars[r] ? chars[r][c] : null; row.push(ch ? { t: ch, id: ++cellUid } : null); }
+      b.push(row);
+    }
+    return b;
+  }
+  function cellsFor(type, rot, x, y){
+    try{ return occupied(type, rot, x, y); }catch(e){ return []; }
+  }
+  function rankOf(cells){
+    if(!q || !q.cc || !cells || !cells.length) return 999;
+    var k = cells.map(function(p){ return p[0] + "," + p[1]; }).sort().join(";");
+    for(var i=0;i<q.cc.length;i++){
+      var kk = q.cc[i].cells.map(function(p){ return p[0] + "," + p[1]; }).sort().join(";");
+      if(kk === k) return i;
+    }
+    return 999;
+  }
+  function setStatus(t){ var s=$("quizStatus"); if(s) s.textContent = t; }
+  function setProgress(){
+    var p=$("quizProgress");
+    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + q.seed + " · 第 " + q.pieces + " 块";
+  }
+  function setNextEnabled(v){ var b=$("quizNext"); if(b) b.disabled = !v; }
+  function clearResult(){ var r=$("quizResult"); if(r) r.innerHTML = ""; }
+
+  function load(i){
+    if(!Q.length){ setStatus("题库为空"); return; }
+    idx = ((i % Q.length) + Q.length) % Q.length;
+    q = Q[idx]; phase = "play"; lock = null; result = null;
+    clearResult(); setNextEnabled(false); setProgress();
+    setStatus("落子前隐藏 BOT/CC。用游戏键位放一块：←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。");
+    try{
+      tune.mode = "practice";                 /* 0G：给思考时间，不自动下落 */
+      running = true; paused = false; over = false;
+      clearing = null; spawnWait = null; curSpawn = null;
+      board = boardFromChars(q.beforeChars);
+      cur = { type: q.cur.type, rot: q.cur.rot, x: q.cur.x, y: q.cur.y, uid: ++uid };
+      curState = SHAPES[cur.type][cur.rot];
+      holdType = q.hold || null;
+      queue = (q.next || []).slice();
+      canHold = true; pieces = q.pieces | 0;
+      lines = 0; b2b = false; combo = 0;
+      playerAtk.length = 0; botAtk.length = 0; playerGarbagePending = 0;
+      window.__labInputOff = false;
+      window.__labQuizOnLock = function(pl){
+        lock = pl;
+        /* 等 lockPiece 写完盘面再结算，避免跟消行动画抢状态 */
+        setTimeout(function(){ if(phase === "play") finalize(); }, 0);
+      };
+      var ov = $("overlay"); if(ov) ov.classList.add("hide");
+      try{ updateHud(); }catch(e){}
+    }catch(e){ setStatus("装载题目失败：" + (e && e.message || e)); }
+  }
+
+  function finalize(){
+    if(!q || phase !== "play" || !lock) return;
+    phase = "reveal";
+    try{ paused = true; window.__labInputOff = true; }catch(e){}
+    var cells = cellsFor(lock.type, lock.rot, lock.x, lock.y);
+    var uRank = rankOf(cells);
+    var bRank = (q.bot && q.bot.rank >= 0 && q.bot.rank < q.cc.length) ? q.bot.rank : 999;
+    var verdict = uRank < bRank ? "你更好" : (uRank > bRank ? "BOT 更好" : "CC 无法区分");
+    result = { userRank: uRank, botRank: bRank, verdict: verdict, cells: cells, lock: lock };
+    results.push({ idx: idx, seed: q.seed, pieces: q.pieces, userRank: uRank, botRank: bRank, verdict: verdict });
+    renderResult();
+    setNextEnabled(true);
+    show("user");
+  }
+
+  function renderResult(){
+    var r=$("quizResult"); if(!r) return;
+    var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
+    var html = '<div class="quiz-verdict ' + cls + '">CC 判定：' + result.verdict + '</div>';
+    html += '<div class="quiz-rank">你的落点：' + labelRank(result.userRank, q.cc.length) + '</div>';
+    html += '<div class="quiz-rank">BOT 落点：' + labelRank(result.botRank, q.cc.length) + '</div>';
+    var top = q.cc[0];
+    if(top) html += '<div class="quiz-rank">CC top1：' + ccType(top.piece) + ' · ' + JSON.stringify(top.cells) + '</div>';
+    html += '<div class="quiz-actions"><button class="btn" id="quizShowUser">看我的</button><button class="btn" id="quizShowBot">看 BOT</button><button class="btn" id="quizShowCC">看 CC top1</button></div>';
+    html += '<details><summary>CC 前 8 候选</summary><div class="quiz-cands">';
+    for(var i=0;i<Math.min(8,q.cc.length);i++){
+      var c=q.cc[i];
+      html += '<div><b>#' + (i+1) + '</b> ' + ccType(c.piece) + ' rot' + c.rotation + ' · ' + JSON.stringify(c.cells) + '</div>';
+    }
+    html += '</div></details>';
+    r.innerHTML = html;
+    bind("quizShowUser", function(){ show("user"); });
+    bind("quizShowBot", function(){ show("bot"); });
+    bind("quizShowCC", function(){ show("cc"); });
+    setStatus("已按 CC root candidates 排名判定。");
+  }
+  function bind(id, fn){ var e=$(id); if(e) e.onclick = fn; }
+
+  function show(mode){
+    if(!q) return;
+    var base = boardFromChars(q.beforeChars);
+    var cells = [], type = "T";
+    if(mode === "user"){ cells = result ? result.cells : []; type = lock ? lock.type : "T"; }
+    else if(mode === "bot"){ cells = q.bot.cells || []; type = q.bot.type || "T"; }
+    else if(mode === "cc" && q.cc[0]){ cells = q.cc[0].cells || []; type = ccType(q.cc[0].piece); }
+    for(var i=0;i<cells.length;i++){
+      var c = cells[i][0], r = cells[i][1];
+      if(r>=0 && r<TOT && c>=0 && c<COLS) base[r][c] = { t: type, id: ++cellUid };
+    }
+    try{ board = base; cur = null; paused = true; window.__labInputOff = true; updateHud(); }catch(e){}
+  }
+
+  function next(){
+    if(phase === "play" && q && !lock){
+      /* 未落子直接下一题允许；避免卡住 */
+    }
+    load(idx + 1);
+    try{ paused = false; window.__labInputOff = false; }catch(e){}
+  }
+  function exportResults(){
+    var blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), results: results }, null, 1)], {type:"application/json"});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "cc-quiz-results-" + Date.now() + ".json";
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  }
+  bind("quizNext", next);
+  bind("quizExport", exportResults);
+  try{
+    window.__quizState = function(){ return { idx: idx, phase: phase, q: q ? { seed:q.seed, pieces:q.pieces } : null, lock: lock, result: result, pieces: (typeof pieces !== "undefined" ? pieces : -1) }; };
+    window.__quizLoad = load;
+    window.__quizNext = next;
+  }catch(e){}
+  /* 等引擎初始化完成（脚本在引擎之后加载；overlay 由本页 CSS/脚本隐藏） */
+  function boot(){
+    try{
+      if(typeof board === "undefined" || typeof SHAPES === "undefined"){ setTimeout(boot, 50); return; }
+      load(0);
+    }catch(e){ setTimeout(boot, 50); }
+  }
+  setTimeout(boot, 0);
+})();

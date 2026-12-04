@@ -1,0 +1,6155 @@
+
+
+/* ============================================================
+   通用异步规划客户端（玩家页 / 实验室页共用）
+   ------------------------------------------------------------
+   把脚本里 BOT-BEGIN…BOT-END 之间的规划器源码整段切出来，补上引擎的
+   纯计算函数与地形常量，拼成 Blob 交给 Web Worker；Worker 起不来、
+   规划超时或规划出错都自动回退主线程同步规划。
+   页面只需：botClientStateCb = 自己的状态刷新函数; var c = botMakeClient();
+   ============================================================ */
+var botWorkersReady = false;
+var botWorkerLog = [];   // Worker 生死的诊断记录（出错/失败/超时）
+try{ window.__botWorkerLog = botWorkerLog; }catch(e){}
+var botClientStateCb = null;
+function botNotifyClientState(){ if(typeof botClientStateCb === "function"){ try{ botClientStateCb(); }catch(e){} } }
+/* 从当前文档的 <script> 里找出 BOT 规划器那一段源码（开发版是内联块） */
+function botRegionSource(){
+  var ss = document.getElementsByTagName("script");
+  for(var i=0;i<ss.length;i++){
+    var t = ss[i].textContent || "";
+    var a = t.indexOf("/*#BOT-BEGIN*/"), b = t.indexOf("/*#BOT-END*/");
+    if(a >= 0 && b > a) return t.slice(a, b);
+  }
+  return "";
+}
+/* 把页面里当前的 AI-A 调参快照带进 Worker。
+   Worker 是独立全局作用域：页面里改的 BOT_CLEAN / BOT_CC_EVAL 之类它根本看不到，
+   于是同一个参数在「页面同步规划」和「Worker 异步规划」下行为不同 ——
+   这正是之前"纯净模式第 2 块就崩"的原因（开局两步是 Worker 用旧参数算的）。
+   做法：建 Worker 源码时把当前值序列化进去，Worker 启动时回填同名全局变量。
+   ⚠ BOT_FLAG_NAMES 不再手工维护：tools/build.mjs 在构建时扫描 src/shared/bot/ 里
+     所有顶层 BOT_* 声明自动生成（原 134 个的手写清单曾长期与实际开关对不上）。 */
+var BOT_FLAG_NAMES = ["BOT_CC_EVAL","BOT_CLEAN","BOT_CC_TOPHALF","BOT_CC_ATK_W","BOT_CC_CLEAR1","BOT_CC_BAND","BOT_CC_TSLOT_ON","BOT_GARB_EV","BOT_TSD_PLAN2","BOT_TSD_P2_K","BOT_TSD_P2_DIST","BOT_TS_SLOT","BOT_ROOT_CAND_CACHE","BOT_HOLD_PLAN","BOT_CLEAR_W","BOT_SINGLE_PEN","BOT_DIG_ENABLED","BOT_WELL","BOT_WELL_W","BOT_WELL_BONUS","BOT_WELL_DEPTH","BOT_WELL_OVER_W","BOT_NOCHOICE_HOLE_W","BOT_STEP_W","BOT_WELL_STICKY","BOT_WELL_WALL_W","BOT_BUMPALL_W","BOT_IMBAL_W","BOT_WELLCOL_W","BOT_CAVITY_W","BOT_BALANCE_HARD","BOT_ROOT_REGION","BOT_RISK_DEPTH","BOT_RISK_DIP","BOT_SEARCH_MODE","BOT_BEAM_W","BOT_BEAM_K","BOT_BEAM_DEPTH","BOT_BEAM_HOLD","BOT_BEAM_SIG","BOT_WALL_DIP_W","BOT_WALL_SCHED","BOT_SMALL_REGION_W","BOT_IONLY_W","BOT_IONLY_MIN_DIG","BOT_TOP_W","BOT_TOP_FROM","BOT_LOOKAHEAD_W2","BOT_LOOKAHEAD_LAYERS","BOT_LOOKAHEAD_BRANCH","BOT_LOOKAHEAD_TOPK","BOT_LOOKAHEAD_MARGIN","BOT_LOOKAHEAD_DEAD","BOT_LEARN_W","BOT_ANTI_MULTI_WELL","BOT_IONLY_DIG","BOT_ROOT_SAFE","BOT_BF_MODE","BOT_BF_MAXH_HARD","BOT_BF_TOP_SOFT","BOT_BF_HEIGHT_W","BOT_BF_FILL9_W","BOT_BF_FILL8_W","BOT_BF_DIG_W","BOT_BF_GAPFILL_W","BOT_BF_COVER_W","BOT_BF_SINGLE_W","BOT_BF_CLEAR_W","BOT_BF_QUAD_SAFE_H","BOT_BF_QUAD_PEN","BOT_BF_HOLE_W","BOT_BF_2PLY","BOT_BF_2PLY_W","BOT_BF3_ADAPT","BOT_BF3_AFIX","BOT_BF3_TRAP_MAXH","BOT_BF3_TRAP_HOLES","BOT_BF3_TRAP_WAVE","BOT_BF3_TRAP_COVER","BOT_BF3_TRAP_WAVE_MAXH","BOT_BF3_A1","BOT_BF3_A2","BOT_BF3_A3","BOT_BF3_A4","BOT_BF3_CREEP","BOT_BF3_CREEP_MAXH","BOT_BF3_CREEP_GARB","BOT_BF3_CREEP_TOPSOFT","BOT_BF3_CREEP_HEIGHT_W","BOT_BF3_CREEP_FILL9_W","BOT_BF3_SAFEFIRE","BOT_BF3_SAFEFIRE_W","BOT_BF3_SAFE_MAXH","BOT_BF3_LOG","BOT_BF_ATK_RISK_W","BOT_BF_RESCUE_W","BOT_BF_HIHEIGHT_W","BOT_BF_BURIED_COVER_W","BOT_BF_BURY_PEN","BOT_BF4_HYST","BOT_BF4_TRAP_EXIT_N","BOT_BF4_TRAP_EXIT_MAXH","BOT_BF4_TRAP_EXIT_HOLES","BOT_BF4_CREEP_EXIT_N","BOT_BF4_CREEP_EXIT_MAXH","BOT_BF4_CREEP_EXIT_GARB","BOT_BF4_BANDS","BOT_BF4_HI_COVER","BOT_BF4_HI_BURIED_W","BOT_BF4_HI_BURY_PEN","BOT_BF4_HI_RESCUE_W","BOT_BF4_HI_HIHEIGHT_W","BOT_BF4_LOG","BOT_BFI_BANDS","BOT_BFI_REQ","BOT_BFI_REQ_HOLES","BOT_BFI_REQ_MAXH","BOT_BFI_REQ_TAKEN","BOT_BFI_REQ_PIECES","BOT_BFI_REQ_DEMOTE","BOT_BFI_A3_REQ","BOT_BFI_A4_REQ","BOT_BFI_MID_COVER","BOT_BFI_MID_BURIED_W","BOT_BFI_MID_BURY_PEN","BOT_BFI_MID_RESCUE_W","BOT_BFI_MID_HIHEIGHT_W","BOT_BFI_ULTRA_COVER","BOT_BFI_ULTRA_BURIED_W","BOT_BFI_ULTRA_BURY_PEN","BOT_BFI_ULTRA_RESCUE_W","BOT_BFI_ULTRA_HIHEIGHT_W","BOT_BFI_PHASE","BOT_BFI_EARLY_PIECES","BOT_BFI_EARLY_CAP","BOT_BFI_TAKEN_MIN","BOT_BFI_TAKEN_CAP","BOT_BFI_TAKEN_FLOOR","BOT_BFI_TAKEN_FLOOR_TIER","BOT_BFI_LOG","BOT_BFK_HOLD","BOT_BFJ_HOLD_MARGIN","BOT_BFK_HH_PEN","BOT_BFK_HH_MIN","BOT_BFK_LOG","BOT_VS_MODE","BOT_VS_NOA1","BOT_VS_QUAD_PEN","BOT_VS_DIG_W","BOT_VS_COVER_W","BOT_VS_GAPFILL_W","BOT_VS_HI_H","BOT_VS_HI_W","BOT_VS_A3","BOT_VS_RESCUE_H","BOT_VS_RESCUE_W","BOT_VS_A4","BOT_VS_BURIED_COVER_W","BOT_VS_BURY_PEN","BOT_VS_LOG","BOT_ROOT_SAFE_PEN","BOT_NO_NEW_WELL","BOT_ABANDON_W","BOT_DIG_FILL_W","BOT_I_EDGE_W","BOT_QUADMODE_HOLE_W","BOT_BAND_HOLE_W","BOT_NO_ORD_MAXH","BOT_NO_ORD_W","BOT_NO_ORD_HARD","BOT_ISWAP_GUARD","BOT_NO_ORD_ALLH","BOT_HOLD_CLEAN_ROOT","BOT_UNFILLABLE_W","BOT_NARROW_HOLE_W","BOT_FLEX_ONLY_SZO","BOT_FLEX_NO_I","BOT_FLEX_SZO_X2","BOT_FLEX_W","BOT_FLEX_HARD","BOT_FLEX_EITHER_FIRST","BOT_FLEX_BINARY","BOT_FLEX_POW","BOT_FLEX_SKIP_WELL","BOT_I_WELL_W","BOT_I_WELL_QUAD_ONLY","BOT_I_WASTE_W","BOT_I_EARLY_W","BOT_I_POT_W","BOT_I_RESERVE","BOT_I_RESERVE_W","BOT_I_RESERVE_MIN","BOT_TS_PRED_W","BOT_TS_POT_A","BOT_TS_A","BOT_WELL_HARD","BOT_TSD_A","BOT_TSD_W","BOT_TS_MIN_ATK","BOT_TS_SINGLE_CLEAN","BOT_TS_SINGLE_PEN","BOT_TS_WELL_OK","BOT_TS_SHAPE_W","BOT_TS_SHAPE_T1","BOT_TS_SHAPE_T2","BOT_TS_SHAPE_PIT","BOT_TS_BFS","BOT_TS_HOLD_SEARCH","BOT_TS_INPLACE_ONLY","BOT_TS_SEARCH_ROUTE","BOT_TS_REST_ONLY","BOT_TS_LOG","BOT_TS_PREP_W","BOT_TS_PREP_PEN","BOT_TSD_PLAN","BOT_TSD_PLAN_WIN","BOT_TSD_PLAN_NEED","BOT_TSD_PLAN_W","BOT_TSD_PLAN_PEN","BOT_TSD_PLAN_MAXH","BOT_TSD_PLAN_TMO","BOT_TSD_PLAN_HARD","BOT_TSD_HOLD","BOT_I_HOLD","BOT_I_GET_OUT","BOT_WELL_REPICK","BOT_BACKFIRE","BOT_PORTFOLIO","BOT_PREFETCH","BOT_FLEX_CAP","BOT_FLEX_REF","BOT_WELL_BAND","BOT_WELL_BAND_W","BOT_DEEP_GAP","BOT_DEEP_W","BOT_WELL_MAXH","BOT_WELL_MAXHOLES","BOT_WELL_MAXG","BOT_HOLE_PEN_N","BOT_HOLE_PEN_W","BOT_BURY_W","BOT_DIG_HEIGHT_W","BOT_DIG_PROGRESS_W","BOT_DIG_BURY_W","BOT_CLEAR_DIG_W","BOT_CLEAR_FILL_W","BOT_CLEAR_NODIG_PEN","BOT_TOP_DIG_W","BOT_OPEN_HOLE_W","BOT_WELL_WAIVE_COVER","BOT_VALLEY_W","BOT_MULTIWELL_W","BOT_MW_RELAX","BOT_MW_CLEAR_W","BOT_MW_LOWH_W","BOT_MW_TARGET_H","BOT_MW_MIN_H","BOT_VALLEY_GAP","BOT_COVER_CAP","BOT_WELL_HOLE_PICK","BOT_DIG_OFF_WELL","BOT_DIG_STALE","BOT_WELL_PANIC","BOT_THINK_MS","BOT_MAX_DEPTH","BOT_FIXED_DEPTH","BOT_EARLY_PIECES","BOT_TS_WAIVE","BOT_TS_WAIVE_A","BOT_TS_WAIVE_W","BOT_TS_WAIVE_MIN","BOT_TS_CHECK_PER_NODE","BOT_PRESIM_K","BOT_PRESIM_HOLE_K","BOT_RELAX_FALLBACK","BOT_ATK_FIRST","BOT_PC_HARD","BOT_WELL_FILL","BOT_PREQUAD_A","BOT_PREQUAD_MIN_OPEN","BOT_QUAD_FILL_W","BOT_QUAD_NO_HOLE","BOT_CC_NODES","BOT_CC_DEPTH","BOT_CC_HOLD","BOT_CC_B2B","BOT_CC_USE_HAND","BOT_CC_QUAD_ONLY","BOT_CC_SPIN","BOT_CC_PROB","BOT_DEPTH","BOT_BEAM","BOT_TERM_W","BOT_HOLD_EDGE","BOT_HOLD_DEEP","BOT_HOLD_MARGIN"];
+function botFlagSnapshot(){
+  var o = {};
+  for(var i=0;i<BOT_FLAG_NAMES.length;i++){
+    var n = BOT_FLAG_NAMES[i], v = null;
+    try{ v = eval(n); }catch(e){ v = null; }        // 直接 eval 能看到规划器的顶层 let
+    /* number 之外也带 boolean：BOT_I_HOLD / BOT_TSD_HOLD 这类是 true/false，
+       只收 number 会让它们永远同步不进 Worker。 */
+    if(typeof v === "number" || typeof v === "boolean") o[n] = v;
+  }
+  try{ if(typeof HOLD_BRANCHES !== "undefined") o.HOLD_BRANCHES = HOLD_BRANCHES.slice(); }catch(e){}
+  return o;
+}
+function botBuildWorkerSource(){
+  var head =
+    "const TOT=" + TOT + ", COLS=" + COLS + ", ROWS=" + ROWS + ", BUF=" + BUF + ";\n" +
+    "const TYPES=" + JSON.stringify(TYPES) + ";\n" +
+    "const SHAPES=" + JSON.stringify(SHAPES) + ";\n" +
+    "const tune={ srsPlus:true };\n" +
+    "const SPAWN_UP=" + SPAWN_UP + ";\n" +
+    "var window=(typeof self!=='undefined')?self:{};\n" +
+    "const KICK_JLSTZ=" + JSON.stringify(KICK_JLSTZ) + ";\n" +
+    "const KICK_I=" + JSON.stringify(KICK_I) + ";\n" +
+    "const KICK_I_PLUS=" + JSON.stringify(KICK_I_PLUS) + ";\n" +
+    "const vsStats={P:{clear:[0,0,0,0,0]},B:{clear:[0,0,0,0,0]}};\n" +
+    "function versusMode(){ return true; }\n" +
+    "var botGene=" + JSON.stringify(BOT_GENE_DEFAULT) + ";\n" +
+    /* 规划器会读 b2b / combo / lines / pieces（页面有、Worker 之前没有 → 要么走 try/catch 吞掉，
+       要么 `typeof pieces === "undefined"` 让「四消后 stack 6 块」「dig 冷却」的时间轴全部失效）。
+       这里显式补上，W_planOnce 里再按 state 同步。 */
+    "var b2b=false, combo=0, lines=0, pieces=0;\n";
+  var extra = ["occupied","kickTable","attackLines","sfxComboAttack","stackHeight","atkTotal"];
+  var engSrc = "";
+  for(var i=0;i<extra.length;i++){
+    var f = window[extra[i]];
+    if(typeof f === "function") engSrc += f.toString() + "\n";
+  }
+  var body = botRegionSource();
+  if(!body) return "";
+  var drv =
+    "\nvar W_WELL=-1, W_GOAL='well', W_QUADS=0, W_STACK=0, W_DIGAT=0, W_DIGHOLES=0, W_NODIG=0, W_DIGCOVER=0;\n" +
+    /* 把页面当前的 AI-A 参数回填到 Worker 的全局（见 botFlagSnapshot 注释） */
+    "(function(){ var F=" + JSON.stringify(botFlagSnapshot()) + ";\n" +
+    "  for(var k in F){ try{ (0,eval)(k + '=' + JSON.stringify(F[k])); }catch(e){} }\n" +
+    "  try{ if(F.HOLD_BRANCHES) for(var i=0;i<F.HOLD_BRANCHES.length;i++) HOLD_BRANCHES[i] = F.HOLD_BRANCHES[i]; }catch(e){}\n" +
+    "})();\n" +
+    "var W_GENE=null, W_ERR=null;\n" +
+    "function W_planOnce(state, wx){\n" +
+    "  if(W_GENE) botGene = W_GENE;\n" +
+    "  if(wx){\n" +
+    "    W_WELL = (wx.well === undefined) ? -1 : wx.well;\n" +
+    "    W_GOAL = wx.goal || 'well';\n" +
+    "    W_QUADS = wx.quads|0; W_STACK = wx.stack|0;\n" +
+    "    W_DIGAT = wx.digAt|0; W_DIGHOLES = wx.digHoles|0; W_NODIG = wx.noDig|0; W_DIGCOVER = wx.digCover|0;\n" +
+    "  }\n" +
+    /* 四消数按侧映射：state.quads 是「正在规划那一侧」的，quadsOpp 是对手。
+       以前不分侧写成 P=quads / B=quadsOpp —— 右侧 BOT 的 state 里 quads 是它自己的，
+       会被塞进 P，两边就反了。 */
+    "  if(state.__side==='A'){ vsStats.P.clear[4] = state.quads|0; vsStats.B.clear[4] = state.quadsOpp|0; }\n" +
+    "  else { vsStats.B.clear[4] = state.quads|0; vsStats.P.clear[4] = state.quadsOpp|0; }\n" +
+    /* 把这一侧的「消行数 / B2B / Combo」也同步进 Worker 全局（页面有、以前 Worker 没有）：
+       clearedSinceLastPlan（消行后重挑井）和 attackLines() 的攻击估值都依赖它们。 */
+    "  var __sk = (state.__side==='A') ? 'P' : 'B';\n" +
+    "  vsStats[__sk].lines = state.lines|0;\n" +
+    "  lines = state.lines|0;\n" +
+    "  pieces = state.pieces|0;\n" +
+    "  b2b = (state.b2b === undefined) ? b2b : !!state.b2b;\n" +
+    "  combo = (state.combo === undefined) ? combo : (state.combo|0);\n" +
+    "  botAtkQueue = (state.garbageWaves||[]).slice();\n" +
+    "  botWellCol=W_WELL; botWellW=1; botWellForce=-1;\n" +
+    "  botGoal=W_GOAL; botGoalQuads=W_QUADS; botGoalStackUntil=W_STACK;\n" +
+    "  botGoalDigAt=W_DIGAT; botGoalDigHoles=W_DIGHOLES; botGoalNoDigUntil=W_NODIG; botGoalDigCoverSum=W_DIGCOVER;\n" +
+    "  botGoalSide = (state.__side==='A') ? 'P' : 'B';\n" +
+    "  var p=null; W_ERR=null;\n" +
+    "  try{ p = botPlanActions(state); }catch(e){ p=null; W_ERR=String(e); }\n" +
+    "  botLastChoice = { plan:(p||[]).slice(0,6), well:botWellCol, goal:botGoal, iDec:botIDecision, mw:botMultiWell };\n" +
+    "  W_WELL=botWellCol; W_GOAL=botGoal; W_QUADS=botGoalQuads; W_STACK=botGoalStackUntil;\n" +
+    "  W_DIGAT=botGoalDigAt; W_DIGHOLES=botGoalDigHoles; W_NODIG=botGoalNoDigUntil; W_DIGCOVER=botGoalDigCoverSum;\n" +
+    "  return (p && p.length) ? p : ['hard'];\n" +
+    "}\n" +
+    /* Worker 里的 console.log 转发到页面：CDP 只能看到页面的控制台，
+       不转发的话 #tslog / #IPLAN 这类诊断在异步路径上完全看不到。 */
+    "try{ var __wlog = console.log; console.log = function(){ try{ postMessage({ type:'log', text: Array.prototype.slice.call(arguments).join(' ') }); }catch(e){} __wlog.apply(console, arguments); }; }catch(e){}\n" +
+    "onmessage = function(ev){\n" +
+    "  var d = ev.data || {};\n" +    "  if(d.type==='gene'){ W_GENE = d.gene || null; return; }\n" +
+    "  if(d.type==='plan'){\n" +
+    "    var acts = W_planOnce(d.state, d.wx);\n" +
+    "    postMessage({ id:d.id, acts:acts, err:W_ERR,\n" +
+    "      wx:{ well:W_WELL, goal:W_GOAL, quads:W_QUADS, stack:W_STACK,\n" +
+    "           digAt:W_DIGAT, digHoles:W_DIGHOLES, noDig:W_NODIG, digCover:W_DIGCOVER,\n" +
+    "           preQuad:botPreQuadInfo,\n" +
+    /* 观测计数 / 换牌原因也必须从 Worker 回传：规划器里写 window.__xxx 的计数在 Worker 作用域
+       （window=self），页面永远读到 0；botHoldWhy 也只存在 Worker 里。 */
+    "           why:botHoldWhy, flexHits:botFlexHits, flexHits2:botFlexHits2, newWell:botNewWellBlocked,\n" +
+    /* 「下一块直接可用的落点」：页面校验盘面/块型/hold/next 后可以省掉整整一次规划 */
+    "           nextPlace:((d.state && d.state.__side==='A') ? botCachedPlace : null),\n" +
+    "           iDecision:((d.state && d.state.__side==='A') ? botIDecision : null),\n" +
+    "           multiWell:((d.state && d.state.__side==='A') ? botMultiWell : null),\n" +
+    "           lastChoice:(d.state && d.state.__side==='A') ? botLastChoice : null,\n" +
+    "           la:((d.state && d.state.__side==='A') ? botLAInfo : null),\n" +
+    "           geneAtk:(botGene&&botGene.atk), geneTspin:(botGene&&botGene.tspin) } });\n" +
+    "  }\n" +
+    "};\n";
+  return head + engSrc + body + drv;
+}
+var botWorkerSrcCache = null;
+/* 建一个 Worker 客户端；页面负责决定用几个、何时 setGene */
+function botMakeClient(){
+  if(typeof Worker === "undefined" || typeof Blob === "undefined") return null;
+  if(!botWorkerSrcCache){ try{ botWorkerSrcCache = botBuildWorkerSource(); }catch(e){ return null; } }
+  if(!botWorkerSrcCache) return null;
+  var w = null;
+  try{
+    var url = URL.createObjectURL(new Blob([botWorkerSrcCache], { type: "text/javascript" }));
+    w = new Worker(url);
+  }catch(e){ return null; }
+  var pending = {}, seq = 0, dead = false;
+  w.onerror = function(ev){
+    dead = true; botWorkersReady = false; botNotifyClientState();
+    try{ botWorkerLog.push({ kind:"error", msg:(ev && ev.message) || "", t:Date.now() }); }catch(_){}
+    try{ console.warn("BOT worker 出错，回退主线程同步规划:", ev && ev.message); }catch(_){}
+  };
+  w.onmessage = function(ev){
+    var d = ev.data || {};
+    /* Worker 里的 console.log 转发到页面（CDP 只能看到页面的控制台，
+       不转发的话 #tslog 这类诊断在异步路径上等于没有）。 */
+    if(d.type === "log"){
+      try{ console.log("[W] " + d.text); }catch(_){}
+      return;
+    }
+    if(d.err){
+      dead = true; botWorkersReady = false; botNotifyClientState();
+      try{ botWorkerLog.push({ kind:"planerr", msg:String(d.err || ""), t:Date.now() }); }catch(_){}
+      try{ console.warn("BOT worker 规划失败，回退同步规划:", d.err); }catch(_){}
+    }
+    var cb = pending[d.id];
+    if(cb){ delete pending[d.id]; try{ cb(d.err ? null : d.acts, d.wx); }catch(_){} }
+  };
+  botWorkersReady = true; botNotifyClientState();
+  return {
+    ok: function(){ return !dead; },
+    setGene: function(g){ if(!dead){ try{ w.postMessage({ type:"gene", gene:g || null }); }catch(_){} } },
+    request: function(state, cb, noWatch, wx){
+      if(dead) return false;
+      var id = ++seq; pending[id] = cb;
+      try{ w.postMessage({ type:"plan", id:id, state:state, wx:wx || null }); }
+      catch(e){ delete pending[id]; return false; }
+      if(noWatch) return true;
+      /* 看门狗：Worker 卡住时不能让 BOT 一直等 */
+      setTimeout(function(){
+        if(!pending[id]) return;
+        delete pending[id];
+        dead = true; botWorkersReady = false; botNotifyClientState();
+        try{ botWorkerLog.push({ kind:"timeout", msg:"", t:Date.now() }); }catch(_){}
+        try{ console.warn("BOT worker 响应超时，回退同步规划"); }catch(_){}
+        try{ cb(null); }catch(_){}
+      }, 2000);
+      return true;
+    }
+  };
+}
+/* 预热：空场请求一次，把 Worker 启动 + 首次编译的开销吃掉 */
+function botWarmClient(c){
+  if(!c || !c.ok()) return;
+  try{
+    var b = [];
+    for(var r=0;r<TOT;r++){ var row = []; for(var c2=0;c2<COLS;c2++) row.push(null); b.push(row); }
+    c.request({ board:b, cur:{ type:"T", rot:0, x:3, y:20 }, hold:null, next:["I","J","L","O","S"],
+      pieces:0, canHold:true, b2b:false, combo:-1, lines:0, quads:0, quadsOpp:0,
+      garbage:0, garbageWaves:[], __side:"A" }, function(){}, true);
+  }catch(e){}
+}
+let vsBotPlan = [];
+let vsBotImpl = null;
+/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
+   没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
+const DEFAULT_BOT = {
+  name: "对战 BOT",
+  next: function(state){
+    if(!state.cur) return null;
+    if(!vsBotPlan.length){
+      try{
+        if(typeof aiASimplePlan === "function") vsBotPlan = aiASimplePlan(state) || ["hard"];
+        else vsBotPlan = botPlanActions(state) || ["hard"];
+      }catch(e){ vsBotPlan = ["hard"]; }
+    }
+    return vsBotPlan.shift() || null;
+  }
+};
+/* 对外的 BOT 导入接口 */
+window.MatchBot = {
+  install: function(bot){
+    if(!bot || typeof bot.next !== "function") throw new Error("BOT 需要提供 next(state) 方法");
+    vsBotImpl = bot; vsBotPlan = [];
+    if(versusMode()) BotField.reset();
+    return true;
+  },
+  useDefault: function(){ vsBotImpl = null; vsBotPlan = []; },
+  getState: function(){ return BotField.toState(); },
+  get board(){ return BotField.board; }
+};
+let vsBotTickAt = 0;
+/* 右侧 BOT 每个动作的节拍（ms）。实验室页会把它改成 15（两侧同节奏、整体更快）；
+   玩家页保持 30，和手速接近。 */
+let VS_BOT_TICK_MS = 30;
+/* BOT 计划执行轨迹：每块记录「起手位置 + 执行过的动作 + 结束位置 + 被挡次数」。
+   被挡次数 > 0 往往就是「放错」的来源：计划要它往左三格，实际被墙挡住只走了两格。 */
+let botTraceA = null, botTraceB = null;
+let botTraces = [];
+function botTraceSlot(side){ return side === "A" ? "A" : "B"; }
+function botTraceGet(side){ return botTraceSlot(side) === "A" ? botTraceA : botTraceB; }
+function botTraceSet(side, v){ if(botTraceSlot(side) === "A") botTraceA = v; else botTraceB = v; }
+function botTraceBegin(piece, side){
+  botTraceSet(side, { side: side || "?", uid: (piece && piece.uid) || 0, type: piece.type, x0: piece.x, rot0: piece.rot, acts: [], blocked: 0 });
+}
+function botTraceEnsure(piece, side){
+  if(!piece) return;
+  const curT = botTraceGet(side);
+  if(curT && curT.uid === piece.uid) return;   // 已经是这块的轨迹，别重置
+  botTraceBegin(piece, side);
+}
+function botTraceAct(act, before, after, side){
+  const botTrace = botTraceGet(side);
+  if(!botTrace) return;
+  botTrace.acts.push(act);
+  const moved = (before.x !== after.x) || (before.rot !== after.rot);
+  if((act === "left" || act === "right" || act === "cw" || act === "ccw") && !moved) botTrace.blocked++;
+}
+function botTraceEnd(piece, side){
+  let botTrace = botTraceGet(side);
+  if(!botTrace){
+    /* 从没 begin 过就锁了：说明这块不是从 spawn() 出来的（或者 begin 被打断），单独记一条 */
+    if(piece){ botTraces.push({ side: side || "?", orphan: true, type: piece.type, uid: piece.uid || 0, x0: piece.x, rot0: piece.rot, acts: [], blocked: 0, x1: piece.x, rot1: piece.rot }); if(botTraces.length > 80) botTraces.shift(); }
+    return;
+  }
+  if(side) botTrace.side = side;
+  if(piece && piece.uid && botTrace.uid && piece.uid !== botTrace.uid) botTrace.uidMismatch = true;
+  if(piece){ botTrace.x1 = piece.x; botTrace.rot1 = piece.rot; }
+  botTrace.acts = botTrace.acts.slice(0, 60);
+  botTraces.push(botTrace);
+  if(botTraces.length > 80) botTraces.shift();
+  botTraceSet(side, null);
+}
+try{ window.__botTraces = botTraces; }catch(e){}
+function applyBotAction(act){
+  ilog("BOT", String(act));
+  const __b = BotField.cur ? { x: BotField.cur.x, rot: BotField.cur.rot } : null;
+  switch(act){
+    case "left": BotField.move(-1); break;
+    case "right": BotField.move(1); break;
+    case "cw": BotField.rotate(1); break;
+    case "ccw": BotField.rotate(-1); break;
+    case "soft": BotField.drop(); break;
+    case "hard": BotField.hardDrop(); break;
+    case "hold": BotField.holdPiece(); break;
+    default: break;
+  }
+  const __a = BotField.cur ? { x: BotField.cur.x, rot: BotField.cur.rot } : null;
+  if(__b && __a) botTraceAct(act, __b, __a, "B");
+  /* 右侧场地也出声：音量比玩家侧小一档，避免两边同时响时糊成一片。
+     移动只给极轻的咔哒，软降不出声（太密）。 */
+  /* 与左侧完全同一套音效与音量（同一组频率/增益），不再另配一套更轻的 */
+  if(act && tune.sound){
+    try{
+      if(act === "cw" || act === "ccw") beep(280, .025, "triangle", .015);
+      else if(act === "hold") beep(520, .06, "triangle", .02);
+      else if(act === "left" || act === "right") beep(240, .03, "triangle", .012);
+    }catch(e){}
+  }
+}
+/* BOT 场地快照（400 个字符）：判断「规划期间场地变了没」（垃圾行 / 消行塌陷）。
+   异步规划回来的计划必须配得上现在的场地，否则丢弃重算。 */
+/* 盘面签名：用来判断「等 Worker 计算期间场地变没变」。
+   ⚠ 必须按侧取：以前只有一个 botBoardSig()，读的是右侧 BotField 的盘面，
+   于是 AI-A（左侧）的异步计划检查用错了盘面 ——
+     · 右侧落块 → 左侧的合法计划被误丢（白重算，节奏被拖死）；
+     · 左侧自己吃垃圾抬升 → 签名不变 → 过期计划照样执行（落点错位）。
+   现在：botBoardSigOf(b) 通用；botBoardSig() 仍是右侧；playerBoardSig() 是左侧。 */
+function botBoardSigOf(b){
+  try{ return b.map(function(r){ return r.map(function(c){ return c ? c.t : "."; }).join(""); }).join(""); }
+  catch(e){ return ""; }
+}
+function botBoardSig(){ return botBoardSigOf(BotField.board); }            // 右侧（基准 B）
+function playerBoardSig(){ try{ return botBoardSigOf(board); }catch(e){ return ""; } }   // 左侧（AI-A / 玩家）
+/* ---------- BOT 诊断：预览 vs 实际落点 不一致的记录 ----------
+   实验室页面把当前预览挂在 window.__botPreviewRef（数组，第一个是当前块的落点）。
+   锁定时比对「预览的格子集合」和「实际落点的格子集合」，不一致就记一条。 */
+let botPreviewMismatch = [];
+try{ window.__botPreviewMismatch = botPreviewMismatch; }catch(e){}
+function botCellsSig(type, rot, x, y){
+  try{
+    const cs = occupied(type, rot, x, y).map(function(p){ return p[0] + "," + p[1]; }).sort();
+    return cs.join(" ");
+  }catch(e){ return ""; }
+}
+function botCheckPreview(cur, key, side){
+  const ref = window[key || "__botPreviewRef"];
+  if(!cur || !ref || !ref.length || !ref[0]) return;
+  const p = ref[0];
+  if(!p || p.type !== cur.type) return;
+  const a = botCellsSig(p.type, p.rot, p.x, p.y);
+  const b = botCellsSig(cur.type, cur.rot, cur.x, cur.y);
+  if(a !== b){
+    botPreviewMismatch.push({ side: side || "?", type: cur.type,
+      preview: { rot: p.rot, x: p.x, y: p.y }, actual: { rot: cur.rot, x: cur.x, y: cur.y } });
+    if(botPreviewMismatch.length > 40) botPreviewMismatch.shift();
+  }
+}
+/* 诊断文本（导出用，也可以直接在控制台看） */
+function botDiagText(){
+  const out = [];
+  out.push("方块狂潮 · BOT 诊断日志");
+  out.push("时间: " + new Date().toLocaleString());
+  out.push("参数: DAS " + tune.das + "ms | ARR " + tune.arr + "ms | 锁定 " + tune.lock + "ms | 出块间隔 " + tune.spawnWait + "ms");
+  out.push("基因: " + JSON.stringify(botGene || null));
+  out.push("井列: " + (typeof botWellCol === "number" ? botWellCol : "-") +
+           " | 当前目标: " + (typeof botGoal !== "undefined" ? botGoal : "-") +
+           " | 护井: " + (typeof botProtectWell !== "undefined" && botProtectWell ? "Y" : "n"));
+  out.push("");
+  out.push("【预览不一致】共 " + botPreviewMismatch.length + " 条 —— 预览的落点与实际落点格子不同");
+  botPreviewMismatch.forEach(function(m, i){
+    out.push("  #" + (i + 1) + " [" + (m.side || "?") + "] " + m.type + " 预览 rot" + m.preview.rot + " x" + m.preview.x + " y" + m.preview.y +
+             " → 实际 rot" + m.actual.rot + " x" + m.actual.x + " y" + m.actual.y);
+  });
+  out.push("");
+  const lockLog = (window.__botLockLog || []);
+  out.push("【落子异常】重叠/悬空/越界，共 " + lockLog.length + " 条");
+  lockLog.forEach(function(l, i){
+    out.push("  #" + (i + 1) + " [" + (l.side || "?") + "] " + l.type + " rot" + l.rot + " x" + l.x + " y" + l.y +
+             " 重叠" + l.overlap + " 悬空" + l.float + " 越界" + l.oob);
+    (l.rows || []).forEach(function(r){ out.push("      " + r); });
+  });
+  out.push("");
+  const __emptyN = botTraces.filter(function(t){ return (t.acts || []).length === 0; }).length;
+  const __orphanN = botTraces.filter(function(t){ return t.orphan; }).length;
+  const __misN = botTraces.filter(function(t){ return t.uidMismatch; }).length;
+  out.push("【动作轨迹】最近 " + botTraces.length + " 块（空动作 " + __emptyN + " / 孤儿锁 " + __orphanN + " / uid不匹配 " + __misN + "；被挡 = 计划要走但没走成）");
+  botTraces.forEach(function(t, i){
+    out.push("  #" + (i + 1) + " [" + (t.side || "?") + "] " + t.type + " x" + t.x0 + "r" + t.rot0 + " 动作[" + (t.acts || []).join(",") + "]" +
+             " → x" + (t.x1 === undefined ? "?" : t.x1) + "r" + (t.rot1 === undefined ? "?" : t.rot1) +
+             " 被挡" + (t.blocked || 0));
+  });
+  out.push("");
+  const aborts = (window.__botPlanAbort || []);
+  out.push("【计划提前用尽】共 " + aborts.length + " 条（计划没以 hard 结尾就被用完 = 会触发兜底硬降）");
+  aborts.forEach(function(a, i){ out.push("  #" + (i+1) + " " + a.type + " x" + a.x + "r" + a.rot + "y" + a.y + " 计划[" + (a.holds || []).join(",") + "]"); });
+  out.push("");
+  out.push("【Worker】回退记录 " + (window.__botWorkerLog || []).length + " 条（error/planerr/timeout）");
+  (window.__botWorkerLog || []).forEach(function(w, i){ out.push("  #" + (i+1) + " " + w.kind + " " + (w.msg || "")); });
+  out.push("【最近决策】" + JSON.stringify(botLastChoice));
+  out.push("【多井记录】" + JSON.stringify(botMultiWell));
+  return out.join("\n");
+}
+function exportBotDiag(){
+  try{
+    const text = botDiagText();
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "bot-diag-" + Date.now() + ".txt";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }catch(e){ try{ console.warn("导出 BOT 诊断失败", e); }catch(_){} }
+}
+try{ window.exportBotDiag = exportBotDiag; window.botDiagText = botDiagText; }catch(e){}
+let vsDeadWait = 0;
+function tickBot(dt){
+  if(!versusMode() || !running || paused || over) return;
+  BotField.update(dt);                 // 消行动画 / 塌陷 / 出块间隔（右侧也要有节奏）
+  if(BotField.dead){ finishVersus(true); return; } // BOT 顶出：玩家获胜，本局结束
+  // 对手领先 2 块时暂停出块
+  if(BotField.pieces - pieces >= 2) return;
+  vsBotTickAt -= dt;
+  if(vsBotTickAt > 0) return;
+  vsBotTickAt = VS_BOT_TICK_MS; // 每个动作一个节拍（实验室页 15ms，玩家页 30ms）
+  let act = null;
+  try{
+    const bot = vsBotImpl || DEFAULT_BOT;
+    act = bot.next(BotField.toState());
+  }catch(e){ act = null; }
+  applyBotAction(act);
+}
+/* 画 BOT 场地：与玩家场地同一套皮肤与配色 */
+function drawBotBoard(){
+  if(!versusMode()){ gpTopEnd("bot"); return; }
+  const cv = el("botBoard");
+  if(!cv || !cv.width){ gpTopEnd("bot"); return; }
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = "#080b18"; ctx.fillRect(0,0,W,H);
+  const rowY = function(r){ return (r - FIELD_TOP_ROW) * cell; };
+  // 预留超屏模式：22 行单块画布，高亮直接 4 行（顶部对齐可视区最上方）
+  const tintRows = TOP_TINT + (overflowReserveOn() ? 1.5 : 0);
+  const tintH = px(tintRows * cell);
+  const tint = ctx.createLinearGradient(0, 0, 0, Math.max(1, tintH));
+  tint.addColorStop(0, "rgba(255,110,150,.10)");
+  tint.addColorStop(1, "rgba(255,110,150,.04)");
+  ctx.fillStyle = tint;
+  ctx.fillRect(0, 0, W, tintH);
+  // 生成区下沿：和左侧场地同样的位置与粗细（1 物理像素），右侧用本场地的配色
+  const botHair = Math.max(1, Math.round(dpr));
+  ctx.fillStyle = "rgba(255,110,150,.22)";
+  ctx.fillRect(0, tintH - botHair, W, botHair);
+  const botGridLw = Math.max(1, Math.round(dpr)), botGridHalf = botGridLw >> 1;
+  ctx.fillStyle = "rgba(120,140,200,.10)";
+  for(let c=1;c<COLS;c++) ctx.fillRect(px(c*cell) - botGridHalf, 0, botGridLw, H);
+  for(let r=Math.ceil(FIELD_TOP_ROW);r<TOT;r++){
+    const gy = px(rowY(r)) - botGridHalf;
+    if(gy < 0 || gy > H) continue;
+    ctx.fillRect(0, gy, W, botGridLw);
+  }
+  // 固定块
+  const groups = new Map();
+  for(let r=Math.max(0, Math.ceil(FIELD_TOP_ROW)-1);r<TOT;r++){
+    if(BotField.clearing && BotField.clearing.indexOf(r) >= 0) continue;   // 正在消的行稍后整行覆盖
+    for(let c=0;c<COLS;c++){
+      const cd = BotField.board[r][c]; if(!cd) continue;
+      let g = groups.get(cd.id);
+      if(!g){ g = { t: cd.t, id: cd.id, cells: [] }; groups.set(cd.id, g); }
+      g.cells.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(rowY(r)), y1: px(rowY(r+1)) });
+    }
+  }
+  for(const g of groups.values()){
+    drawPieceGroup(ctx, g.cells, g.t, function(q, dr, dc){
+      const rr = q.r + dr, cc = q.c + dc;
+      if(rr < 0 || rr >= TOT || cc < 0 || cc >= COLS) return false;
+      const nb = BotField.board[rr][cc];
+      return !!nb && nb.id === g.id;
+    }, 1);
+  }
+  // 消行闪白：和玩家侧同一条公式（整行矩形，避免小格宽下的竖缝）
+  if(BotField.clearing){
+    const pulse = 0.5 + 0.5 * Math.sin(BotField.clearAcc / 22);
+    const a = 0.72 + 0.18 * pulse;
+    ctx.fillStyle = "rgba(255,255,255," + a.toFixed(3) + ")";
+    for(const r of BotField.clearing){
+      const y0 = px(rowY(r)), y1 = px(rowY(r + 1));
+      ctx.fillRect(0, y0, W, Math.max(1, y1 - y0));
+    }
+  }
+  // 当前块 + 幽灵
+  if(BotField.cur){
+    const p = BotField.cur;
+    let gy = p.y;
+    while(BotField.fits(p.type, p.rot, p.x, gy + 1)) gy++;
+    if(gy !== p.y){
+      for(const q of occupied(p.type, p.rot, p.x, gy)){
+        const c = q[0], r = q[1]; if(r < 0) continue;
+        ghostBlock(ctx, c*cell, rowY(r), cell, COLOR[p.type]);
+      }
+    }
+    const list = [];
+    const set = {};
+    for(const q of occupied(p.type, p.rot, p.x, p.y)){
+      const c = q[0], r = q[1]; if(r < 0) continue;
+      set[r + "," + c] = 1;
+      list.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(rowY(r)), y1: px(rowY(r+1)) });
+    }
+    drawPieceGroup(ctx, list, p.type, function(q, dr, dc){ return !!set[(q.r + dr) + "," + (q.c + dc)]; }, 1);
+  }
+  // 垃圾行抬升预览（右场地 / BOT）：BOT 的待受攻击最早一波，画在方块之后、缓冲行之前
+  drawGarbagePreview(ctx, BotField.board, gpPendingLinesBot(), W, H, "bot");
+  // 超屏视野：BOT 场地的缓冲行（仅开启且 versus 模式时可见）
+  drawOverflowBot();
+  // 方块阻挡预警（右场地 / BOT）：下一块「实际生成位」红色 ❌（画在超屏视野 overlay 之上，
+  // 所以必须放在 drawOverflowBot() 之后）；HOLD / 场地红影在 draw() 里统一更新
+  bwDrawSpawnX(ctx, cv, "bot", BotField.board, BotField.queue[0], gpPendingLinesBot(), W, H);
+  gpTopEnd("bot");
+}
+
+/* SECTION: 对战攻击（攻击条 / 垃圾行）
+   攻击表（与试听页一致）：单行 0、双行 1、三行 2、Quad 4；
+   T-Spin Single / Double / Triple = 2 / 4 / 6；Mini T-Spin Single / Double = 0 / 1；
+   B2B +1；全消 = 消行类型 + 5。
+   每次消行算一波攻击，压到对手攻击条的最上方；攻击条可超过场地高度。
+   消行时不结算待受攻击：先用本次攻击抵消自己攻击条最下方的一波，剩下的才发给对手。
+   没消行的落块，则吃下自己攻击条最下方的一波（底部冒出垃圾行，整块场地上抬）。 */
+function attackLines(n, spin, isB2B, perfect, comboAtk){
+  let a = 0;
+  if(spin && spin.spin){
+    if(spin.mini) a = n === 0 ? 0 : (n >= 2 ? 1 : 0);
+    else a = n === 0 ? 0 : (n === 1 ? 2 : (n === 2 ? 4 : 6));
+  } else {
+    a = [0, 0, 1, 2, 4][n] || 0;
+  }
+  if(n > 0 && isB2B) a += 1;
+  if(perfect) a += 5;
+  if(n > 0) a += Math.max(0, comboAtk || 0); // Combo 附加攻击（0–3 行）
+  return a;
+}
+let playerAtk = [], botAtk = [];
+let playerGarbagePending = 0, botGarbagePending = 0;
+/* Backfire：玩家自己打出的攻击，攒到这里，下一块出场前抬起（不和对手的攻击队列混用） */
+let backfirePending = 0; // 下一块出场前要抬起的垃圾行
+function atkTotal(q){ let t = 0; for(const v of q) t += v; return t; }
+/* 抵消：从最下方一波开始，返回没抵消掉的部分 */
+function cancelAtk(q, atk){
+  while(atk > 0 && q.length){
+    if(atk >= q[0]){ atk -= q[0]; q.shift(); }
+    else { q[0] -= atk; atk = 0; }
+  }
+  return atk;
+}
+/* 消行时调用：own 是自己的攻击条，other 是对手的 */
+function resolveAttack(own, other, atk){
+  const left = cancelAtk(own, atk);
+  if(left > 0) other.push(left); // 一波新的攻击压到对手最上方
+  try{
+    if(own === playerAtk && other === botAtk){
+      vsTraceEvent("send", { raw: atk | 0, canceled: Math.max(0, (atk | 0) - left), sent: left | 0, pending: atkTotal(playerAtk) | 0 });
+    } else if(own === botAtk && other === playerAtk){
+      vsTraceEvent("incoming", { raw: atk | 0, sent: left | 0, pending: atkTotal(playerAtk) | 0 });
+    }
+  }catch(e){}
+}
+function garbageRow(){
+  const row = new Array(COLS).fill(0);
+  const hole = Math.floor(garbRand() * COLS);
+  for(let c=0;c<COLS;c++) if(c !== hole) row[c] = { t: "G", id: ++pieceUid };
+  return row;
+}
+/* 玩家吃垃圾行：底部补行、整体上抬；顶出则结束。
+   返回这一波垃圾行的缺口列（供单人反噬练习的指标跟踪 / 自检使用）。 */
+function playerTakeGarbage(lines){
+  let topout = false;
+  const hole = Math.floor(garbRand() * COLS);
+  try{ vsTraceEvent("garbageRise", { rows: lines | 0, hole: hole, pending: (atkTotal(playerAtk) + (playerGarbagePending | 0)) | 0 }); }catch(e){}
+  try{ (window.__gapLog = window.__gapLog || []).push(hole); }catch(e){} // 一波攻击的空缺在同一列
+  for(let i=0;i<lines;i++){
+    const top = board.shift();
+    for(const cd of top) if(cd){ topout = true; break; }
+    const row = new Array(COLS).fill(0);
+    for(let c=0;c<COLS;c++) if(c !== hole) row[c] = { t: "G", id: ++pieceUid };
+    board.push(row);
+  }
+  // 当前块被抬起；顶到天花板就结束
+  if(cur){
+    let guard = 0;
+    while(!fits(cur.type, cur.rot, cur.x, cur.y) && guard++ < 24) cur.y -= 1;
+    if(!fits(cur.type, cur.rot, cur.x, cur.y)){ finish(); return hole; }
+    lockFloorRow = pieceLowestRow();
+  }
+  if(topout){ finish(); return hole; }
+  bgmAccent("garbage", { lines: lines });   // 配乐：低频闷响提示“被抬了”
+  if(tune.fx) shake(2 + lines);
+  beep(150, .05, "square", .02);
+  return hole;
+}
+function botTakeGarbage(lines){
+  let topout = false;
+  const hole = Math.floor(garbRand() * COLS); // 同一波用同一列空缺
+  for(let i=0;i<lines;i++){
+    const top = BotField.board.shift();
+    for(const cd of top) if(cd){ topout = true; break; }
+    const row = new Array(COLS).fill(0);
+    for(let c=0;c<COLS;c++) if(c !== hole) row[c] = { t: "G", id: ++vsPieceUid };
+    BotField.board.push(row);
+  }
+  if(BotField.cur){
+    let guard = 0;
+    while(!BotField.fits(BotField.cur.type, BotField.cur.rot, BotField.cur.x, BotField.cur.y) && guard++ < 24) BotField.cur.y -= 1;
+    if(!BotField.fits(BotField.cur.type, BotField.cur.rot, BotField.cur.x, BotField.cur.y)) BotField.dead = true;
+    vsBotPlan = [];   // 场地被抬起来了：原来的走位方案作废，下一拍按新位置重新规划
+  }
+  if(topout) BotField.dead = true;
+}
+
+/* SECTION: 垃圾行抬升预览（Garbage Preview，只多画一条虚线，不改任何游戏逻辑）
+   ----------------------------------------------------------------------------
+   触发条件：自己（左场地）或 BOT（右场地）有待受攻击 —— 取「最早生效的那一波」：
+     · 左场地：下一次出块前会先抬起的 backfirePending / playerGarbagePending
+       （spawn() 里 backfire 先结算、playerGarbagePending 紧跟其后，都在下一块出场前），
+       否则取攻击条最下方 / 最先吃到的一波 playerAtk[0]；
+     · 右场地：同理 botGarbagePending 优先，否则 botAtk[0]。
+   预览口径（2026-11-29 用户修正后的简化版）：
+     垃圾行只会出现在场地底部，不改变「每列最高地形」，所以不需要复制盘面 / shift 顶部 /
+     模拟底部插入垃圾行，也不需要猜空洞列（空洞只在底部垃圾行内部，不影响最高地形）。
+     对每列 C 求当前最高已锁方块行（空列按地面算，列高 h_C = 0），这一波 G 行抬起后：
+       该列最高地形 = h_C + G 行
+       线 y_C = 场地底边 - (h_C + G) * cell = (VIS_ROWS - h_C - G) * cell
+      （场地可见高度是 VIS_ROWS = 20.5 格：20 整行 + 顶部半行缓冲，不能用 ROWS=20，否则整条线会偏上 0.5 格）
+     空列同样按 h_C = 0 画（垃圾行会把底部填起来）。
+     若某列 h_C + G > VIS_ROWS（这一波会把它顶出可见顶），该列线不再 clamp 到 y=0，
+     而是保留真实负 y（超屏部分画到顶部 overlay 上），并整条线改用警示红。
+   绘制：虚线阶梯折线（相邻两列之间水平段 + 竖直段）：
+     · y >= 0 的部分画在主场地 canvas；
+     · y <  0 的部分画在每侧专门的「顶部 overlay」canvas（挂在 board-wrap 内、绝对定位、
+       底边 = 场地顶边、向上到视口顶或矩阵顶，透明、不占布局；与超屏视野设置无关）。
+     竖直段跨过 y=0 时两侧各画自己的一段，接缝连续、不重复。
+     线宽 1 CSS px（设备像素 = round(1*dpr)，并做半像素对齐防抗锯齿变粗）；虚线 4/4 CSS px。
+     没有待受攻击不画。
+   开关：tune.garbagePreview（默认开；旧存档缺键视为开，只有明确 false 才关）。 */
+const GP_COLOR = "rgb(128,132,140)";       // 正常：中性灰（不透明纯色，线内无灰度渐变）
+const GP_WARN_COLOR = "rgb(235,70,90)";    // 会顶出：警示红（不透明纯色）
+const GP_ALPHA = 1;                        // 线为不透明纯色（不再用 globalAlpha，避免与背景混合出灰度）
+const GP_LINE_CSS = 1;                     // 线宽：1 CSS px（设备像素 = max(1, round(1*dpr))）
+const GP_DASH_CSS = 4;                     // 虚线：短划 4 CSS px / 间隔 4 CSS px（设备像素按 dpr 缩放）
+function gpEnabled(){ return tune.garbagePreview !== false; }
+/* 下一次出块前真正会先抬起的量：spawn() 里先结算 backfirePending，再结算 playerGarbagePending，
+   两者都在「下一块出场前」生效，比攻击条最下方的 playerAtk[0] 更早。 */
+function gpPendingLinesLeft(){
+  if(!versusMode() && !soloBackfireMode() && !soloNukeMode()) return 0;
+  const pend = Math.max(0, backfirePending | 0) + Math.max(0, playerGarbagePending | 0);
+  if(pend > 0) return pend;
+  return playerAtk.length ? Math.max(0, playerAtk[0] | 0) : 0;
+}
+function gpPendingLinesBot(){
+  if(!versusMode()) return 0;
+  if(botGarbagePending > 0) return Math.max(0, botGarbagePending | 0);
+  return botAtk.length ? Math.max(0, botAtk[0] | 0) : 0;
+}
+/* 预览模型：只读当前盘面 + 这一波行数，返回每列顶部 y（CSS 像素，可为负 = 高于场地顶边）。
+   绘制与自检共用：clamped = 至少一列 h_C+G > VIS_ROWS（超出可见顶）。 */
+function gpPreviewModel(boardRef, lines){
+  const G = Math.max(0, Math.floor(Number(lines) || 0));
+  if(!boardRef || G <= 0) return null;
+  const tops = new Array(COLS), heights = new Array(COLS), ys = new Array(COLS);
+  let clamped = false;
+  for(let c=0;c<COLS;c++){
+    let top = TOT;                                  // 该列最高已锁方块行；空列 = 地面
+    for(let r=0;r<TOT;r++){ if(boardRef[r][c]){ top = r; break; } }
+    const h = TOT - top;                            // 列高（格）；空列 h = 0
+    const y = (fieldRowsNow() - h - G) * cell;            // 抬升后顶部：底边向上 (h+G) 格（可见区 20.5 格）
+    if(y < 0) clamped = true;                       // 超出可见顶：保留真实负 y，不再 clamp 到 0
+    tops[c] = top; heights[c] = h; ys[c] = y;
+  }
+  return { G: G, tops: tops, heights: heights, ys: ys, clamped: clamped };
+}
+/* ---------- 顶部 overlay：垃圾行预览线 / 生成位 ❌ 超屏部分的专用画布 ----------
+   每侧一块，挂在 board-wrap 内、position:absolute；底边 = 场地可见区顶边（矩阵行 19.5），
+   向上最多到「视口顶」或「矩阵顶（20 行）」，透明、pointer-events:none、不占布局。
+   与「超屏视野」设置完全无关（关掉超屏视野，预览线超屏部分照样显示）。
+   映射与超屏视野 overlay 同一套：overlay 内 y = OH + 主场地 y（主场地 y 为负时），OH = 位图高。 */
+const GP_TOPS = {
+  player: { cv: null, ctx: null, g: null, W: 0, H: 0, used: false, sig: "" },
+  bot:    { cv: null, ctx: null, g: null, W: 0, H: 0, used: false, sig: "" }
+};
+function gpTopStateOf(side){ return GP_TOPS[side === "bot" ? "bot" : "player"]; }
+function gpTopCanvasFor(side){
+  const id = side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay";
+  let cv = document.getElementById(id);
+  if(cv) return cv;
+  cv = document.createElement("canvas");
+  cv.id = id;
+  cv.className = "gp-top-overlay";
+  cv.setAttribute("aria-hidden", "true");
+  cv.style.cssText = "position:absolute;display:none;width:0;height:0;pointer-events:none;z-index:6;" +
+    "background:transparent;border:0;padding:0;margin:0;";
+  const wrap = document.getElementById(side === "bot" ? "botWrap" : "boardWrap");
+  if(wrap) wrap.appendChild(cv);
+  else (document.body || document.documentElement).appendChild(cv);
+  return cv;
+}
+/* 顶部 overlay 的几何：与外侧超屏 overlay 共用 fieldTopOverlayGeom / 同一设备像素网格。
+   向上最多画到矩阵顶（BUF = 20 行）。 */
+function gpTopGeom(boardCv){
+  return fieldTopOverlayGeom(boardCv, BUF);
+}
+function gpTopPlace(st, g){
+  const cv = st.cv;
+  if(!cv || !g) return;
+  const sig = [g.leftCss.toFixed(3), g.topCss.toFixed(3), g.wDev, g.hDev, dpr].join("|");
+  if(st.sig !== sig){
+    st.sig = sig;
+    cv.style.display = "block";
+    cv.style.width = (g.wDev / dpr) + "px";
+    cv.style.height = (g.hDev / dpr) + "px";
+    cv.style.left = g.leftCss.toFixed(4) + "px";
+    cv.style.top = g.topCss.toFixed(4) + "px";
+    if(cv.width !== g.wDev) cv.width = g.wDev;
+    if(cv.height !== g.hDev) cv.height = g.hDev;
+  }else if(cv.style.display === "none"){
+    cv.style.display = "block";
+  }
+}
+function gpTopHide(st){
+  if(!st) return;
+  if(st.cv && st.cv.style.display !== "none"){
+    st.cv.style.display = "none";
+    st.cv.style.width = "0px";
+    st.cv.style.height = "0px";
+  }
+  if(st.cv && (st.cv.width || st.cv.height)){ st.cv.width = 0; st.cv.height = 0; }   // 清掉旧位图
+  st.sig = ""; st.used = false; st.ctx = null;
+}
+/* 一帧开始：两侧都标记「本帧还没用过 overlay」（真正要用时才清屏并定位） */
+function gpTopPassBegin(){
+  for(const k of ["player", "bot"]){ const st = GP_TOPS[k]; st.used = false; st.ctx = null; }
+}
+/* 取本帧这一侧的 overlay（首次调用时清屏 + 按当前几何定位）；没有空间时返回 null */
+function gpTopAcquire(side, boardCv){
+  const st = gpTopStateOf(side);
+  if(st.used) return st;
+  if(!st.cv) st.cv = gpTopCanvasFor(side === "bot" ? "bot" : "player");
+  const cv = st.cv;
+  if(!cv) return null;
+  const g = gpTopGeom(boardCv || (side === "bot" ? el("botBoard") : cvBoard));
+  if(!g){ gpTopHide(st); return null; }
+  st.g = g;
+  gpTopPlace(st, g);
+  st.W = cv.width; st.H = cv.height;
+  if(!(st.W > 0) || !(st.H > 0)){ gpTopHide(st); return null; }
+  st.ctx = cv.getContext("2d");
+  st.ctx.clearRect(0, 0, st.W, st.H);   // 每帧只清一次：先画预览线，再叠加 ❌
+  st.used = true;
+  return st;
+}
+/* 一帧结束：本帧没用过（没有超屏内容）就隐藏；用过则保持显示 */
+function gpTopEnd(side){
+  const st = gpTopStateOf(side);
+  if(!st.used) gpTopHide(st);
+  st.ctx = null;
+}
+/* 画阶梯虚线的一段（纯色实心矩形，不用 stroke / setLineDash）：
+   · 每段水平 / 竖直线按 [4*dpr, 4*dpr] 的 dash 长度切成 fillRect 小段；
+   · 厚度 = max(1, round(dpr)) 设备像素（=1 CSS px），坐标全部取整 → 像素网格内纯色、无抗锯齿灰度边；
+   · mode="main" 画 y>=0；mode="top" 画 y<0（映射到 overlay 坐标）；
+   · 竖直段跨过 y=0 时两边各画自己的一段：主场地从顶边开始是「实线段」，
+     overlay 从底边开始也是「实线段」→ 交界处不重复、两边都是纯色。 */
+function gpDashLen(){ return Math.max(1, Math.round(GP_DASH_CSS * dpr)); }
+function gpFillDashH(ctx, x0, x1, y, lw){
+  const dash = gpDashLen(), period = dash * 2;
+  if(x1 <= x0) return;
+  for(let x = x0; x < x1; x += period){
+    const w = Math.min(dash, x1 - x);
+    if(w > 0) ctx.fillRect(x, y, w, lw);
+  }
+}
+function gpFillDashV(ctx, x, ya, yb, lw, fromBottom){
+  const dash = gpDashLen(), period = dash * 2;
+  if(yb <= ya) return;
+  if(fromBottom){
+    for(let y = yb; y > ya; y -= period){
+      const y0 = Math.max(ya, y - dash);
+      if(y - y0 > 0) ctx.fillRect(x, y0, lw, y - y0);
+    }
+  }else{
+    for(let y = ya; y < yb; y += period){
+      const h = Math.min(dash, yb - y);
+      if(h > 0) ctx.fillRect(x, y, lw, h);
+    }
+  }
+}
+/* 颜色规则：与「方块阻挡预警」的场地红框完全一致 ——
+   只有「当前块硬降锁定（0 消行）→ 吃最早一波 G 抬升 → 下一块生成被阻塞/顶出」时才变红；
+   单纯「预览线超出可见顶」不再变红（那只表示地形会被抬到场地外，不代表真会顶出）。 */
+function gpFieldRed(side){
+  try{
+    if(!versusMode() && !soloBackfireMode() && !soloNukeMode()) return false;
+    const isBot = side === "bot";
+    if(isBot && !versusMode()) return false;
+    const bd = isBot ? BotField.board : board;
+    if(!bd || !bd.length) return false;
+    const piece = isBot ? BotField.cur : cur;
+    const q = isBot ? BotField.queue : queue;
+    const nextType = (q && q[0]) || null;
+    const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
+    const risk = bwFieldRisk(bd, piece, nextType, g);
+    return !!(risk && risk.topout);
+  }catch(e){ return false; }
+}
+function gpFillSteps(ctx, m, mode, st, red){
+  if(!ctx) return;
+  const lw = Math.max(1, Math.round(GP_LINE_CSS * dpr));
+  const yOff = Math.floor(lw / 2);                   // 厚度在像素网格内居中（纯整数坐标）
+  const xOff = Math.floor(lw / 2);
+  const map = mode === "main"
+    ? function(y){ return Math.round(y * dpr); }                    // = (r-19.5)*cellDev 整数
+    : function(y){ return st.H + Math.round(y * dpr); };            // overlay 底边 = 场地内容顶边
+  ctx.save();
+  ctx.globalAlpha = 1;                                // 不透明纯色：线与背景不混合
+  ctx.fillStyle = red ? GP_WARN_COLOR : GP_COLOR;
+  for(let c=0;c<COLS;c++){
+    const y = m.ys[c];
+    const x0 = px(c * cell), x1 = px((c + 1) * cell);
+    const show = (mode === "main") ? (y >= 0) : (y < 0);
+    if(show){
+      gpFillDashH(ctx, x0, x1, map(y) - yOff, lw);    // 水平段
+    }
+    if(c < COLS - 1){
+      const y2 = m.ys[c + 1];
+      const xv = px((c + 1) * cell) - xOff;
+      if(mode === "main"){
+        const ya = Math.max(0, y), yb = Math.max(0, y2);
+        if(ya !== yb){
+          const dA = map(ya) - yOff, dB = map(yb) - yOff;
+          gpFillDashV(ctx, xv, Math.min(dA, dB), Math.max(dA, dB), lw, false);
+        }
+      }else{
+        const ya = Math.min(0, y), yb = Math.min(0, y2);
+        if(ya !== yb){
+          const dA = map(ya) - yOff;
+          /* 下端正好落在 y=0（与主场地相交的接缝）时，fromBottom 的首段要从 overlay 底边
+             往上补满线宽：xb 坐标本身是线宽中心，直接取 map(0) 才能保证底行一定有线，
+             否则 dpr≥1.5 时线宽为偶数，底行会缺 1 个设备像素、接缝断 1 行。 */
+          const dB = (yb === 0) ? map(yb) : (map(yb) - yOff);
+          gpFillDashV(ctx, xv, Math.min(dA, dB), Math.max(dA, dB), lw, true);   // 从 overlay 底边起画实线段
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
+/* 垃圾预览：y>=0 画主场地；y<0 的超屏部分画顶部 overlay（先于 ❌ 画，❌ 叠在上层）。
+   W/H 是主场地画布设备像素（只用来防越界，实际横坐标仍按 cell*dpr 计算）。 */
+function drawGarbagePreview(ctx, boardRef, lines, W, H, side){
+  if(!gpEnabled()) return;
+  const m = gpPreviewModel(boardRef, lines);
+  if(!m) return;
+  const red = gpFieldRed(side);          // 变红规则 = 方块阻挡预警的场地红框规则
+  gpFillSteps(ctx, m, "main", null, red);
+  let hasTop = false;
+  for(let c=0;c<COLS;c++){ if(m.ys[c] < 0){ hasTop = true; break; } }
+  if(!hasTop) return;
+  const st = gpTopAcquire(side === "bot" ? "bot" : "player");
+  if(!st) return;
+  gpFillSteps(st.ctx, m, "top", st, red);
+}
+/* 调试 / 自检只读出口（正常页面不调用） */
+try{
+  window.__gpPreview = function(side){
+    const isBot = side === "bot";
+    const bd = isBot ? BotField.board : board;
+    const G = isBot ? gpPendingLinesBot() : gpPendingLinesLeft();
+    const st = gpTopStateOf(side);
+    return {
+      enabled: gpEnabled(), G: G, cell: cell, dpr: dpr, model: gpPreviewModel(bd, G),
+      redLine: gpFieldRed(isBot ? "bot" : "player"),
+      top: {
+        id: st.cv ? st.cv.id : null,
+        w: st.cv ? st.cv.width : 0,
+        h: st.cv ? st.cv.height : 0,
+        shown: !!(st.cv && st.cv.style.display !== "none"),
+        hCss: st.g ? (st.g.hDev / dpr) : 0,
+        hCell: st.g ? (st.g.cellDev / dpr) : 0,
+        hDev: st.g ? st.g.hDev : 0,
+        cellDev: st.g ? st.g.cellDev : 0
+      }
+    };
+  };
+}catch(e){}
+
+/* SECTION: 方块阻挡预警（Block Warning，只做绘制 / UI 提示，不改任何游戏规则）
+   ----------------------------------------------------------------------------
+   三种红色预警，左右场地各自独立判断（右场地只在人机对战 / BOT 场地可见时判断）：
+   ① 生成位 ❌：当「场地最高点 maxH（最高列高度，行）+ 最近一波待受攻击 G ≥ 17」时，
+      在下一块**预测的生成位**每一格画一个红色 ❌（两条对角线）。预测按引擎真实顺序：
+      · 当前块存在：模拟硬降 → 锁定 → 消行塌陷；消行 ≥1 → 不抬垃圾且 Clutch 保证生成
+        （clutchAfter=true）；0 消行 → 加上下一块出场前真正会吃到的 G 行（含抬升顶出判定）。
+        再在预测盘面上算下一块（queue[0]）spawn：标准 y=BUF → 向上 SPAWN_UP →
+        若 clutchAfter 继续按 Clutch 向上到 y=0；全放不下 → 最高尝试位置 y=0。
+      · 当前块为 null（spawn 窗口）：当前盘面 +（有待受 G 先抬升）再算 spawn（Clutch 沿用 clutchPending）。
+      可见区（r ≥ BUF）画在主场地 canvas；可见区上方（r < BUF）只画在顶部 overlay（与超屏视野无关），
+      超出 overlay 高度时 clamp 到 overlay 顶边并用 (c, 屏幕 y) 去重，绝不出现同一行 2 个 ❌。
+      G 与「垃圾行抬升预览」同一取法：左 gpPendingLinesLeft()、右 gpPendingLinesBot()；
+      这里的 G 只参与这个阈值判断，不参与生成位预测（预测用 bwSpawnGarbageLeft/Bot）。
+   ② HOLD 框红色外发光：若「取出 Hold 的方块」（hold 为空则换队列第一块）在**当前盘面**上
+      标准生成位（up = 0..SPAWN_UP）放不下 → 换牌会顶出。换 Hold 不吃待受垃圾，
+      所以这一步**不做 G 行抬升**。
+   ③ 场地框红色外发光：若「当前块直接硬降锁定」会让下一块顶出：
+      · 从当前位置逐格下落到最低可落行 → 原地锁定；
+      · 消掉满行并塌陷；
+      · **消掉 ≥1 行 → 不吃垃圾、不抬升**（引擎规则：消行不触发抬升），直接检查下一块生成；
+      · **0 消行 → 才把下一块出场前真正会吃到的垃圾行加上**（左：backfirePending +
+        playerGarbagePending + playerAtk[0]；右：botGarbagePending + botAtk[0]），
+        抬升把有方块的行顶出也算顶出；
+      · 再检查下一块（queue[0]）标准生成位是否可行（up = 0..SPAWN_UP）。
+   实现口径：
+     · 假设盘面 = 固定 scratch（40×10，0/1），每帧最多复制一次，不参与任何游戏状态；
+     · 生成检查沿用引擎的「标准生成位 rot=0、x0、y=BUF，被占则向上试 SPAWN_UP 格」；
+     · 红影只是 DOM 的 box-shadow（保存原有 inline 值 / 计算值，安全时恢复原样）；
+     · 每帧 draw 都会算，但只在 tune.blockWarn 开启时计算，且 DOM 只在状态变化时改写。
+   开关：tune.blockWarn（默认开；旧存档缺键视为开，只有明确存成 false 才关）。 */
+const BW_RED = "rgba(255,64,86,.95)";          // ❌ 与红色外发光的统一色
+const BW_RED_RGB = "255,64,86";                 // 自检用：box-shadow 字符串里会出现这段
+const BW_DANGER_ROWS = 17;                      // maxH + G ≥ 17 → 生成位画 ❌
+const BW_SHADOW_ON = "0 0 0 2px rgba(255,64,86,.95), 0 0 22px 6px rgba(255,64,86,.78), 0 0 46px 16px rgba(255,64,86,.35)";
+function bwEnabled(){ return tune.blockWarn !== false; }
+
+/* 假设盘面：一次性用固定 scratch（避免每帧新建 40×10 数组），只存「有没有方块」。
+   碰撞检查只关心占用，不关心颜色 / 编号，所以 0/1 就够。 */
+let BW_SCRATCH = null;
+function bwScratch(){
+  if(!BW_SCRATCH){
+    BW_SCRATCH = [];
+    for(let r=0;r<TOT;r++) BW_SCRATCH.push(new Array(COLS).fill(0));
+  }
+  return BW_SCRATCH;
+}
+function bwCopyBoard(src){
+  const f = bwScratch();
+  for(let r=0;r<TOT;r++){
+    const row = f[r], s = src && src[r];
+    for(let c=0;c<COLS;c++) row[c] = (s && s[c]) ? 1 : 0;
+  }
+  return f;
+}
+/* 任意盘面（真实 board / BotField.board / 假设盘面）上的整块碰撞：越界 / 重叠都不行 */
+function bwFitsCells(bd, cells, x, y){
+  for(let i=0;i<cells.length;i++){
+    const c = x + cells[i][1], r = y + cells[i][0];
+    if(c < 0 || c >= COLS || r >= TOT) return false;
+    if(r >= 0 && bd[r][c]) return false;
+  }
+  return true;
+}
+/* 标准生成检查：rot=0、x0、y=BUF，被占则逐格向上尝试 SPAWN_UP 格。
+   返回 true = 至少有一个高度能生成。 */
+function bwSpawnFits(bd, type){
+  const shape = SHAPES[type];
+  if(!shape) return true;
+  const cells = shape[0].cells;
+  const x0 = type === "O" ? 4 : 3;
+  for(let up=0; up<=SPAWN_UP; up++){
+    if(bwFitsCells(bd, cells, x0, BUF - up)) return true;
+  }
+  return false;
+}
+/* 抬升 G 行：新盘面第 r 行 = 旧盘面第 r+G 行；最底部 G 行是新垃圾行（按实心处理，保守）。
+   抬升本身把「有方块的行」顶出（旧盘面第 0..G-1 行有格子）也算顶出。 */
+function bwLiftTopout(bd, G){
+  const g = Math.max(0, Math.min(TOT, Math.floor(Number(G) || 0)));
+  for(let r=0;r<g;r++){
+    const row = bd[r]; if(!row) continue;
+    for(let c=0;c<COLS;c++) if(row[c]) return true;
+  }
+  return false;
+}
+function bwSpawnFitsLifted(bd, G, type){
+  const shape = SHAPES[type];
+  if(!shape) return true;
+  const cells = shape[0].cells;
+  const x0 = type === "O" ? 4 : 3;
+  const g = Math.max(0, Math.floor(Number(G) || 0));
+  for(let up=0; up<=SPAWN_UP; up++){
+    const y = BUF - up;
+    let ok = true;
+    for(let i=0;i<cells.length;i++){
+      const c = x0 + cells[i][1], r = y + cells[i][0];
+      if(c < 0 || c >= COLS || r < 0){ ok = false; break; }
+      const src = r + g;
+      if(src >= TOT || bd[src][c]){ ok = false; break; }   // 新底部垃圾行按实心处理
+    }
+    if(ok) return true;
+  }
+  return false;
+}
+/* ② HOLD 顶出：换牌不锁定、不吃垃圾、不抬升 → 直接在当前盘面上检查「换 Hold 后出场的块」
+   能否标准生成。唯一兜底是 Clutch：上一手刚消过行（clutchPending）时，spawn() 会在标准生成位
+   放不下时继续向上找（最高到矩阵顶），所以下一块（含 Hold 换出的块）一定生成 → 不预警。 */
+function bwHoldTopout(bd, holdPiece, queueArr, canHoldNow, clutchNext){
+  if(!canHoldNow || clutchNext) return false;
+  const t = holdPiece || (queueArr && queueArr[0]);
+  if(!t) return false;
+  return !bwSpawnFits(bd, t);
+}
+/* 「0 消行锁定后，下一块出场前真正会抬起的行数」：
+   左：spawn() 依次结算 backfirePending、playerGarbagePending，而 0 消行锁定还会把
+       playerAtk[0] 挪进 playerGarbagePending —— 三者之和就是真实抬升量；
+   右：BotField.lock 的 0 消行会把 botAtk[0] 挪进 botGarbagePending，spawn 时抬起。 */
+function bwSpawnGarbageLeft(){
+  if(!versusMode() && !soloBackfireMode() && !soloNukeMode()) return 0;
+  let g = Math.max(0, backfirePending | 0) + Math.max(0, playerGarbagePending | 0);
+  if(playerAtk.length) g += Math.max(0, playerAtk[0] | 0);
+  return g;
+}
+function bwSpawnGarbageBot(){
+  if(!versusMode()) return 0;
+  let g = Math.max(0, botGarbagePending | 0);
+  if(botAtk.length) g += Math.max(0, botAtk[0] | 0);
+  return g;
+}
+/* ---------- ① 生成位「预测」（当前块锁定 + 抬升之后的盘面） ----------
+   用户反馈：❌ 以前只按「当前盘面」算生成位，没考虑当前块锁定 / 消行 / 吃垃圾抬升，
+   所以位置对不上，还会出现「同一行两个 ❌」。新口径：
+     1) 当前块存在：先模拟硬降 → 锁定 → 消行塌陷；
+        · 消行 ≥ 1 → 不抬垃圾、clutchAfter = true（Clutch 保证下一块生成）；
+        · 0 消行 → 加上下一块出场前真正会吃到的 G 行（bwSpawnGarbageLeft/Bot，含顶出判定），
+          clutchAfter = false；
+        再在预测盘面上算下一块（queue[0]）的 spawn：标准 y=BUF → 向上 SPAWN_UP →
+        若 clutchAfter 继续按 Clutch 向上到 y=0；全放不下 → 取最高尝试位置 y=0。
+     2) 当前块为 null（spawn 窗口）：当前盘面 +（若有待受 G 先抬升）再算 spawn，
+        Clutch 兜底沿用 clutchPending。
+   只读 + 固定 scratch 假设盘面，不碰任何游戏状态。 */
+function bwSpawnSpotFrom(bd, type, clutchNext){
+  const shape = SHAPES[type];
+  if(!shape || !bd || !bd.length) return { x0: type === "O" ? 4 : 3, y: BUF, topout: false };
+  const cells = shape[0].cells;
+  const x0 = type === "O" ? 4 : 3;
+  for(let up = 0; up <= SPAWN_UP; up++){
+    const y = BUF - up;
+    if(bwFitsCells(bd, cells, x0, y)) return { x0: x0, y: y, topout: false };
+  }
+  if(clutchNext){
+    for(let y = BUF - SPAWN_UP - 1; y >= 0; y--){
+      if(bwFitsCells(bd, cells, x0, y)) return { x0: x0, y: y, topout: false };
+    }
+  }
+  /* 真生成失败（顶出）：❌ 最多画到「最高重试高度」BUF-SPAWN_UP（代码里向上重试 2 格），
+     不再画到 y=0 / overlay 顶边——那会离实际尝试的位置太远、误导玩家。 */
+  return { x0: x0, y: Math.max(0, BUF - SPAWN_UP), topout: true };
+}
+/* 抬升 g 行后的 spawn 位置（新盘面第 r 行 = 旧盘面第 r+g 行；底部 g 行垃圾按实心）。 */
+function bwSpawnSpotFromLifted(bd, type, G, clutchNext){
+  const shape = SHAPES[type];
+  const cells = shape ? shape[0].cells : null;
+  const x0 = type === "O" ? 4 : 3;
+  const g = Math.max(0, Math.floor(Number(G) || 0));
+  const tryY = function(y){
+    for(let i=0;i<cells.length;i++){
+      const c = x0 + cells[i][1], r = y + cells[i][0];
+      if(c < 0 || c >= COLS || r < 0) return false;
+      const src = r + g;
+      if(src >= TOT || bd[src][c]) return false;
+    }
+    return true;
+  };
+  const hasShape = !!(shape && cells);
+  if(hasShape){
+    for(let up = 0; up <= SPAWN_UP; up++){
+      const y = BUF - up;
+      if(tryY(y)) return { x0: x0, y: y, topout: false };
+    }
+    if(clutchNext){
+      for(let y = BUF - SPAWN_UP - 1; y >= 0; y--){
+        if(tryY(y)) return { x0: x0, y: y, topout: false };
+      }
+    }
+  }
+  return { x0: x0, y: Math.max(0, BUF - SPAWN_UP), topout: true };
+}
+/* 假设盘面：当前块硬降 → 锁定 → 消行塌陷。返回 { f, cleared, hardY }，f 为固定 scratch。 */
+function bwPredictBoard(bd, piece){
+  const f = bwCopyBoard(bd);
+  if(!piece || !SHAPES[piece.type]) return { f: f, cleared: 0, hardY: 0 };
+  const st = SHAPES[piece.type][piece.rot | 0] || SHAPES[piece.type][0];
+  let y = piece.y;
+  let guard = 0;
+  while(guard++ < TOT && bwFitsCells(f, st.cells, piece.x, y + 1)) y++;
+  const cells = st.cells;
+  for(let i=0;i<cells.length;i++){
+    const c = piece.x + cells[i][1], r = y + cells[i][0];
+    if(r >= 0 && r < TOT && c >= 0 && c < COLS) f[r][c] = 1;
+  }
+  const full = [];
+  for(let r=0;r<TOT;r++){
+    const row = f[r];
+    let ok = true;
+    for(let c=0;c<COLS;c++) if(!row[c]){ ok = false; break; }
+    if(ok) full.push(r);
+  }
+  if(full.length){
+    const keep = [];
+    for(let r=0;r<TOT;r++){ if(full.indexOf(r) < 0) keep.push(f[r]); }
+    const empt = [];
+    for(let i=0;i<full.length;i++){
+      const row = f[full[i]];
+      for(let c=0;c<COLS;c++) row[c] = 0;
+      empt.push(row);
+    }
+    const next = empt.concat(keep);
+    for(let r=0;r<TOT;r++) f[r] = next[r];
+  }
+  return { f: f, cleared: full.length, hardY: y };
+}
+/* 预测「下一块真正会生成的位置」+ 每格坐标（供 ① 画 ❌ 与自检共用）。 */
+function bwPredictSpawnSpot(side){
+  const isBot = side === "bot";
+  const bd = isBot ? (typeof BotField !== "undefined" ? BotField.board : null) : board;
+  const q = isBot ? (typeof BotField !== "undefined" ? BotField.queue : null) : queue;
+  const type = (q && q[0]) || null;
+  if(!bd || !bd.length || !type || !SHAPES[type]) return null;
+  const G = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
+  const clutchIn = isBot ? false : !!clutchPending;
+  const piece = isBot ? BotField.cur : cur;
+  let spot = null, cleared = 0, clutchAfter = false, liftedG = 0, liftTopout = false;
+  const spawnWindow = !(piece && SHAPES[piece.type]);
+  if(!spawnWindow){
+    const res = bwPredictBoard(bd, piece);
+    cleared = res.cleared;
+    if(cleared > 0){
+      clutchAfter = true;                       // 消行不抬垃圾 + Clutch 保证生成
+      spot = bwSpawnSpotFrom(res.f, type, true);
+    }else{
+      liftedG = G;
+      if(liftedG > 0 && bwLiftTopout(res.f, liftedG)){
+        liftTopout = true;
+        spot = { x0: type === "O" ? 4 : 3, y: Math.max(0, BUF - SPAWN_UP), topout: true };
+      }else if(liftedG > 0){
+        spot = bwSpawnSpotFromLifted(res.f, type, liftedG, false);
+      }else{
+        spot = bwSpawnSpotFrom(res.f, type, false);
+      }
+    }
+  }else{
+    if(G > 0 && bwLiftTopout(bd, G)){
+      liftTopout = true;
+      liftedG = G;
+      spot = { x0: type === "O" ? 4 : 3, y: 0, topout: true };
+    }else if(G > 0){
+      liftedG = G;
+      spot = bwSpawnSpotFromLifted(bd, type, G, clutchIn);
+    }else{
+      spot = bwSpawnSpotFrom(bd, type, clutchIn);
+    }
+  }
+  const cells = SHAPES[type][0].cells;
+  const out = [];
+  for(let i=0;i<cells.length;i++) out.push({ c: spot.x0 + cells[i][1], r: spot.y + cells[i][0] });
+  return {
+    side: isBot ? "bot" : "player", type: type, x0: spot.x0, y: spot.y, topout: !!spot.topout,
+    cells: out, cellCount: out.length,
+    G: G, liftedG: liftedG, cleared: cleared, clutchAfter: clutchAfter,
+    spawnWindow: spawnWindow, liftTopout: liftTopout
+  };
+}
+/* ③ 场地顶出模拟：硬降 → 锁定 → 消行塌陷 →（仅 0 消行时）抬 G 行 → 下一块标准生成检查。
+   消行 ≥1 时：不吃垃圾、不抬升，且 clutchPending 会让下一块用 findSpawnClutch 继续向上找，
+   一定生成 → 不预警（除非极端到 y=0 也放不下，忽略）。
+   返回 { topout, lines, G, hardY }；topout = true 表示会顶出（场地红框预警）。 */
+function bwFieldRisk(bd, piece, nextType, G){
+  if(!bd || !bd.length || !piece || !nextType) return null;
+  const shape = SHAPES[piece.type];
+  if(!shape || !SHAPES[nextType]) return null;
+  const f = bwCopyBoard(bd);
+  const st = shape[piece.rot | 0] || shape[0];
+  let y = piece.y;
+  while(bwFitsCells(f, st.cells, piece.x, y + 1)) y++;       // 硬降：找最低可落行
+  for(let i=0;i<st.cells.length;i++){                        // 原地锁定
+    const c = piece.x + st.cells[i][1], r = y + st.cells[i][0];
+    if(r >= 0 && r < TOT && c >= 0 && c < COLS) f[r][c] = 1;
+  }
+  // 消掉满行并塌陷（与引擎 collapseRows 同一语义：满行移除，上方行下落，顶部补空行）
+  const full = [];
+  for(let r=0;r<TOT;r++){
+    const row = f[r];
+    let ok = true;
+    for(let c=0;c<COLS;c++) if(!row[c]){ ok = false; break; }
+    if(ok) full.push(r);
+  }
+  let cleared = 0;
+  if(full.length){
+    const keep = [];
+    for(let r=0;r<TOT;r++){ if(full.indexOf(r) < 0) keep.push(f[r]); }
+    const empt = [];
+    for(let i=0;i<full.length;i++){
+      const row = f[full[i]];
+      for(let c=0;c<COLS;c++) row[c] = 0;
+      empt.push(row);
+    }
+    const next = empt.concat(keep);
+    for(let r=0;r<TOT;r++) f[r] = next[r];
+    cleared = full.length;
+  }
+  // 消行 → 不吃垃圾、不抬升，且 Clutch 保证下一块生成 → 不预警
+  if(cleared > 0) return { topout: false, lines: cleared, G: 0, hardY: y };
+  // 0 消行 → 才加这一波待受垃圾：抬升顶出 / 抬升后标准生成位放不下 → 预警
+  const g = Math.max(0, Math.floor(Number(G) || 0));
+  const topout = g > 0 && bwLiftTopout(f, g);
+  const spawnOk = !topout && (g > 0 ? bwSpawnFitsLifted(f, g, nextType) : bwSpawnFits(f, nextType));
+  return { topout: !spawnOk, lines: cleared, G: g, hardY: y };
+}
+/* ① 生成位 ❌ 的判定数据（maxH = 最高列高度，行；G = 最近一波待受攻击） */
+function bwDangerLevel(bd, G){
+  const g = Math.max(0, Math.floor(Number(G) || 0));
+  const maxH = (bd && bd.length) ? stackHeight(bd) : 0;
+  return { maxH: maxH, G: g, danger: maxH + g >= BW_DANGER_ROWS };
+}
+/* ① 下一块「实际会生成的位置」：按引擎 spawn() 的真实顺序计算 ——
+   先标准位 y=BUF（rot=0、x0），被占则逐格向上试 SPAWN_UP（BUF-1、BUF-2）；
+   仍被占且 clutchPending（上一手刚消行）→ 按 findSpawnClutch 继续向上试到 y=0；
+   全都放不下（真顶出）→ 返回 y=0（最高尝试位置）并标记 topout。
+   注：G 只参与 ① 的阈值判断，不参与这里的位置计算（用当前盘面）。 */
+function bwSpawnSpot(bd, type, clutchNext){
+  return bwSpawnSpotFrom(bd, type, clutchNext);
+}
+/* 在任意 canvas 上、给定设备像素矩形内画一个内缩的红色 ❌（自动裁到 canvas 内） */
+function bwStrokeX(ctx, xa, ya, xb, yb, W, H){
+  if(!ctx) return false;
+  if(xb <= 0 || xa >= W || yb <= 0 || ya >= H) return false;
+  const rx = Math.max(1, xb - xa), ry = Math.max(1, yb - ya);
+  const cw = Math.min(rx, ry);
+  let pad = Math.max(2, Math.round(cw * 0.20));
+  /* 被 overlay 边界裁掉一部分的格子（比如 r=BUF-1 只露出上半格）高度很小：
+     pad 自适应缩小，保证小格也能画一次 ❌，而不是整格消失。 */
+  if(pad * 2 + 3 > cw) pad = Math.max(0, Math.floor((cw - 3) / 2));
+  const ax = Math.max(0, xa + pad), bx = Math.min(W, xb - pad);
+  const ay = Math.max(0, ya + pad), by = Math.min(H, yb - pad);
+  if(bx - ax < 3 || by - ay < 3) return false;
+  ctx.beginPath();
+  ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+  ctx.moveTo(bx, ay); ctx.lineTo(ax, by);
+  ctx.stroke();
+  return true;
+}
+/* 20.5 行接缝专用：把 ❌ 拆成「上半 V」/「下半 Λ」两个半叉。
+   为什么不能两个半格各画一个完整 ❌：那会在上下半格各出现一个交叉点，拼起来是沙漏/双 X；
+   正确画法是上半格只画从顶部两角汇聚到接缝中点的两条斜线（V），下半格只画从中点散到底部
+   两角的两条斜线（Λ）——两半拼起来才是同一个 ❌、只有一个交叉点（正好在场地可见区顶边）。 */
+function bwHalfXStroke(ctx, xa, xb, ya, yb, top, W, H){
+  if(!ctx) return false;
+  if(xb <= 0 || xa >= W || yb <= 0 || ya >= H) return false;
+  const rx = Math.max(1, xb - xa), ry = Math.max(1, yb - ya);
+  /* pad 按「整格宽度」算（而不是半格高度）：这样接缝格拼出来的 ❌ 与普通整格 ❌
+     外框尺寸一致（c - 2*pad），不会出现「跨接缝的 X 比旁边的 X 大一圈」。 */
+  const cw = rx;
+  let pad = Math.max(2, Math.round(cw * 0.20));
+  if(pad * 2 + 3 > cw) pad = Math.max(0, Math.floor((cw - 3) / 2));
+  const ax = Math.max(0, xa + pad), bx = Math.min(W, xb - pad);
+  const cx = Math.max(0, Math.min(W, (xa + xb) / 2));
+  if(top){
+    const ay = Math.max(0, ya + pad), by = Math.min(H, yb);      // 顶端两角 → 接缝中点
+    if(bx - ax < 2 || by - ay < 2) return false;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay); ctx.lineTo(cx, by);
+    ctx.moveTo(bx, ay); ctx.lineTo(cx, by);
+    ctx.stroke();
+  }else{
+    const ay = Math.max(0, ya), by = Math.min(H, yb - pad);      // 接缝中点 → 底端两角
+    if(bx - ax < 2 || by - ay < 2) return false;
+    ctx.beginPath();
+    ctx.moveTo(cx, ay); ctx.lineTo(ax, by);
+    ctx.moveTo(cx, ay); ctx.lineTo(bx, by);
+    ctx.stroke();
+  }
+  return true;
+}
+function bwStyleX(ctx, cwPx){
+  if(!ctx) return;
+  ctx.save();
+  ctx.strokeStyle = BW_RED;
+  /* ❌ 直接用两条直线画（不是字体/字符）：线宽按整格宽的 10% 控制、平头线帽，
+     这样粗细/端点可精确控制；接缝格只是把这两条线在场地可见区顶边裁成上下两段，
+     两段拼起来仍是同两条直线组成的同一个 X。 */
+  ctx.lineWidth = Math.max(2, Math.round(cwPx * 0.10));
+  ctx.lineCap = "butt";
+}
+/* ① 生成位在可见区上方（r < BUF）的 ❌：只画在专用的「顶部 overlay」上，与超屏视野设置无关。
+   映射：overlay 底边 = 场地可见区顶边（矩阵行 19.5），与场地共用设备像素网格：
+     oy = H + (r - FIELD_TOP_ROW) * cellDev（H = overlay 位图高，cellDev = 偶数设备格宽）；
+   超出 overlay 顶边 → clamp 到 overlay 顶边画一次；并用 (c, clamp 后的屏幕 y) 去重，
+   绝不让两个不同格子在屏幕上叠成同一行 2 个 ❌。
+   记录本侧 X 格子集合（keys / dups / 数量），供自检断言「每个 spawn 格唯一」。
+   没有 overlay（极端情况）→ 退化成主场地顶边 y=0 画一次（同样去重）。 */
+const BW_LAST_X = { player: null, bot: null };
+function bwDrawXTop(st, cells){
+  const info = { drawn: 0, unique: 0, dropped: 0, clamped: 0, W: 0, H: 0, keys: [], dups: [], fallback: false };
+  if(!st || !st.ctx || !cells || !cells.length) return info;
+  const ctx = st.ctx, W = st.W, H = st.H;
+  info.W = W; info.H = H;
+  const cwPx = cellDev;
+  const seen = Object.create(null);
+  bwStyleX(ctx, cwPx);
+  for(let i=0;i<cells.length;i++){
+    const q = cells[i];
+    if(q.c < 0 || q.c >= COLS || q.r < 0) continue;
+    const xa = q.c * cellDev, xb = (q.c + 1) * cellDev;
+    let oy0, oy1;
+    if(q.half){
+      /* 可见区顶部的半格（矩阵行 BUF-1 = 19，可见区只露出它 19.5..20 的下半格）：
+         顶部 overlay 只画「上半格」（19..19.5），下半格交给主场地顶边画——
+         两半在场地顶边接缝处拼成一个完整的 ❌，不能整格都塞进 overlay。 */
+      oy0 = H - Math.round(cellDev / 2);
+      oy1 = H;
+    }else{
+      oy0 = H + (q.r - FIELD_TOP_ROW) * cellDev; // 底边对齐场地内容顶边（普通 19.5 / 预留 18）
+      oy1 = oy0 + cwPx;
+      if(oy0 < 0){ oy0 = 0; oy1 = Math.min(cwPx, H); info.clamped++; }   // 超出 overlay 顶部 → clamp 到顶边
+      if(oy1 > H) oy1 = H;
+    }
+    const key = q.c + "," + oy0 + (q.half ? ",h" : "");    // 屏幕槽位：clamp 后同一列同一 y 视为同一格
+    if(seen[key]){ info.dropped++; info.dups.push(key); continue; }
+    seen[key] = 1;
+    info.keys.push(key);
+    if(q.half){
+      if(bwHalfXStroke(ctx, xa, xb, oy0, oy1, true, W, H)) info.drawn++;
+    }else if(bwStrokeX(ctx, xa, oy0, xb, oy1, W, H)) info.drawn++;
+  }
+  ctx.restore();
+  info.unique = info.drawn;
+  return info;
+}
+function bwDrawXTopFallback(fctx, cells, W, H){
+  const info = { drawn: 0, unique: 0, dropped: 0, clamped: 0, W: W, H: H, keys: [], dups: [], fallback: true };
+  if(!fctx || !cells || !cells.length) return info;
+  const cwPx = cellDev;
+  const seen = Object.create(null);
+  bwStyleX(fctx, cwPx);
+  for(let i=0;i<cells.length;i++){
+    const q = cells[i];
+    if(q.c < 0 || q.c >= COLS) continue;
+    /* 顶半格（r=BUF-1 的 19..19.5）：它的下半格已经由 bwDrawSpawnX 画在主场地顶边，
+       没有 overlay 时不再在顶边画一个整格 ❌，避免同一格出现两次。 */
+    if(q.half) continue;
+    const xa = q.c * cellDev, xb = (q.c + 1) * cellDev;
+    const key = q.c + ",0";
+    if(seen[key]){ info.dropped++; info.dups.push(key); continue; }
+    seen[key] = 1; info.keys.push(key);
+    if(bwStrokeX(fctx, xa, 0, xb, Math.min(cwPx, H), W, H)){ info.drawn++; info.clamped++; }
+  }
+  fctx.restore();
+  info.unique = info.drawn;
+  return info;
+}
+/* ① 在场地画布上给「预测的下一块生成位」每一格画红 ❌：
+   可见区（r >= BUF）画在主场地 canvas；可见区上方（r < BUF）只画在顶部 overlay，
+   绝不在主场地顶边再补半格 / 同时叠两层（避免同一格被画两次、出现“一行 2 个 ❌”）。 */
+function bwDrawSpawnX(fctx, fieldCv, side, bd, nextType, G, W, H){
+  const sideKey = side === "bot" ? "bot" : "player";
+  BW_LAST_X[sideKey] = null;
+  if(!bwEnabled() || !fctx || !bd || !bd.length || !nextType) return false;
+  if(!bwDangerLevel(bd, G).danger) return false;
+  const pred = bwPredictSpawnSpot(sideKey);
+  if(!pred) return false;
+  /* 20.5 行可见区的接缝处理：矩阵行 BUF-1(19) 只有下半格(19.5..20)在场地可见区里，
+     上半格(19..19.5)在场地上方。所以这一行要「拆成两半」画：
+       · 主场地 canvas 顶边 0..0.5 格 → 下半格；
+       · 顶部 overlay 底边 H-0.5 格..H → 上半格；
+     两半拼起来才是完整 ❌；不拆就会像用户截图那样在接缝处只剩半个 X / 位置错半格。 */
+  const mainCells = [], mainHalf = [], topCells = [], topHalf = [];
+  const ftr = FIELD_TOP_ROW;
+  const halfTop = Math.abs(ftr - Math.floor(ftr)) > 1e-6;   // 普通模式 19.5 → 顶部有半格接缝；预留模式 18 → 无半格
+  for(let i=0;i<pred.cells.length;i++){
+    const q = pred.cells[i];
+    if(q.r >= Math.ceil(ftr) && q.r < TOT && q.c >= 0 && q.c < COLS) mainCells.push(q);
+    else if(halfTop && q.r === Math.floor(ftr)){ mainHalf.push(q); topHalf.push({ r: q.r, c: q.c, half: 1 }); }
+    else if(q.r >= 0) topCells.push(q);
+  }
+  const cwPx = cellDev;
+  if(mainCells.length || mainHalf.length){
+    bwStyleX(fctx, cwPx);
+    for(let i=0;i<mainCells.length;i++){
+      const q = mainCells[i];
+      bwStrokeX(fctx,
+        q.c * cellDev, (q.r - ftr) * cellDev,
+        (q.c + 1) * cellDev, (q.r + 1 - ftr) * cellDev, W, H);
+    }
+    const halfCw = Math.max(1, Math.round(cellDev / 2));
+    for(let i=0;i<mainHalf.length;i++){
+      const q = mainHalf[i];
+      bwHalfXStroke(fctx, q.c * cellDev, (q.c + 1) * cellDev, 0, halfCw, false, W, H);
+    }
+    fctx.restore();
+  }
+  let topSt = null, topInfo = null;
+  const topAll = topCells.concat(topHalf);
+  if(topAll.length){
+    topSt = gpTopAcquire(sideKey, fieldCv);
+    if(topSt) topInfo = bwDrawXTop(topSt, topAll);
+    else topInfo = bwDrawXTopFallback(fctx, topAll, W, H);
+  }
+  const drawnTop = topInfo ? topInfo.drawn : 0;
+  /* 逻辑格子数：mainHalf 和 topHalf 是「同一个矩阵格（行 BUF-1）的上下两半」，
+     只算一次；topCells 是可见区完全上方的格。 */
+  const logicalCells = mainCells.length + mainHalf.length + topCells.length;
+  const dropped = topInfo ? topInfo.dropped : 0;
+  const keys = [];
+  for(let i=0;i<mainCells.length;i++) keys.push("m:" + mainCells[i].c + "," + mainCells[i].r);
+  for(let i=0;i<mainHalf.length;i++) keys.push("mb:" + mainHalf[i].c);
+  if(topInfo) for(let k=0;k<topInfo.keys.length;k++) keys.push("t:" + topInfo.keys[k]);
+  BW_LAST_X[sideKey] = {
+    type: pred.type, danger: true,
+    spawnSpot: { x0: pred.x0, y: pred.y, topout: pred.topout },
+    spawnWindow: pred.spawnWindow, cleared: pred.cleared, clutchAfter: pred.clutchAfter,
+    spawnG: pred.G, liftedG: pred.liftedG, liftTopout: pred.liftTopout,
+    spawnCellCount: pred.cellCount,
+    mainCells: mainCells.length, mainHalf: mainHalf.length, topCells: topCells.length,
+    xCells: Math.max(0, logicalCells - dropped),
+    xUnique: Math.max(0, logicalCells - dropped),
+    xDropped: dropped,
+    xClamped: topInfo ? topInfo.clamped : topAll.length,
+    xKeys: keys,
+    xDups: topInfo ? topInfo.dups.slice() : [],
+    fallback: !!(topInfo && topInfo.fallback),
+    overlay: topSt ? { W: topSt.W, H: topSt.H, hCss: topSt.g ? (topSt.g.hDev / dpr) : 0, hCell: topSt.g ? (topSt.g.cellDev / dpr) : 0, hDev: topSt.g ? topSt.g.hDev : 0 } : null
+  };
+  return true;
+}
+/* ②③ 红色外发光：HOLD 卡片 / 场地画布的 box-shadow。
+   节点变化时才读一次「主题 / 用户原有」的计算值作为底（叠加红色外发光），
+   关闭 / 安全时把 inline 值恢复成进入前的原样，绝不覆盖用户 / 主题原有样式。 */
+const BW_UI = {
+  holdL: { node:null, on:null, inline:"", base:"" },
+  holdR: { node:null, on:null, inline:"", base:"" },
+  fieldL: { node:null, on:null, inline:"", base:"" },
+  fieldR: { node:null, on:null, inline:"", base:"" }
+};
+function bwCardOf(cv){
+  if(!cv) return null;
+  try{ return cv.closest ? cv.closest(".card") : null; }catch(e){ return null; }
+}
+let BW_CARDS = null;
+function bwCardNode(side){
+  if(!BW_CARDS) BW_CARDS = { holdL: bwCardOf(el("cvHold")), holdR: bwCardOf(el("cvBotHold")) };
+  return side === "bot" ? BW_CARDS.holdR : BW_CARDS.holdL;
+}
+function bwSetShadow(st, node, on){
+  if(!node) return;
+  if(st.node !== node){
+    // 节点换了：先把旧节点的 inline 样式恢复
+    if(st.node && st.on){
+      try{ st.node.style.boxShadow = st.inline || ""; st.node.classList.remove("bw-warn"); }catch(e){}
+    }
+    st.node = node; st.on = null;
+    st.inline = node.style.boxShadow || "";
+    st.base = "";
+    try{
+      const comp = getComputedStyle(node).boxShadow;
+      if(comp && comp !== "none") st.base = comp;
+    }catch(e){ st.base = ""; }
+  }
+  const want = !!on;
+  if(st.on === want) return;
+  st.on = want;
+  if(want){
+    node.style.boxShadow = (st.base ? st.base + ", " : "") + BW_SHADOW_ON;
+    node.classList.add("bw-warn");
+    try{ node.setAttribute("data-bw-warn", "1"); }catch(e){}
+  }else{
+    node.style.boxShadow = st.inline || "";
+    node.classList.remove("bw-warn");
+    try{ node.removeAttribute("data-bw-warn"); }catch(e){}
+  }
+}
+/* 每帧调用：算这一侧两种顶出预警并更新 DOM 红影（关闭开关时全部恢复原样） */
+function bwUpdateSide(side){
+  const isBot = side === "bot";
+  const bd = isBot ? (typeof BotField !== "undefined" ? BotField.board : null) : board;
+  const ready = bwEnabled() && !!bd && bd.length > 0 && (!isBot || versusMode());
+  let holdWarn = false, fieldWarn = false;
+  if(ready){
+    const canH = isBot ? BotField.canHold !== false : canHold !== false;
+    const holdPiece = isBot ? BotField.hold : holdType;
+    const q = isBot ? BotField.queue : queue;
+    const piece = isBot ? BotField.cur : cur;
+    const nextType = q && q[0];
+    /* Clutch 只存在于玩家侧 spawn()：BOT 侧 spawn 没有 Clutch 兜底 */
+    const clutchNext = isBot ? false : !!clutchPending;
+    holdWarn = bwHoldTopout(bd, holdPiece, q, canH, clutchNext);
+    const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
+    const risk = bwFieldRisk(bd, piece, nextType, g);
+    fieldWarn = !!(risk && risk.topout);
+  }
+  const fieldCv = isBot ? el("botBoard") : el("board");
+  bwSetShadow(BW_UI[isBot ? "holdR" : "holdL"], bwCardNode(side), holdWarn);
+  bwSetShadow(BW_UI[isBot ? "fieldR" : "fieldL"], fieldCv, fieldWarn);
+}
+/* 自检 / 调试只读出口（正常页面不调用） */
+try{
+  window.__blockWarn = function(side){
+    const isBot = side === "bot";
+    const bd = isBot ? BotField.board : board;
+    if(!bd || !bd.length) return null;
+    const G = isBot ? gpPendingLinesBot() : gpPendingLinesLeft();
+    const q = isBot ? BotField.queue : queue;
+    const holdPiece = isBot ? BotField.hold : holdType;
+    const canH = isBot ? BotField.canHold : canHold;
+    const piece = isBot ? BotField.cur : cur;
+    const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
+    const d = bwDangerLevel(bd, G);
+    const clutchNext = isBot ? false : !!clutchPending;
+    const nextType = (q && q[0]) || null;
+    const pred = bwPredictSpawnSpot(isBot ? "bot" : "player");
+    const fieldRisk = bwFieldRisk(bd, piece, nextType, g);
+    return {
+      enabled: bwEnabled(), danger: d.danger, maxH: d.maxH, G: d.G,
+      clutchPending: clutchNext,
+      spawnType: nextType,
+      spawnSpot: pred ? { x0: pred.x0, y: pred.y, topout: pred.topout } : null,
+      predict: pred,
+      x: BW_LAST_X[isBot ? "bot" : "player"],
+      holdPiece: holdPiece || nextType,
+      holdWarn: bwHoldTopout(bd, holdPiece, q, canH, clutchNext),
+      fieldRisk: fieldRisk,
+      spawnG: g
+    };
+  };
+}catch(e){}
+
+/* 攻击条渲染：底部对齐，每行攻击占半格高，条子可以高过场地 */
+function drawAtkBar(cv, queue){
+  if(!cv) return;
+  const total = atkTotal(queue);
+  const lineH = cell; // 每行攻击 = 1 格，和场地的行对齐
+  const wCss = Math.max(8, Math.round(cell * 0.4));
+  /* 预留超屏模式：场地可视总高 = 20.5 + 1.5 行条带 = 22 行；攻击条按 22 行的场地对齐
+     （每行仍 = 1 格，底边贴场地底边）。普通模式保持 20.5 行基线。 */
+  const reserve = overflowReserveOn();
+  const fieldRows = reserve ? (VIS_ROWS + OVER_ROWS) : VIS_ROWS;
+  const boardHCss = cell * fieldRows;
+  const boardHDev = Math.round(boardHCss * dpr);           // = cellDev * fieldRows，设备像素精确
+  const gapDev = Math.max(1, Math.round(dpr));
+  const totalRowsDev = Math.round(total * lineH * dpr);    // = total * cellDev
+  const barWDev = Math.max(1, Math.round(wCss * dpr));
+  const barHDev = Math.max(boardHDev, totalRowsDev + queue.length * gapDev + 1);
+  if(cv._bh !== barHDev || cv._bw !== barWDev){
+    cv._bh = barHDev; cv._bw = barWDev;
+    cv.width = barWDev; cv.height = barHDev;
+    // CSS 尺寸 = 位图 / dpr（允许小数）：位图与 CSS 比例严格 1:1，不被浏览器二次缩放
+    cv.style.width = (barWDev / dpr) + "px";
+    cv.style.height = (barHDev / dpr) + "px";
+  }
+  /* 用「场地底边相对 wrap 底边」的实际 rect 差值定位（不再用 clientHeight / 半格四舍五入），
+     普通 20.5 行、预留 22 行都让条子底边与场地底边严格落在同一设备像素行。 */
+  const wrap = cv.parentElement;
+  let bottomCss = ((wrap ? wrap.clientHeight : 0) - boardHCss) / 2;
+  try{
+    const boardCv = (cv.id === "botAtkBar") ? el("botBoard") : el("board");
+    if(wrap && boardCv){
+      const wr = wrap.getBoundingClientRect(), br = boardCv.getBoundingClientRect();
+      if(wr.height > 2 && br.height > 2) bottomCss = wr.bottom - br.bottom;
+    }
+  }catch(e){}
+  cv.style.bottom = Math.max(0, bottomCss).toFixed(3) + "px";
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(255,255,255,.05)";
+  ctx.fillRect(0, 0, W, H);
+  // 场地高度基准线（超过它的部分说明条子里堆得比场地还高）；= 场地顶边设备像素行
+  const boardH = boardHDev;
+  if(H > boardH + 1){
+    ctx.fillStyle = "rgba(255,255,255,.10)";
+    ctx.fillRect(0, H - boardH, W, 1);
+  }
+  const gap = gapDev;
+  let y = H;
+  for(let i=0;i<queue.length;i++){
+    const h = Math.max(1, Math.round(queue[i] * lineH * dpr));
+    y -= h;
+    if(y < 0){ // 超出画布的部分裁掉，但画布本身已经按总高度算过了
+      y = 0;
+    }
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255,92,122,.85)" : "rgba(255,150,90,.85)";
+    ctx.fillRect(0, y, W, Math.max(1, h - gap));
+    y -= gap;
+  }
+}
+function drawAttackBars(){
+  if(!versusMode() && !soloBackfireMode() && !soloNukeMode()){
+    // 马拉松 / 练习：攻击条不显示（CSS 里 display:none），这里顺手清掉上一次留下的像素
+    for(const id of ["atkBar", "botAtkBar"]){
+      const cv = el(id);
+      if(cv && (cv._bw || cv._w)){
+        const ctx = cv.getContext("2d");
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        cv._w = 0; cv._h = 0; cv._bw = 0; cv._bh = 0;
+      }
+    }
+    return;
+  }
+  /* 单人反噬练习：攻击条显示自己的 backfirePending（下一块出场前就会抬回来）。
+     人机对战 Backfire 入口：pending 也画进去，否则看起来条是空的。 */
+  const atkBarP = (playerGarbagePending > 0 || backfirePending > 0)
+    ? playerAtk.concat([backfirePending + playerGarbagePending].filter(function(v){ return v > 0; }))
+    : playerAtk;
+  drawAtkBar(el("atkBar"), atkBarP);
+  if(versusMode()) drawAtkBar(el("botAtkBar"), botAtk);
+}
+
+/* SECTION: 对战日志 v2 —— 只记关键事件 + 汇总，便于事后分析 */
+let vsT0 = 0, vsResult = "", vsEvents = [];
+const vsStats = {
+  P: { pieces: 0, lines: 0, clear: [0,0,0,0,0], atk: 0, taken: 0, maxH: 0, spin: 0 },
+  B: { pieces: 0, lines: 0, clear: [0,0,0,0,0], atk: 0, taken: 0, maxH: 0, spin: 0 }
+};
+function vsLogBegin(){
+  vsT0 = performance.now(); vsResult = ""; vsEvents = [];
+  for(const k of ["P","B"]){ const s = vsStats[k]; s.pieces = 0; s.lines = 0; s.clear = [0,0,0,0,0]; s.atk = 0; s.taken = 0; s.maxH = 0; s.spin = 0; }
+}
+function vsLogEvent(side, msg){
+  if(!vsT0) return;
+  vsEvents.push("[" + ((performance.now() - vsT0) / 1000).toFixed(1) + "s] " + side + " " + msg);
+}
+function stackHeight(board){
+  for(let r=0;r<TOT;r++){
+    for(let c=0;c<COLS;c++) if(board[r][c]) return TOT - r;
+  }
+  return 0;
+}
+function vsBoardText(board){
+  const out = [];
+  for(let r=BUF;r<TOT;r++){
+    let line = "";
+    for(let c=0;c<COLS;c++) line += board[r][c] ? "#" : ".";
+    out.push(line);
+  }
+  return out;
+}
+function vsSideText(side, name, extra){
+  const s = vsStats[side];
+  const dur = vsT0 ? (performance.now() - vsT0) / 1000 : 0;
+  const pps = dur > 0 ? (s.pieces / dur).toFixed(2) : "0";
+  return name + ": 落块 " + s.pieces + " (" + pps + "/s) | 消行 " + s.lines +
+    " [单 " + s.clear[1] + " 双 " + s.clear[2] + " 三 " + s.clear[3] + " 四 " + s.clear[4] + "]" +
+    " | 攻击 " + s.atk + (s.spin ? " | 旋转消除 " + s.spin : "") + " | 吃垃圾 " + s.taken + " | 最高堆高 " + s.maxH + (extra || "");
+}
+function vsLogText(){
+  const out = [];
+  out.push("方块狂潮 · 人机对战日志");
+  out.push("时间: " + (vsT0 ? new Date(Date.now() - (performance.now() - vsT0)).toLocaleString() : new Date().toLocaleString()));
+  out.push("结果: " + (vsResult || "未结束"));
+  out.push(botLearnText());
+  out.push("");
+  out.push("【汇总】");
+  out.push(vsSideText("P", "玩家"));
+  out.push(vsSideText("B", "BOT "));
+  out.push("");
+  out.push("【关键事件】消行 / 攻击 / 吃垃圾 / 结束");
+  out.push(vsEvents.length ? vsEvents.join("\n") : "（无）");
+  out.push("");
+  out.push("【终局场地】#=有块 .=空");
+  out.push("玩家:");
+  out.push(vsBoardText(board).join("\n"));
+  out.push("BOT:");
+  out.push(vsBoardText(BotField.board).join("\n"));
+  return out.join("\n");
+}
+function exportMatchLog(){
+  const text = vsLogText();
+  try{
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "match-log-" + Date.now() + ".txt";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 3000);
+  }catch(e){}
+  try{ console.log(text); }catch(e){}
+  return text;
+}
+window.getMatchLog = function(){ return vsLogText(); };
+window.exportMatchLog = exportMatchLog;
+
+/* ==========================================================================
+   SECTION: 输入 / 走位日志（仅人机对战）
+   目的：排查「方块突然飞到两侧 / 一贴墙就锁」这类问题。只记文本，不参与游戏逻辑。
+   记录内容：方向键按下/松开（含 DAS 计时、next、charged、blocked、active、pending）、
+             每一次横移（×→×）、出块（类型/位置 + 当时的 DAS 状态）、锁定（含消行）、
+             预输入结算、BOT 的每个动作，以及「一帧内横移超过 1 格」的可疑行（!!）。
+   导出：设置 → 导出输入日志；也可以在控制台 getInputLog() / exportInputLog()。
+   ========================================================================== */
+var inLogOn = true, inLog = [], inLogT0 = 0, inLogFrame = 0, inLogX = null;
+var inLogPrevT = 0, inLogUpAt = { L: -1, R: -1 };   // 上一帧结束时刻 / 每侧最近一次松开的处理时刻
+var IN_LOG_MAX = 20000;   // 约 8~10 分钟的对局；只保留最近这么多条
+function inLogReset(){ inLog = []; inLogT0 = 0; inLogFrame = 0; inLogX = null; inLogPrevT = 0; inLogUpAt = { L: -1, R: -1 }; }
+function inLogEnsureT0(){ if(!inLogT0) inLogT0 = gameNow(); }
+
+function inEvText(at, lag){
+  const rel = ((at - inLogT0) / 1000);
+  return " ev+" + rel.toFixed(4) + "s 延迟+" + Math.max(0, lag).toFixed(1) + "ms";
+}
+
+function ilog(tag, msg){
+  if(!inLogOn || !versusMode()) return;
+  inLogEnsureT0();
+  const t = ((gameNow() - inLogT0) / 1000).toFixed(4);   // 0.1ms 精度
+  inLog.push("[" + t + "s f" + inLogFrame + "] " + tag + " " + msg);
+  if(inLog.length > IN_LOG_MAX) inLog.splice(0, inLog.length - IN_LOG_MAX);
+}
+function inHeldText(){
+  const L = held.L, R = held.R;
+  return "t(" + L.t.toFixed(0) + "," + R.t.toFixed(0) + ")" +
+         " ns(" + L.next.toFixed(0) + "," + R.next.toFixed(0) + ")" +
+         " ch(" + (L.charged?1:0) + (R.charged?1:0) + ")" +
+         " dn(" + (L.down?1:0) + (R.down?1:0) + ")" +
+         " bl(" + (L.blocked?1:0) + (R.blocked?1:0) + ")" +
+         " pd(" + (L.pending?1:0) + (R.pending?1:0) + ")" +
+         " act=" + (held.active || "-") + " soft=" + (held.soft?1:0);
+}
+function inCurText(){ return cur ? (cur.type + " x" + cur.x + " r" + cur.rot + " y" + cur.y) : "null"; }
+/* 每帧检查：一帧内横移超过 1 格就记一行 !! 并给出判断依据 */
+function inLogFrameTick(){
+  if(!inLogOn || !versusMode()) return;
+  inLogFrame++;
+  const frameNow = gameNow();
+  if(!cur){ inLogX = null; inLogPrevT = frameNow; return; }
+  if(inLogX !== null && inLogX !== cur.x && Math.abs(cur.x - inLogX) > 1){
+    const d = cur.x - inLogX, side = d < 0 ? "L" : "R", st = held[side];
+    let why;
+    if(st.down && st.charged) why = "DAS 已满 → ARR 续移";
+    else if(st.down) why = "DAS 未满(!!)";
+    else if(inLogUpAt[side] >= inLogPrevT)
+      why = "同帧松开：位移发生在松开之前（松开于 " + (frameNow - inLogUpAt[side]).toFixed(1) + "ms 前）";
+    else why = "没有按着这个方向(!!)";
+    ilog("!!JUMP", "x " + inLogX + "→" + cur.x + "  " + why + "  " + inHeldText());
+  }
+  inLogX = cur.x;
+  inLogPrevT = frameNow;
+}
+function getInputLog(){
+  const out = [];
+  out.push("方块狂潮 · 人机对战 输入 / 走位日志");
+  out.push("时间: " + new Date().toLocaleString());
+  out.push("参数: DAS " + tune.das + "ms | ARR " + tune.arr + "ms | SDF " + tune.sdf + "ms | 出现延迟 " + tune.spawnWait + "ms | 锁定 " + tune.lock + "ms / 重置 " + tune.resets + " 次");
+  out.push("横移手感: 计时=精确(按键时刻) | 跨块接续延迟 DCD=" + (Math.max(0, Number(tune.dcd) || 0)) + "ms");
+  out.push("键位: ← " + keys.left + " | → " + keys.right + " | 硬降 " + keys.hard + " | 暂存 " + keys.hold + " | 软降 " + keys.soft);
+  out.push("当前: 模式 " + tune.mode + " | 落块 " + pieces + " | cur " + inCurText() + " | " + inHeldText());
+  out.push("      spawnWait=" + (spawnWait === null ? "-" : spawnWait) + " clearing=" + (clearing ? "Y" : "n") + " paused=" + paused + " over=" + over);
+  out.push("");
+  let jump = 0;
+  for(const line of inLog) if(line.indexOf("!!") >= 0) jump++;
+  out.push("【日志】共 " + inLog.length + " 条；可疑行(!!) " + jump + " 条 —— 搜 !! 直接定位");
+  out.push("说明: KEY↓/↑ 方向键（含 DAS 的 t/next/charged/blocked/pending）；MOVE 每次横移；");
+  out.push("      SPAWN 出块（含当时 DAS 状态）；ROT 旋转（含踢墙序号）；LOCK 落子（含消行）；PRE 预输入；BOT BOT 的动作。");
+  out.push("      时间精度: 0.1ms（[秒.四位]）；KEY↓/↑ 额外给出 ev+（事件真实时刻，相对日志起点）与“延迟”（处理比事件晚多少）。");
+  out.push("      !!STALL = 这一帧主线程被卡住（dt>40ms）；横移按真实按住时长算，不受影响。");
+  out.push("      横移只在「最后按下且仍按住」的方向上重复（看 act 字段）；另一个方向即使超过 DAS 也不会动。");
+  out.push("      KEY↑ 的「按住Nms」用事件自带时间戳算（保留 0.1ms）；跨块接续时新块会继承已蓄满的 DAS。");
+  out.push("      !!JUMP = 一帧内横移超过 1 格；判断: DAS 已满 → ARR 续移 / DAS 未满(!!) / 同帧松开（位移在松开之前） / 没有按着(!!)。");
+  for(const line of inLog) out.push(line);
+  return out.join("\n");
+}
+function exportInputLog(){
+  const text = getInputLog();
+  try{
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "input-log-" + Date.now() + ".txt";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 3000);
+  }catch(e){}
+  try{ console.log(text); }catch(e){}
+  try{ if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function(){}); }catch(e){}
+  return text;
+}
+window.getInputLog = getInputLog;
+window.exportInputLog = exportInputLog;
+
+/* SECTION: BOT 自学习 —— 与玩家对战时在线调参
+   思路：把 BOT 的评估权重当成"基因"，每局用「最优基因 + 随机扰动」去打；
+   打完按胜负与攻击效率给分，分数更高就采纳新基因，否则回退。基因存在 localStorage，
+   所以同一浏览器里打得越多，BOT 越贴近克制你的打法。 */
+/* 权重默认值来自自测调优（每档 600 块 × 多组随机序列）：单行消罚得重、空洞罚得重、
+   T 槽潜力给高权重以后，攻击输出比旧默认高约 25%，而且约三分之一的攻击来自旋转消除。
+   改过评估逻辑后记得把 BOT_GENE_VER +1，好让老存档里的旧基因失效。 */
+const BOT_GENE_VER = 11;
+const BOT_GENE_DEFAULT = { agg: 0.40, lines: 0.76, holes: 3.00, cover: 1.00, dee: 0, high: 10.0, dig: 4.0, bump: 0.03, atk: 0.6, tspin: 0 };
+let botGene = BOT_GENE_DEFAULT;
+let botLearn = { ver: BOT_GENE_VER, best: null, bestScore: -1e9, games: 0, wins: 0, sigma: 0.18, used: null, avg: null };
+(function loadBotBrain(){
+  try{
+    const v = JSON.parse(localStorage.getItem("blockfall.bot.v1") || "null");
+    // 基因版本不一致就不认：评估逻辑改了，旧的最优基因可能反而是坑
+    if(v && v.ver === BOT_GENE_VER && v.best && typeof v.best.agg === "number"){
+      botLearn.best = v.best;
+      botLearn.bestScore = Number(v.bestScore) || -1e9;
+      botLearn.games = Number(v.games) || 0;
+      botLearn.wins = Number(v.wins) || 0;
+      botLearn.sigma = Math.max(0.04, Math.min(0.4, Number(v.sigma) || 0.18));
+    }
+  }catch(e){}
+})();
+function saveBotBrain(){
+  try{ localStorage.setItem("blockfall.bot.v1", JSON.stringify(botLearn)); }catch(e){}
+}
+function botGeneNoise(base, sigma){
+  const g = {};
+  for(const k of Object.keys(BOT_GENE_DEFAULT)){
+    // 老存档里可能没有新加的权重键，缺的按默认值算，避免 NaN 污染整局
+    const src = (base && typeof base[k] === "number") ? base[k] : BOT_GENE_DEFAULT[k];
+    const v = src * (1 + (Math.random() * 2 - 1) * sigma);
+    g[k] = Math.max(0.02, Math.min(3.0, v));
+  }
+  return g;
+}
+/* 每局开始：最优基因 + 探索噪声 */
+function botBeginLearning(){
+  botGene = botGeneNoise(botLearn.best || BOT_GENE_DEFAULT, botLearn.best ? botLearn.sigma : 0.4);
+  botLearn.used = botGene;
+}
+/* 每局结束：按「存活块数 + 攻击效率 + 胜负」综合评分，更优就采纳。
+   旧版有两个致命问题，导致"学了等于没学"：
+     ① 一局只有胜负一个样本，噪声（随机序列、垃圾节奏）远大于参数差异；
+     ② bestScore 永不衰减 —— 第一局侥幸赢一局就顶到满分，之后永远比不过，学习当场冻结。
+   现在：分数改成连续的（存活块数占大头）、bestScore 每局衰减 3%、探索幅度衰减也放慢。 */
+function botEndLearning(playerWon){
+  const used = botLearn.used || botGene;
+  const myAtk = vsStats.B.atk, oppAtk = vsStats.P.atk;
+  const eff = (myAtk + 1) / (oppAtk + 2);          // 攻击效率比
+  const survived = Math.min(1, (BotField.pieces || 0) / 200);   // 0~1：活到 200 块算满分
+  const score = survived * 1.0 + Math.min(0.6, eff * 0.3) + (playerWon ? 0 : 0.2);
+  botLearn.games++;
+  if(!playerWon) botLearn.wins++;
+  /* 指数滑动平均当作"当前水平"：比一次性的最好分稳得多 */
+  botLearn.avg = (typeof botLearn.avg === "number") ? (botLearn.avg * 0.85 + score * 0.15) : score;
+  /* 衰减：让靠运气顶上去的高分慢慢退场，学习不会永久冻结 */
+  if(botLearn.bestScore > -1e8) botLearn.bestScore *= 0.97;
+  if(!botLearn.best || score > botLearn.bestScore){
+    botLearn.best = Object.assign({}, used);
+    botLearn.bestScore = score;
+  }
+  // 探索幅度随局数缓慢收缩，但保留最小 0.06，避免完全僵化
+  botLearn.sigma = Math.max(0.06, 0.22 / (1 + botLearn.games * 0.03));
+  saveBotBrain();
+}
+function botLearnText(){
+  const wr = botLearn.games ? Math.round(100 * botLearn.wins / botLearn.games) : 0;
+  const avg = (typeof botLearn.avg === "number") ? botLearn.avg.toFixed(2) : "-";
+  const bt = (botLearn.bestScore > -1e8) ? botLearn.bestScore.toFixed(2) : "-";
+  return "BOT 学习: 第 " + (botLearn.games + 1) + " 局 · 已学 " + botLearn.games +
+         " 局 · 胜率 " + wr + "% · 水平 " + avg + " · 最优 " + bt + " · σ " + botLearn.sigma.toFixed(2);
+}
+function resetBotBrain(){
+  botLearn = { ver: BOT_GENE_VER, best: null, bestScore: -1e9, games: 0, wins: 0, sigma: 0.18, used: null, avg: null };
+  botGene = BOT_GENE_DEFAULT;
+  saveBotBrain();
+}
+
+/* 供渲染 / 调试查看 */
+window.getBotBrain = function(){ return { gene: botGene, learn: botLearn }; };
+window.resetBotBrain = resetBotBrain;
+
+/* SECTION: overlay */
+let ovMode = "start";
+function refreshModeButtons(){
+  el("ovModeMarathon").classList.toggle("on", tune.mode === "marathon");
+  el("ovModePractice").classList.toggle("on", practiceMode());
+  el("ovModeVersus").classList.toggle("on", versusMode());
+  /* 「反噬练习」按钮只有玩家页模板里有（实验室页没有）：可空 */
+  const bfBtn = el("ovModeBackfire");
+  if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode());
+  const nkBtn = el("ovModeNuke");
+  if(nkBtn) nkBtn.classList.toggle("on", soloNukeMode());
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.classList.toggle("on", garbageTrainMode());
+  if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode() && !garbageTrainMode());
+  document.body.classList.toggle("versus", versusMode());
+  document.body.classList.toggle("solo-bf", soloBackfireMode());
+  document.body.classList.toggle("solo-nuke", soloNukeMode());
+}
+/* 暂停 / 结算遮罩：对齐到主场地画布（不是 board-wrap 的外框）。
+   普通模式 wrap 会上下居中留白；预留模式场地变 22 行；人机对战 wrap 还有左侧 14px 给攻击条。
+   所以统一用场地画布的 rect 反算遮罩的 left/top/width/height（相对 wrap 的 padding box）。 */
+function alignOverlayToField(){
+  try{
+    const ov = el("overlay"), wrap = el("boardWrap"), cv = el("board");
+    if(!ov || !wrap || !cv) return;
+    const cr = cv.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    if(!(cr.width > 2) || !(cr.height > 2)) return;
+    ov.style.left = (cr.left - wr.left) + "px";
+    ov.style.top = (cr.top - wr.top) + "px";
+    ov.style.width = cr.width + "px";
+    ov.style.height = cr.height + "px";
+    ov.style.right = "auto";
+    ov.style.bottom = "auto";
+  }catch(e){}
+}
+function showOverlay(title, text, btn, mode){
+  el("ovTitle").textContent = title;
+  el("ovText").textContent = text;
+  el("ovBtn").textContent = btn;
+  ovMode = mode || "start";
+  // 开局 / 结束时直接点模式按钮开始；暂停时只留“继续”
+  const picking = ovMode === "start";
+  el("ovModes").classList.toggle("hide", !picking);
+  el("ovBtn").classList.toggle("hide", picking);
+  refreshModeButtons();
+  el("overlay").classList.remove("hide");
+  alignOverlayToField();
+}
+function pickMode(m){
+  window.__garbageTrain = false;
+  tune.mode = (m === "practice" || m === "versus" || m === "backfire" || m === "nuke") ? m : "marathon";
+  saveTune();
+  refreshModeButtons();
+  try{ bfEvalHide(); }catch(e){}
+  syncTuneUI(); updateHud(); renderTuneHints();
+}
+/* 遮罩按钮：暂停态下继续本局，其余状态开始新的一局 */
+function overlayAction(){
+  if(ovMode === "resume" && running && paused) togglePause();
+  else start();
+}
+function hideOverlay(){ el("overlay").classList.add("hide"); }
+/* 点模式按钮即开始：马拉松 / 练习 / 人机对战 / 单人反噬练习（按钮只有玩家页模板有） */
+el("ovModeMarathon").addEventListener("click", function(){ pickMode("marathon"); beep(440,.05,"triangle",.04); start(); });
+el("ovModePractice").addEventListener("click", function(){ pickMode("practice"); beep(620,.05,"triangle",.04); start(); });
+el("ovModeVersus").addEventListener("click", function(){ pickMode("versus"); beep(700,.05,"triangle",.04); start(); });
+(function(){
+  const bfBtn = el("ovModeBackfire");
+  if(bfBtn) bfBtn.addEventListener("click", function(){ pickMode("backfire"); beep(560,.05,"triangle",.04); start(); });
+  const nkBtn = el("ovModeNuke");
+  if(nkBtn) nkBtn.addEventListener("click", function(){ pickMode("nuke"); beep(500,.05,"triangle",.04); start(); });
+  const gbBtn = el("ovModeGarbage");
+  if(gbBtn) gbBtn.addEventListener("click", function(){ pickMode("backfire"); window.__garbageTrain = true; beep(540,.05,"triangle",.04); start(); });
+})();
+
+/* ==========================================================================
+   SECTION: 单人反噬练习（solo Backfire）+ 本局表现评估卡
+   --------------------------------------------------------------------------
+   模式：tune.mode = "backfire"（开始遮罩第四个按钮「反噬练习」）。
+     · 只玩玩家自己一块场地：不启动 BOT、不画 BOT 场地（tickBot 只在 versus 下跑）；
+     · 玩家消行产生的攻击不发对手，进 backfirePending，下一块 spawn 前按 cap 抬回自己
+       （cap = tune.bfCap，8~20，默认 14；#bfcap=NN 仍可覆盖，见 bfCapLimit）；
+     · 0 消行不产生攻击；抬升把有方块的行顶出 → 正常 topout；
+     · 规则与对战一致：0G、锁定延迟 / 重置无限（endlessRules），暂存每块一次。
+   指标跟踪（口径对齐 _debug/opt/hole-audit/hole-audit2.py，简化点见 report.md）：
+     · 每块「落块前」采样一次（同 hole-audit2），洞集合按「同列空且上方有实心格」；
+       cover 是 'G'（垃圾格）→ 垃圾洞；cover 是普通方块 → 自造洞（AI 审计里叫 BOT 洞）；
+     · 垃圾最高洞 role episode：每块采样「覆盖格为 G 的最高洞（行号最小，同行取列最小）」，
+       同一洞身份连续延续 → 一个 episode，持续块数 = 结束手 - 开始手 + 1；
+       结束原因是「被消 / 被填」或「被更高处新洞顶替」；终局仍是最高洞 → 删失（不计均值）；
+     · 自造洞 lineage：同一手「旧自造洞被填 / 被消」+「本手落块新造自造洞」→ 新洞继承旧洞起点，
+       链尾结束时计算 duration = 链尾死亡块 - 链头出生块；只统计已结束的 lineage。
+   ========================================================================== */
+const BF_BASE = {
+  holesPer100: 30.25,
+  topGarbageMean: 8.62, topGarbageP90: 20, topGarbageMax: 99,
+  botLineageMean: 4.62, botLineageP90: 13, botLineageMax: 73,
+  atkPer100: 18.4, quadsPer100: 0.33, digRatio: 93.2,
+  label: "AI BF5 · Nuke/直返口径 · 6 seeds n=1000 · bfCap 14"
+};
+
+/* 垃圾训练的 BOT 基线（无高度上限、固定波次；离线 runTraining 生产 BOT 3 seeds n=300） */
+const GARBAGE_TRAIN_BASE = {
+  pieces: 231.3,
+  atkPerPiece: 0.5084,
+  atkPer100: 50.84,
+  quadsPer100: 7.5,
+  linesPerPiece: 0.689,
+  noClearPct: 66.7,
+  avgHoles: 3.45,
+  avgHeight: 9.25,
+  label: "BOT 垃圾训练基线（无高度上限 · 固定波次 · 3 seeds n=300；其中 1 个种子打到 300 块上限）"
+};
+
+let bfRun = null;          // 本局跟踪状态（只在 solo Backfire 下存在）
+let bfEv = null;           // 两次采样之间发生的事件（raise / lock / clear）
+let bfLastEval = null;     // 最近一次评估 summary（导出 JSON / 自检用）
+
+function bfEvBlank(){ return { lines: 0, atk: 0, quads: 0, events: [] }; }
+function bfRunEnsure(){ return bfRun; }
+function bfRunClear(){ bfRun = null; bfEv = bfEvBlank(); bfLastEval = null; }
+
+/* ---------- 洞几何（与 hole-audit2 同口径） ---------- */
+function bfGeomHoles(bd){
+  const out = [];
+  if(!bd || !bd.length) return out;
+  for(let c=0;c<COLS;c++){
+    let seen = false;
+    for(let r=0;r<TOT;r++){
+      const cell = bd[r] ? bd[r][c] : 0;
+      if(cell){ seen = true; }
+      else if(seen) out.push({ r: r, c: c, key: r + "," + c });
+    }
+  }
+  return out;
+}
+/* 洞的覆盖格类型：同列上方最近的实心格（'G' → 垃圾洞；其他 → 自造洞） */
+function bfCoverKind(bd, r, c){
+  for(let rr=r-1; rr>=0; rr--){
+    const cell = bd[rr] ? bd[rr][c] : 0;
+    if(cell) return (cell.t === "G") ? "garbage" : "bot";
+  }
+  return "bot";
+}
+
+/* ---------- 洞 episode 跟踪器（喂盘面快照 + 事件序列） ---------- */
+function bfHoleTrackerCreate(){
+  return {
+    steps: 0, uid: 0, cur: {}, byUid: {}, episodes: [],
+    pieceTop: [], topSegs: [], botLineages: [], botInherit: 0,
+    gapMap: {}, gapIns: 0, gapDug: 0, gapCleared: 0, gapEvict: 0, finished: false
+  };
+}
+function bfTrBirth(tr, r, c, bornP, birthBoard, kind){
+  const ep = {
+    uid: ++tr.uid, kind: kind || "bot", bornP: bornP, birthBoard: birthBoard || "lock",
+    row: r, col: c, deathP: null, fate: null
+  };
+  tr.cur[r + "," + c] = ep;
+  tr.byUid[ep.uid] = ep;
+  tr.episodes.push(ep);
+  return ep;
+}
+function bfTrFinalizeKey(tr, key, fate, deathP){
+  const ep = tr.cur[key];
+  if(!ep) return null;
+  delete tr.cur[key];
+  ep.fate = fate;
+  ep.deathP = deathP;
+  return ep;
+}
+/* 所有洞 / 垃圾缺口按行变换（raise: r-g；clear: r+#(被消行在该行上方)）；挤出（<0）单独结算 */
+function bfTrShift(tr, fn, p){
+  const next = {};
+  for(const key of Object.keys(tr.cur)){
+    const ep = tr.cur[key];
+    const nr = fn(ep.row);
+    if(nr < 0){ bfTrFinalizeKey(tr, key, "evicted_raise", p); continue; }
+    ep.row = nr;
+    next[nr + "," + ep.col] = ep;
+  }
+  tr.cur = next;
+  const nextG = {};
+  for(const key of Object.keys(tr.gapMap)){
+    const gp = tr.gapMap[key];
+    const nr = fn(gp.r);
+    if(nr < 0){ tr.gapEvict++; continue; }
+    gp.r = nr;
+    const nk = nr + "," + gp.c + ",g";
+    gp.key = nk;
+    nextG[nk] = gp;
+  }
+  tr.gapMap = nextG;
+}
+function bfTrApplyEvents(tr, ev, p){
+  for(const e of ev || []){
+    if(!e) continue;
+    if(e.type === "raise"){
+      const g = Math.max(0, Math.floor(Number(e.g) || 0));
+      if(g <= 0) continue;
+      bfTrShift(tr, function(r){ return r - g; }, p);
+      /* 这一波新垃圾行的缺口单元格（同一波同一缺口列）登记进 gap 跟踪 */
+      const hole = (e.hole === undefined || e.hole === null) ? -1 : (e.hole | 0);
+      if(hole >= 0 && hole < COLS){
+        for(let k=0;k<g;k++){
+          const rr = TOT - 1 - k;
+          const key = rr + "," + hole + ",g";
+          if(!tr.gapMap[key]){ tr.gapMap[key] = { r: rr, c: hole, key: key }; tr.gapIns++; }
+        }
+      }
+    } else if(e.type === "clear"){
+      const rows = (e.rows || []).slice().sort(function(a, b){ return a - b; });
+      if(!rows.length) continue;
+      /* 整行垃圾被消掉时，缺口单元格也随之消失：这在旧口径里完全不算「挖」，
+         导致「靠消行清垃圾」的玩家挖除率被严重低估。先记为 cleared，再平移剩余缺口。 */
+      for(const key of Object.keys(tr.gapMap)){
+        const gp = tr.gapMap[key];
+        if(rows.indexOf(gp.r) >= 0){ tr.gapCleared++; delete tr.gapMap[key]; }
+      }
+      bfTrShift(tr, function(r){
+        let n = 0;
+        for(let i=0;i<rows.length;i++) if(rows[i] > r) n++;
+        return r + n;
+      }, p);
+    }
+  }
+}
+function bfTrTopOf(tr, kind){
+  let best = null;
+  for(const key of Object.keys(tr.cur)){
+    const ep = tr.cur[key];
+    if(kind && ep.kind !== kind) continue;
+    if(!best || ep.row < best.row || (ep.row === best.row && ep.col < best.col)) best = ep;
+  }
+  return best;
+}
+/* 喂一块「落块前」盘面快照：应用两次采样之间的事件 → 同步洞集合 → 记录本块最高洞角色样本 */
+function bfTrPush(tr, bd, o){
+  o = o || {};
+  const p = (o.p | 0) || (tr.steps + 1);
+  const ev = o.events || [];
+  let sawLock = false;
+  for(const e of ev){ if(e && e.type === "lock"){ sawLock = true; break; } }
+  if(tr.steps === 0){
+    for(const h of bfGeomHoles(bd)) bfTrBirth(tr, h.r, h.c, p, "initial", bfCoverKind(bd, h.r, h.c));
+  } else {
+    bfTrApplyEvents(tr, ev, p);
+    const geom = bfGeomHoles(bd);
+    const gset = {};
+    for(const h of geom) gset[h.key] = h;
+    const sawClear = ev.some(function(e){ return e && e.type === "clear"; });
+    const lifted = ev.reduce(function(a, e){ return a + (e && e.type === "raise" ? Math.max(0, e.g | 0) : 0); }, 0);
+    /* 旧洞消失：本区间内发生过消行 → uncovered_clear（覆盖行被消掉）；否则被方块填掉 */
+    for(const key of Object.keys(tr.cur)){
+      if(gset[key]) continue;
+      bfTrFinalizeKey(tr, key, sawClear ? "uncovered_clear" : "filled", p);
+    }
+    /* 新洞：出生机制按区间内是否有抬升 / 落块区分（抬升波底部新行 → raise，否则 lock） */
+    for(const h of geom){
+      if(tr.cur[h.key]) continue;
+      let birthBoard = "resync";
+      if(lifted > 0 && h.r >= TOT - lifted) birthBoard = "raise";
+      else if(sawLock) birthBoard = "lock";
+      bfTrBirth(tr, h.r, h.c, p, birthBoard, bfCoverKind(bd, h.r, h.c));
+    }
+    /* 垃圾缺口被方块填掉（dig） */
+    for(const key of Object.keys(tr.gapMap)){
+      const gp = tr.gapMap[key];
+      const cell = (gp.r >= 0 && bd[gp.r]) ? bd[gp.r][gp.c] : 0;
+      if(cell){ tr.gapDug++; delete tr.gapMap[key]; }
+    }
+  }
+  const topG = bfTrTopOf(tr, "garbage");
+  const topA = bfTrTopOf(tr, null);
+  let holes = 0, bot = 0;
+  for(const key of Object.keys(tr.cur)){ holes++; if(tr.cur[key].kind === "bot") bot++; }
+  const rec = {
+    p: p,
+    gUid: topG ? topG.uid : null, gRow: topG ? topG.row : null, gCol: topG ? topG.col : null,
+    aUid: topA ? topA.uid : null, aRow: topA ? topA.row : null, aCol: topA ? topA.col : null,
+    holes: holes, botHoles: bot
+  };
+  tr.pieceTop.push(rec);
+  tr.steps = Math.max(tr.steps, p);
+  return rec;
+}
+function bfStatOf(vals){
+  if(!vals || !vals.length) return { n: 0, mean: 0, p50: 0, p90: 0, max: 0 };
+  const s = vals.slice().sort(function(a, b){ return a - b; });
+  const pct = function(p){ return s[Math.max(0, Math.min(s.length - 1, Math.ceil(p / 100 * s.length) - 1))]; };
+  let sum = 0;
+  for(let i=0;i<s.length;i++) sum += s[i];
+  return { n: s.length, mean: +(sum / s.length).toFixed(2), p50: pct(50), p90: pct(90), max: s[s.length - 1] };
+}
+/* 收尾：存活洞结算 + 切分「最高洞 role episode」+ 构造自造洞 lineage */
+function bfTrFinish(tr){
+  if(tr.finished) return tr;
+  tr.finished = true;
+  const lastP = tr.steps;
+  for(const key of Object.keys(tr.cur)) bfTrFinalizeKey(tr, key, "alive", lastP);
+  /* ---- 垃圾最高洞 role episode ---- */
+  const segs = [];
+  const recs = tr.pieceTop;
+  let i = 0;
+  while(i < recs.length){
+    const uid = recs[i].gUid;
+    if(uid == null){ i++; continue; }
+    let j = i;
+    while(j + 1 < recs.length && recs[j + 1].gUid === uid) j++;
+    const ep = tr.byUid[uid];
+    let reason;
+    if(ep.fate === "alive") reason = "alive_censored";
+    else if(ep.deathP === recs[j].p) reason = "died";
+    else reason = "replaced";
+    segs.push({
+      uid: uid, kind: ep.kind, startP: recs[i].p, endP: recs[j].p,
+      duration: recs[j].p - recs[i].p + 1,
+      row: recs[i].gRow, col: recs[i].gCol,
+      bornP: ep.bornP, fate: ep.fate, deathP: ep.deathP,
+      holeLifetime: (ep.fate === "alive") ? null : ep.deathP - ep.bornP,
+      reason: reason
+    });
+    i = j + 1;
+  }
+  tr.topSegs = segs;
+  /* ---- 自造洞 lineage ---- */
+  const dying = {}, born = {};
+  for(const e of tr.episodes){
+    if(e.kind !== "bot") continue;
+    if((e.fate === "filled" || e.fate === "uncovered_clear") && e.deathP != null){
+      (dying[e.deathP] = dying[e.deathP] || []).push(e);
+    }
+    if(e.birthBoard === "lock") (born[e.bornP] = born[e.bornP] || []).push(e);
+  }
+  const donorOf = {};
+  let inherit = 0;
+  const ps = {};
+  for(const k in dying) ps[k] = 1;
+  for(const k in born) ps[k] = 1;
+  const sortedP = Object.keys(ps).map(Number).sort(function(a, b){ return a - b; });
+  for(const p of sortedP){
+    const ds = (dying[p] || []).filter(function(d){ return d.bornP < p; });
+    const rs = (born[p] || []).slice().sort(function(a, b){ return (a.row - b.row) || (a.col - b.col); });
+    if(!ds.length || !rs.length) continue;
+    const used = {};
+    for(const recv of rs){
+      let best = null, bestCost = null;
+      for(const d of ds){
+        if(used[d.uid]) continue;
+        const sameCol = (d.col === recv.col) ? 0 : 1;
+        const dist = Math.abs(d.row - recv.row) + Math.abs(d.col - recv.col);
+        const age = -(p - d.bornP);
+        const cost = [sameCol, dist, age];
+        if(!bestCost || cost[0] < bestCost[0] || (cost[0] === bestCost[0] && (cost[1] < bestCost[1] ||
+           (cost[1] === bestCost[1] && cost[2] < bestCost[2])))){ best = d; bestCost = cost; }
+      }
+      if(!best) break;   // 新洞多于旧洞：多出来的从 0 起算
+      used[best.uid] = 1;
+      donorOf[recv.uid] = best.uid;
+      inherit++;
+    }
+  }
+  const nextOf = {};
+  for(const recv in donorOf) nextOf[donorOf[recv]] = recv;
+  const heads = tr.episodes.filter(function(e){ return e.kind === "bot" && donorOf[e.uid] === undefined; });
+  const lineages = [];
+  for(const head of heads){
+    const chain = [];
+    let cur = head, guard = 0;
+    const seen = {};
+    while(cur && !seen[cur.uid] && guard++ < 10000){
+      seen[cur.uid] = 1;
+      chain.push(cur);
+      const nxt = nextOf[cur.uid];
+      cur = (nxt === undefined || nxt === null) ? null : tr.byUid[nxt];
+    }
+    const tail = chain[chain.length - 1];
+    lineages.push({
+      startP: head.bornP, endP: tail.deathP, alive: tail.fate === "alive",
+      duration: (tail.fate === "alive") ? null : tail.deathP - head.bornP,
+      hops: chain.length, endFate: tail.fate, col: head.col
+    });
+  }
+  tr.botLineages = lineages;
+  tr.botInherit = inherit;
+  return tr;
+}
+
+/* ---------- 本局运行状态（采样 / 统计） ---------- */
+function bfRunReset(){
+  bfRun = {
+    mode: (typeof soloNukeMode === "function" && soloNukeMode()) ? "nuke" : "backfire",
+    tracker: bfHoleTrackerCreate(), samples: [],
+    garbageRows: 0, raises: 0, raisedRows: 0,
+    startWaves: 0, startRows: 0, afterLockWaves: 0, afterLockRows: 0, pendingWaveCheck: false,
+    idlePieces: 0, pressurePieces: 0, emptyPieces: 0,
+    atkOut: 0, quads: 0, linesCleared: 0, maxH: 0,
+    lastSummary: null
+  };
+  bfEv = bfEvBlank();
+  bfLastEval = null;
+  return bfRun;
+}
+/* 盘上是否还有垃圾行（G 格）；用于「压力期 / 空窗期」统计与空窗补波 */
+function bfGarbageRowsOnBoard(){
+  let n = 0;
+  for(let r=0;r<TOT;r++){ const row = board[r]; if(!row) continue; for(let c=0;c<COLS;c++){ const cell=row[c]; if(cell && cell.t === "G"){ n++; break; } } }
+  return n;
+}
+function bfTrackGapRows(bf, hole, g){
+  if(!bf || !bf.tracker || hole < 0 || hole >= COLS) return;
+  for(let k=0;k<g;k++){
+    const rr = TOT - 1 - k;
+    const key = rr + "," + hole + ",g";
+    if(!bf.tracker.gapMap[key]){ bf.tracker.gapMap[key] = { r: rr, c: hole, key: key }; bf.tracker.gapIns++; }
+  }
+}
+/* 单人反噬/核弹练习：开局往攻击条里放 N 波待受攻击（默认 3 波 × 4 行 = 12 行），开局就能吃垃圾 */
+function bfSoloInitPressure(){
+  const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
+  if(!bf || !tune.bfTrainingPressure) return 0;
+  const waves = Math.max(0, Math.min(8, Math.floor(Number(tune.bfStartWaves) || 0)));
+  for(let i=0;i<waves;i++) playerAtk.push(4);
+  bf.startWaves = waves;
+  bf.startRows = waves * 4;
+  return waves;
+}
+/* ---------- 垃圾训练波次（玩家页「垃圾训练」模式） ----------
+   第 10 块后每 12 块一波攻击（4 行，每 6 波 +1，封顶 6 行）；波次进 playerAtk，
+   消行正常抵消、0 消行才吃下、下一块出块前抬起。默认参数与实验室/离线跑分一致。 */
+let gtWaves = 0, gtNextAt = 10;
+function garbageTrainReset(){
+  gtWaves = 0; gtNextAt = 10;
+  try{ playerAtk = []; playerGarbagePending = 0; backfirePending = 0; }catch(e){}
+  try{ window.__garbageTrainInfo = { waves: 0, nextAt: gtNextAt, lastRows: 0 }; }catch(e){}
+}
+function garbageTrainStep(){
+  if(!garbageTrainMode()) return 0;
+  let added = 0;
+  while(pieces >= gtNextAt){
+    const rows = Math.min(6, 4 + Math.floor(gtWaves / 6));
+    try{ playerAtk.push(rows); }catch(e){}
+    gtWaves++; added += rows;
+    gtNextAt += 12;
+    try{ window.__garbageTrainInfo = { waves: gtWaves, nextAt: gtNextAt, lastRows: rows, pieces: pieces }; }catch(e){}
+    try{ toast("垃圾训练 · 第 " + gtWaves + " 波：" + rows + " 行", false); }catch(e){}
+  }
+  if(added) { try{ updateHud(); }catch(e){} }
+  return added;
+}
+try{
+  window.__garbageTrainStep = garbageTrainStep;
+  window.__garbageTrainReset = garbageTrainReset;
+  window.__garbageTrainState = function(){
+    return { waves: gtWaves, nextAt: gtNextAt, active: garbageTrainMode(), pieces: pieces,
+      atkQueue: (playerAtk || []).slice(), pending: playerGarbagePending | 0 };
+  };
+}catch(e){}
+
+/* 方块放置后：如果场上垃圾行 < 4，就补一波 4 行「攻击」进待受队列（不是直接铺垃圾） */
+function bfSoloMaybeAfterLockWave(){
+  const bf = bfRunEnsure();
+  if(garbageTrainMode()) return 0;
+  if(!bf || !tune.bfTrainingPressure) return 0;
+  if(!bf.pendingWaveCheck) return 0;
+  bf.pendingWaveCheck = false;
+  if(bfGarbageRowsOnBoard() >= 4) return 0;
+  playerAtk.push(4);
+  bf.afterLockWaves = (bf.afterLockWaves | 0) + 1;
+  bf.afterLockRows = (bf.afterLockRows | 0) + 4;
+  return 4;
+}
+/* 落块前采样（每块一次）：把上一块的结局写回上一条样本，再喂当前盘面 */
+function bfSampleBeforeLock(){
+  const bf = bfRunEnsure();
+  if(!bf) return null;
+  if(bf.samples.length){
+    const prev = bf.samples[bf.samples.length - 1];
+    prev.lines = bfEv.lines; prev.atk = bfEv.atk; prev.quads = bfEv.quads;
+  }
+  const p = pieces + 1;
+  const rec = bfTrPush(bf.tracker, board, { p: p, events: bfEv.events });
+  const pressure = (bfGarbageRowsOnBoard() > 0) ||
+    ((atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) > 0);
+  if(pressure){ bf.pressurePieces = (bf.pressurePieces | 0) + 1; bf.idlePieces = 0; }
+  else { bf.emptyPieces = (bf.emptyPieces | 0) + 1; bf.idlePieces = (bf.idlePieces | 0) + 1; }
+  const s = {
+    p: p, lines: 0, atk: 0, quads: 0, pressure: pressure ? 1 : 0,
+    maxH: stackHeight(board),
+    holes: rec ? rec.holes : 0,
+    botHoles: rec ? rec.botHoles : 0,
+    topGarbageHole: (rec && rec.gUid != null) ? { col: rec.gCol, row: rec.gRow } : null,
+    pendingAttack: (atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) | 0
+  };
+  bf.samples.push(s);
+  if(bf.samples.length > 6000) bf.samples.shift();   // 极端长局的体积兜底
+  bfEv = bfEvBlank();
+  return s;
+}
+function bfLockEvent(full){
+  if(!bfRun) return;
+  bfEv.events.push({ type: "lock" });
+  bfEv.lines = full.length;
+  if(full.length) bfEv.events.push({ type: "clear", rows: full.slice(0, TOT) });
+  bfRun.pendingWaveCheck = true;   // 下一块 spawn 前检查：垃圾行 < 4 → 补一波 4 行攻击
+}
+function bfRunRaiseBegin(gb){
+  if(!bfRun) return;
+  bfRun.garbageRows += gb;
+  bfRun.raisedRows += gb;
+  bfRun.raises++;
+}
+function bfRunRaiseEnd(gb, hole){
+  if(!bfRun) return;
+  bfEv.events.push({ type: "raise", g: gb, hole: (hole === undefined || hole === null) ? -1 : (hole | 0) });
+}
+/* 本局评估：算 summary（评级 / 建议 / 对比 / 每块样本） */
+function bfRunFinish(){
+  const bf = bfRunEnsure();
+  if(!bf) return null;
+  if(bf.samples.length){
+    const prev = bf.samples[bf.samples.length - 1];
+    prev.lines = bfEv.lines; prev.atk = bfEv.atk; prev.quads = bfEv.quads;
+  }
+  const tr = bf.tracker;
+  bfTrFinish(tr);
+  const piecesN = Math.max(1, pieces);
+  const durationMs = Math.max(0, Math.round(playMs));
+  const durS = durationMs / 1000;
+  const topCompleted = tr.topSegs.filter(function(s){ return s.reason !== "alive_censored"; });
+  const topStat = bfStatOf(topCompleted.map(function(s){ return s.duration; }));
+  const censored = tr.topSegs.length - topCompleted.length;
+  const botEps = tr.episodes.filter(function(e){ return e.kind === "bot"; });
+  const endedLin = tr.botLineages.filter(function(l){ return !l.alive; });
+  const linStat = bfStatOf(endedLin.map(function(l){ return l.duration; }));
+  let avgHoles = 0;
+  if(bf.samples.length){ let sum = 0; for(const s of bf.samples) sum += (s.holes || 0); avgHoles = sum / bf.samples.length; }
+  const heightStat = bfStatOf(bf.samples.map(function(s){ return s.maxH || 0; }));
+  const noClearCount = bf.samples.filter(function(s){ return (s.lines || 0) === 0; }).length;
+  const holesNow = bfGeomHoles(board).length;
+  const summary = {
+    mode: bf.mode || "backfire",
+    pieces: piecesN,
+    durationMs: durationMs,
+    pps: durS > 0 ? +(piecesN / durS).toFixed(3) : 0,
+    lines: lines | 0,
+    linesPerPiece: +(lines / piecesN).toFixed(3),
+    noClear: { count: noClearCount, pct: +((noClearCount / piecesN) * 100).toFixed(1) },
+    pressure: {
+      pieces: bf.pressurePieces | 0, empty: bf.emptyPieces | 0,
+      pct: +((((bf.pressurePieces | 0) + (bf.emptyPieces | 0)) ? (100 * (bf.pressurePieces | 0)) /
+        ((bf.pressurePieces | 0) + (bf.emptyPieces | 0)) : 0)).toFixed(1)
+    },
+    training: {
+      startWaves: bf.startWaves | 0, startRows: bf.startRows | 0,
+      afterLockWaves: bf.afterLockWaves | 0, afterLockRows: bf.afterLockRows | 0
+    },
+    atkOut: bf.atkOut | 0,
+    atkPerPiece: +(bf.atkOut / piecesN).toFixed(3),
+    atkPer100: +((bf.atkOut / piecesN) * 100).toFixed(2),
+    quads: bf.quads | 0,
+    quadsPer100: +((bf.quads / piecesN) * 100).toFixed(2),
+    maxH: bf.maxH | 0,
+    height: {
+      mean: heightStat.mean, p50: heightStat.p50, p90: heightStat.p90, max: heightStat.max
+    },
+    cap: garbageTrainMode() ? null : bfCapLimit(),
+    garbageRowsAdded: bf.garbageRows | 0,
+    raises: bf.raises | 0,
+    raisedRows: bf.raisedRows | 0,
+    dig: {
+      inserted: tr.gapIns | 0, dug: tr.gapDug | 0, cleared: tr.gapCleared | 0, evicted: tr.gapEvict | 0,
+      /* 旧口径（仅方块直接填缺口；AI 基线用这个） */
+      ratio: tr.gapIns ? +((100 * tr.gapDug) / tr.gapIns).toFixed(1) : null,
+      /* 新口径：填 + 整行消掉，更接近玩家直觉的「挖除」 */
+      totalRatio: tr.gapIns ? +((100 * (tr.gapDug + tr.gapCleared)) / tr.gapIns).toFixed(1) : null
+    },
+    holes: {
+      current: holesNow,
+      avgPerSample: +avgHoles.toFixed(2),
+      episodes: tr.episodes.length,
+      per100: +((tr.episodes.length / piecesN) * 100).toFixed(2),
+      botEpisodes: botEps.length
+    },
+    topGarbage: {
+      mean: topStat.mean, p50: topStat.p50, p90: topStat.p90, max: topStat.max,
+      completed: topStat.n, total: tr.topSegs.length, censored: censored
+    },
+    botLineage: {
+      mean: linStat.mean, p50: linStat.p50, p90: linStat.p90, max: linStat.max,
+      ended: linStat.n, total: tr.botLineages.length, inherited: tr.botInherit | 0
+    },
+    baseline: garbageTrainMode() ? GARBAGE_TRAIN_BASE : BF_BASE,
+    samples: bf.samples.slice(-3000)
+  };
+  summary.rating = bfEvalGrade(summary);
+  summary.compare = bfEvalCompare(summary);
+  summary.diffText = bfEvalDiffText(summary.compare);
+  bf.lastSummary = summary;
+  bfLastEval = summary;
+  return summary;
+}
+
+/* ---------- 评级规则（写进 report.md） ----------
+   S/A/B/C 由这些阈值累计打分（分数 >=5 → S，>=2 → A，>=0 → B，否则 C；生存 < 200 块强制 C）：
+     · 洞/100：<=25 → +2；<=35 → +1；>35 → -1
+     · 垃圾最高洞 mean：<=8.62 → +2；<=12 → +1；>12 → -1
+     · 自造洞 lineage mean：<=4.62 → +2；<=7 → +1；>7 → -1
+     · 挖除率：>=93.2% → +2；>=85% → +1；<85% → -1
+     · atk/100：<=18.4 → +1；>22 且 洞/100>30 → -1
+     · 四消/100：>=0.33 → +1
+   建议最多 2 条，按优先级：生存 → 洞多 → 垃圾最高洞 → 缺口 → 攻击过高。 */
+function bfEvalGrade(s){
+  const tips = [];
+  /* 垃圾训练：和 BOT 同波次基线比（BF5 基线是 Nuke/直返口径，攻击/四消不具可比性） */
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    let score = 0;
+    if(s.pieces >= G.pieces * 1.5) score += 2;
+    else if(s.pieces >= G.pieces) score += 1;
+    else tips.push("存活低于 BOT 基线（" + G.pieces + " 块）：先稳堆、别为了四消留太高。");
+    if(s.atkPer100 >= G.atkPer100 * 1.5) score += 2;
+    else if(s.atkPer100 >= G.atkPer100) score += 1;
+    else tips.push("攻击/100 低于 BOT 基线 " + G.atkPer100 + "：四消/B2B 节奏还没打出来。");
+    if(s.quadsPer100 >= G.quadsPer100 * 1.2) score += 1;
+    if(s.linesPerPiece >= G.linesPerPiece) score += 1;
+    if(s.holes.avgPerSample <= G.avgHoles) score += 1;
+    /* 堆叠稳定性：平均高度 / p90 高度，低压力堆死的核心指标（无消行占比受打法影响，不参与评分） */
+    if(s.height && s.height.mean <= 10) score += 1;
+    else if(s.height && s.height.mean > 14) { score -= 1; tips.push("平均堆高偏高：" + s.height.mean.toFixed(1) + " 行，低压力下也容易被自己堆死。"); }
+    let grade = score >= 6 ? "S" : (score >= 4 ? "A" : (score >= 2 ? "B" : "C"));
+    if(!tips.length){
+      tips.push(score >= 6 ? "攻击/生存都优于 BOT 基线：保持四消节奏，注意别让峰值堆高。"
+        : "已接近 BOT 基线：优先降洞/减少无消行块，再提攻击。");
+    }
+    return { grade: grade, score: score, tips: tips.slice(0, 2) };
+  }
+  const isBf = s.mode !== "nuke";
+  const hp = s.holes.per100, tg = s.topGarbage.mean, bl = s.botLineage.mean;
+  const dr = (s.dig.totalRatio != null ? s.dig.totalRatio : s.dig.ratio), atk = s.atkPer100, q = s.quadsPer100;
+  const nc = s.noClear ? s.noClear.pct : null;
+  let score = 0;
+  if(s.pieces < 200){ score -= 2; tips.push("生存不足 200 块：先练低堆消行，别急着堆高。"); }
+  /* 无消行块占比：攻击/摆位占太多、缺挖掘时会很高（这局 59% 就是主要漏洞） */
+  if(nc != null && nc > 55){
+    score -= 1;
+    tips.push("无消行块占比过高：攻击/摆位占太多，攻击后要接一手挖掘或消行，别连续空放。");
+  }
+  if(hp <= 25) score += 2; else if(hp <= 35) score += 1; else score -= 1;
+  if(hp > 35) tips.push("洞偏多：落块前看幽灵落点，避免盖出孤立空格。");
+  if(tg <= BF_BASE.topGarbageMean) score += 2; else if(tg <= 12) score += 1; else score -= 1;
+  if(tg > BF_BASE.topGarbageMean) tips.push("顶部垃圾洞清理偏慢：优先挖 / 盖后单消，别让最高洞停留太多块。");
+  /* 自造洞 lineage 弱化：T-Spin / 挖 T 槽打法必然会自造洞，不能按纯 6-3 口径重罚。
+     只保留「明显偏长」时的轻提示；不再给 +2 高额加分。 */
+  if(bl <= BF_BASE.botLineageMean * 1.2) score += 1;
+  else if(bl > 10 && tips.length < 2) tips.push("自造洞链（lineage）偏长：T-Spin 打法会自造洞，这个指标只作参考；优先保证洞被及时清理。");
+  if(dr == null){ /* 本局没有抬升 → 不参与评分 */ }
+  else if(dr >= BF_BASE.digRatio) score += 2;
+  else if(dr >= 85) score += 1;
+  else { score -= 1; tips.push("垃圾行清除率偏低：优先补缺口，或用消行把含 G 的行整行清掉。"); }
+  if(isBf){
+    /* 反噬（队列语义）下攻击是“抵消待受攻击”的手段：越高越好，不再惩罚高攻击。 */
+    if(atk >= BF_BASE.atkPer100 * 2) score += 2;
+    else if(atk >= BF_BASE.atkPer100) score += 1;
+    else if(atk < BF_BASE.atkPer100 * 0.5){
+      score -= 1;
+      if(tips.length < 2) tips.push("反噬模式攻击输出偏低：消行攻击会先抵消你的待受攻击，atk/100 越高越好。");
+    }
+  }else{
+    if(atk <= BF_BASE.atkPer100) score += 1;
+    else if(atk > 22 && hp > 30){ score -= 1; tips.push("攻击过高，自伤反噬压力大：先降堆，少连续三消 / 四消。"); }
+  }
+  if(q >= BF_BASE.quadsPer100) score += 1;
+  let grade = score >= 5 ? "S" : (score >= 2 ? "A" : (score >= 0 ? "B" : "C"));
+  if(s.pieces < 200) grade = "C";
+  /* 挖除率低 / 无消行过多时，不让高攻击单独把评级顶到 S（攻击强不等于会挖） */
+  if(dr != null && dr < 60 && grade === "S") grade = "A";
+  if(nc != null && nc > 55 && grade === "S") grade = "A";
+  if(!tips.length){
+    tips.push(grade === "S" ? "节奏和洞控制都优于 AI 基线：保持低堆、快消行。" : "继续保持低堆，减少最高垃圾洞的停留时间。");
+  }
+  return { grade: grade, score: score, tips: tips.slice(0, 2) };
+}
+function bfEvalCompare(s){
+  const list = [];
+  const add = function(key, label, value, base, dir, fmt){
+    const ok = (value !== null && value !== undefined && isFinite(value));
+    const better = ok ? (dir === "lower" ? value <= base : value >= base) : null;
+    let pct = null;
+    if(ok && base) pct = dir === "lower" ? ((base - value) / base) * 100 : ((value - base) / base) * 100;
+    list.push({ key: key, label: label, value: ok ? value : null, base: base, dir: dir,
+      better: better, pct: pct == null ? null : +pct.toFixed(1), fmt: fmt || "num" });
+  };
+  if(garbageTrainMode()){
+    const G = GARBAGE_TRAIN_BASE;
+    add("pieces", "存活块数", s.pieces, G.pieces, "higher");
+    add("atkPer100", "攻击/100", s.atkPer100, G.atkPer100, "higher");
+    add("quadsPer100", "四消/100", s.quadsPer100, G.quadsPer100, "higher");
+    add("linesPerPiece", "消行/块", s.linesPerPiece, G.linesPerPiece, "higher");
+    add("avgHoles", "平均洞数", s.holes.avgPerSample, G.avgHoles, "lower");
+    add("avgHeight", "平均高度", s.height.mean, G.avgHeight, "lower");
+    return list;
+  }
+  add("holesPer100", "洞/100", s.holes.per100, BF_BASE.holesPer100, "lower");
+  add("topGarbage", "垃圾最高洞", s.topGarbage.mean, BF_BASE.topGarbageMean, "lower");
+  add("botLineage", "自造洞 lineage", s.botLineage.mean, BF_BASE.botLineageMean, "lower");
+  /* 反噬（队列语义）下 atk/100 越高越好；Nuke（直返）下高攻击会变成更多自伤垃圾，越低越好。 */
+  const atkDir = (s.mode === "nuke") ? "lower" : "higher";
+  add("atkPer100", "atk/100", s.atkPer100, BF_BASE.atkPer100, atkDir);
+  add("quadsPer100", "四消/100", s.quadsPer100, BF_BASE.quadsPer100, "higher");
+  add("digRatio", "缺口填充率%", s.dig.ratio, BF_BASE.digRatio, "higher");
+  return list;
+}
+function bfEvalDiffText(list){
+  const better = list.filter(function(x){ return x.better === true; }).length;
+  const worse = list.filter(function(x){ return x.better === false; }).length;
+  const parts = list.map(function(x){
+    if(x.value === null) return x.label + " 无数据";
+    if(x.better === null || Math.abs(x.pct) < 0.5) return x.label + " 持平";
+    return x.label + (x.better ? " 好 " : " 差 ") + Math.abs(x.pct).toFixed(0) + "%";
+  });
+  const baseLabel = garbageTrainMode() ? GARBAGE_TRAIN_BASE.label : BF_BASE.label;
+  return "对比 " + baseLabel + "：" + parts.join("，") + "（" + better + " 项更好 / " + worse + " 项更差）。";
+}
+
+/* ---------- 评估卡 DOM ---------- */
+function bfNode(tag, cls, txt){
+  const n = document.createElement(tag);
+  if(cls) n.className = cls;
+  if(txt !== undefined && txt !== null) n.textContent = txt;
+  return n;
+}
+function bfEvalHide(){
+  const card = el("bfEval");
+  if(card) card.classList.add("hide");
+}
+/* 评估卡和暂停 / 结算遮罩一样贴住主场地画布（不是 board-wrap 外框） */
+function bfEvalAlign(){
+  try{
+    const card = el("bfEval"), wrap = el("boardWrap"), cv = el("board");
+    if(!card || card.classList.contains("hide") || !wrap || !cv) return;
+    const cr = cv.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    if(!(cr.width > 2) || !(cr.height > 2)) return;
+    const vw = Math.max(320, window.innerWidth || cr.width);
+    const vh = Math.max(240, window.innerHeight || cr.height);
+    let w = cr.width;
+    let leftAbs = cr.left;
+    let h = cr.height;
+    /* 极窄屏（800×600 下场地只有 120px 宽）：卡片装不下内容 → 在场地居中放大，
+       但仍夹在视口内（内容区自身可滚动） */
+    if(cr.width < 200){
+      w = Math.max(cr.width, Math.min(360, vw - 16));
+      leftAbs = cr.left + (cr.width - w) / 2;
+      leftAbs = Math.max(8, Math.min(vw - w - 8, leftAbs));
+      h = Math.max(cr.height, Math.min(420, vh - (cr.top - 0) - 8));
+    }
+    const topAbs = cr.top;
+    card.style.left = (leftAbs - wr.left) + "px";
+    card.style.top = (topAbs - wr.top) + "px";
+    card.style.width = w + "px";
+    card.style.height = h + "px";
+    card.style.right = "auto";
+    card.style.bottom = "auto";
+  }catch(e){}
+}
+function bfFmtNum(v, d){ return (v === null || v === undefined || !isFinite(v)) ? "—" : Number(v).toFixed(d === undefined ? 2 : d); }
+function bfSecKV(body, title){
+  const sec = bfNode("div", "bf-sec");
+  sec.appendChild(bfNode("div", "bf-sec-h", title));
+  body.appendChild(sec);
+  return sec;
+}
+function bfKV(sec, label, value){
+  const row = bfNode("div", "bf-kv");
+  row.appendChild(bfNode("span", null, label));
+  row.appendChild(bfNode("b", null, value));
+  sec.appendChild(row);
+}
+function bfEvalShow(summary){
+  if(!summary) return false;
+  bfLastEval = summary;
+  const card = el("bfEval");
+  if(!card) return false;
+  const title = el("bfEvalTitle"), sub = el("bfEvalSub"), gradeEl = el("bfEvalGrade"), body = el("bfEvalBody");
+  if(title) title.textContent = garbageTrainMode() ? "垃圾训练 · 本局评估" : ((summary.mode === "nuke" ? "核弹练习" : "反噬练习") + " · 本局评估");
+  if(sub){
+    sub.textContent = "落块 " + summary.pieces + " · 消行 " + summary.lines + " · 用时 " + fmtTime(summary.durationMs) +
+      " · PPS " + summary.pps.toFixed(2) + (garbageTrainMode()
+        ? (" · 垃圾训练 波" + gtWaves + " · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 3) + " · 无高度上限")
+        : (" · 反噬上限 " + summary.cap));
+  }
+  if(gradeEl){
+    gradeEl.textContent = summary.rating.grade;
+    gradeEl.className = "bf-eval-grade g-" + String(summary.rating.grade).toLowerCase();
+  }
+  if(body){
+    body.textContent = "";
+    /* ① 生存与节奏 */
+    const s1 = bfSecKV(body, "生存与节奏");
+    bfKV(s1, "块数", String(summary.pieces));
+    bfKV(s1, "时长", fmtTime(summary.durationMs));
+    bfKV(s1, "PPS", summary.pps.toFixed(2));
+    bfKV(s1, "消行 / 块", bfFmtNum(summary.linesPerPiece, 2));
+    if(summary.noClear) bfKV(s1, "无消行块占比（打法相关）", summary.noClear.pct.toFixed(1) + "%（" + summary.noClear.count + "/" + summary.pieces + "）");
+    if(summary.height) bfKV(s1, "平均 / p90 高度", summary.height.mean.toFixed(1) + " / " + summary.height.p90.toFixed(1) + " 行（峰值 " + summary.maxH + "）");
+    if(summary.pressure) bfKV(s1, "压力期 / 空窗期", summary.pressure.pieces + " / " + summary.pressure.empty + " 块（压力覆盖 " + summary.pressure.pct.toFixed(1) + "%）");
+    bfKV(s1, "攻击 / 块", bfFmtNum(summary.atkPerPiece, 3));
+    /* ② 压力处理 */
+    const s2 = bfSecKV(body, "压力处理");
+    bfKV(s2, "垃圾行 / 抬升", summary.garbageRowsAdded + " 行 / " + summary.raises + " 次");
+    bfKV(s2, "缺口填充率（仅方块填）", summary.dig.ratio === null ? "—（本局无抬升）" :
+      summary.dig.ratio.toFixed(1) + "%（" + summary.dig.dug + "/" + summary.dig.inserted + "）");
+    bfKV(s2, "垃圾行清除率（填+消）", summary.dig.totalRatio === null ? "—（本局无抬升）" :
+      summary.dig.totalRatio.toFixed(1) + "%（填 " + summary.dig.dug + " / 消行 " + (summary.dig.cleared | 0) +
+      " / 抬入 " + summary.dig.inserted + "）");
+    bfKV(s2, "最大高度", summary.maxH + " 行");
+    bfKV(s2, "四消数", String(summary.quads));
+    bfKV(s2, "攻击总量", String(summary.atkOut) + "（" + summary.atkPer100.toFixed(1) + "/100 块）");
+    if(summary.training && (summary.training.startWaves || summary.training.afterLockWaves)){
+      bfKV(s2, "训练压力", "开局 " + summary.training.startWaves + " 波（" + summary.training.startRows + " 行待受）· 放置后补攻击 " +
+        summary.training.afterLockWaves + " 次/" + summary.training.afterLockRows + " 行");
+    }
+    /* ③ 洞指标（hole-audit2 口径） */
+    const s3 = bfSecKV(body, "洞指标（hole-audit2 口径）");
+    bfKV(s3, "当前洞数 / 平均", summary.holes.current + " / " + summary.holes.avgPerSample.toFixed(2));
+    bfKV(s3, "洞 / 100 块", summary.holes.per100.toFixed(2) + "（" + summary.holes.episodes + " 个）");
+    bfKV(s3, "垃圾最高洞", summary.topGarbage.mean.toFixed(2) +
+      "（p90 " + summary.topGarbage.p90 + " / max " + summary.topGarbage.max + "，n=" + summary.topGarbage.completed +
+      (summary.topGarbage.censored ? "，删失 " + summary.topGarbage.censored : "") + "）");
+    bfKV(s3, "自造洞 lineage", summary.botLineage.mean.toFixed(2) +
+      "（p90 " + summary.botLineage.p90 + " / max " + summary.botLineage.max + "，n=" + summary.botLineage.ended +
+      (summary.botLineage.inherited ? "，继承 " + summary.botLineage.inherited : "") + "）");
+    /* ④ 与 AI 基线对比 */
+    const s4 = bfSecKV(body, "与 AI 基线对比");
+    const tbl = bfNode("table", "bf-cmp");
+    const thead = bfNode("thead");
+    const trh = bfNode("tr");
+    for(const h of ["指标", "本局", "AI 基线", "结论"]) trh.appendChild(bfNode("th", null, h));
+    thead.appendChild(trh); tbl.appendChild(thead);
+    const tbody = bfNode("tbody");
+    for(const c of summary.compare){
+      const tr = bfNode("tr");
+      tr.appendChild(bfNode("td", null, c.label));
+      tr.appendChild(bfNode("td", "v " + (c.better === null ? "n" : (c.better ? "good" : "bad")),
+        c.value === null ? "—" : (c.key === "digRatio" ? c.value.toFixed(1) + "%" : bfFmtNum(c.value, 2))));
+      tr.appendChild(bfNode("td", "b", c.key === "digRatio" ? c.base.toFixed(1) + "%" : bfFmtNum(c.base, 2)));
+      let verdict = "—";
+      if(c.value !== null && c.better !== null){
+        verdict = Math.abs(c.pct) < 0.5 ? "持平" : (c.better ? "更好 " : "更差 ") + Math.abs(c.pct).toFixed(0) + "%";
+      }
+      tr.appendChild(bfNode("td", "c " + (c.better === null ? "n" : (c.better ? "good" : "bad")), verdict));
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    s4.appendChild(tbl);
+    s4.appendChild(bfNode("p", "bf-note", summary.diffText));
+    if(garbageTrainMode()){
+      const G = GARBAGE_TRAIN_BASE;
+      s4.appendChild(bfNode("p", "bf-note",
+        "垃圾训练 BOT 基线（同波次/无高度上限，离线 3 seeds n=300）：存活 " + G.pieces.toFixed(1) + " 块 · 攻击/块 " + G.atkPerPiece.toFixed(4) +
+        " · 平均洞 " + G.avgHoles.toFixed(2) + "。本局：存活 " + summary.pieces + " 块 · 攻击/块 " + bfFmtNum(summary.atkPerPiece, 4) +
+        " · 平均洞 " + summary.holes.avgPerSample.toFixed(2) + "。"));
+    }
+    s4.appendChild(bfNode("p", "bf-note", "绿色 = 优于 AI 基线，红色 = 差于基线，灰色 = 持平 / 无数据。" +
+      "「自造洞 lineage」原 hole-audit2 口径是 cover 为普通方块的洞（AI 视角叫 BOT 自造洞）。" +
+      "AI 基线是 BF5 直返（即 Nuke）口径；反噬练习（队列语义）与它的压力模型略不同，仅作参照。"));
+    /* ⑤ 评级与建议 */
+    const s5 = bfSecKV(body, "评级与建议");
+    const gradeLine = bfNode("div", "bf-grade-line");
+    gradeLine.appendChild(bfNode("span", "bf-grade-badge g-" + String(summary.rating.grade).toLowerCase(),
+      "评级 " + summary.rating.grade));
+    gradeLine.appendChild(bfNode("span", "bf-grade-score", "综合分 " + summary.rating.score));
+    s5.appendChild(gradeLine);
+    const ul = bfNode("ul", "bf-tips");
+    for(const t of summary.rating.tips){ ul.appendChild(bfNode("li", null, t)); }
+    s5.appendChild(ul);
+  }
+  card.classList.remove("hide");
+  bfEvalAlign();
+  return true;
+}
+/* 结算时调用：算 summary 并显示卡片（只在 solo Backfire 下） */
+function bfEvalOpen(){
+  if(!soloBackfireMode() && !soloNukeMode()) return false;
+  const sum = bfRunFinish();
+  if(!sum) return false;
+  return bfEvalShow(sum);
+}
+function bfTsName(){
+  const d = new Date();
+  return d.getFullYear() + pw2(d.getMonth() + 1) + pw2(d.getDate()) + "-" + pw2(d.getHours()) + pw2(d.getMinutes()) + pw2(d.getSeconds());
+}
+/* 导出数据对象（自检直接用它断言；按钮再把它下载成 JSON） */
+function bfEvalExportBuild(){
+  const s = bfLastEval;
+  if(!s) return null;
+  return {
+    v: 1,
+    game: "blockfall",
+    mode: garbageTrainMode() ? "garbage" : (s.mode || "backfire"),
+    garbTrain: garbageTrainMode() ? {
+      waves: gtWaves, nextAt: gtNextAt,
+      botBaseline: { pieces: GARBAGE_TRAIN_BASE.pieces, atkPerPiece: GARBAGE_TRAIN_BASE.atkPerPiece,
+        atkPer100: GARBAGE_TRAIN_BASE.atkPer100, quadsPer100: GARBAGE_TRAIN_BASE.quadsPer100,
+        avgHoles: GARBAGE_TRAIN_BASE.avgHoles, note: "离线 runTraining（无高度上限、同固定波次），3 seeds n=300" }
+    } : undefined,
+    exportedAt: new Date().toISOString(),
+    baseline: BF_BASE,
+    summary: {
+      pieces: s.pieces, durationMs: s.durationMs, pps: s.pps,
+      lines: s.lines, linesPerPiece: s.linesPerPiece,
+      atkOut: s.atkOut, atkPerPiece: s.atkPerPiece, atkPer100: s.atkPer100,
+      quads: s.quads, quadsPer100: s.quadsPer100,
+      maxH: s.maxH, height: s.height, cap: s.cap,
+      garbageRowsAdded: s.garbageRowsAdded, raises: s.raises, raisedRows: s.raisedRows,
+      dig: s.dig, holes: s.holes, topGarbage: s.topGarbage, botLineage: s.botLineage,
+      grade: s.rating.grade, score: s.rating.score, tips: s.rating.tips,
+      compare: s.compare, diffText: s.diffText
+    },
+    /* 每块采样：p / lines / atk / quads / maxH / holes / 最高垃圾洞 / 自造洞数 / 待受攻击总行数 */
+    samples: s.samples
+  };
+}
+function bfEvalExport(){
+  const data = bfEvalExportBuild();
+  if(!data) return null;
+  try{
+    const txt = JSON.stringify(data);
+    const blob = new Blob([txt], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (garbageTrainMode() ? "blockfall-garbage-train-" : "blockfall-backfire-eval-") + bfTsName() + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ try{ URL.revokeObjectURL(a.href); }catch(e){} }, 3000);
+  }catch(e){}
+  return data;
+}
+/* 评估卡按钮：再来一局 / 导出 JSON / 关闭（关闭后回到开始遮罩，可重开） */
+(function bindBfEvalButtons(){
+  const again = el("bfEvalAgain"), exp = el("bfEvalExport"), close = el("bfEvalClose");
+  if(again) again.addEventListener("click", function(){ bfEvalHide(); start(); });
+  if(exp) exp.addEventListener("click", function(){
+    const d = bfEvalExport();
+    if(typeof toast === "function") toast(d ? "评估 JSON 已导出" : "还没有可导出的评估", false);
+  });
+  if(close) close.addEventListener("click", function(){
+    bfEvalHide();
+    try{ alignOverlayToField(); }catch(e){}
+  });
+})();
+/* 测试 / 调试出口 */
+try{
+  window.__bfEval = {
+    summary: function(){ return bfLastEval; },
+    show: bfEvalShow,
+    open: bfEvalOpen,
+    hide: bfEvalHide,
+    exportData: bfEvalExportBuild,
+    exportJson: bfEvalExport,
+    grade: bfEvalGrade,
+    compare: bfEvalCompare,
+    cap: bfCapLimit,
+    trackerCreate: bfHoleTrackerCreate,
+    trackerPush: bfTrPush,
+    trackerFinish: bfTrFinish,
+    runReset: bfRunReset,
+    runFinish: bfRunFinish,
+    base: BF_BASE
+  };
+}catch(e){}
+
+/* SECTION: input */
+let listening = null;
+let listenMod = null;   // 录键时按下的「修饰键本身」（Shift / Ctrl / Alt / Meta），等抬起再绑定
+function actionOfCode(code){ for(const k in keys) if(keys[k] === code) return k; return null; }
+/* 键位可以用 Ctrl / Alt / Shift 组合（默认的撤销是 Ctrl+Z），统一写成 "Ctrl+KeyZ" 这种形式 */
+function comboOf(e){
+  const mods = [];
+  if(e.ctrlKey || e.metaKey) mods.push("Ctrl");
+  if(e.altKey) mods.push("Alt");
+  if(e.shiftKey) mods.push("Shift");
+  return mods.length ? mods.join("+") + "+" + e.code : e.code;
+}
+/* 把当前正在录的那一行绑定到 combo 上（原来的占用者被换到本行旧的键位） */
+function bindListenedKey(combo){
+  const myAction = listening;
+  if(!myAction) return;
+  const prevOwner = actionOfCode(combo);
+  if(prevOwner && prevOwner !== myAction) keys[prevOwner] = keys[myAction];
+  keys[myAction] = combo;
+  saveKeys(); stopListen(); buildKeyRows(); renderKeySummary();
+  beep(660,.05,"triangle",.05);
+}
+function onDown(e){
+  /* 输入框 / 文本域里打字不能触发游戏快捷键（例如 seed 输入框里打 R 会重开、打方向键会移动方块） */
+  var tg = e.target;
+  if(tg && (tg.tagName === "INPUT" || tg.tagName === "TEXTAREA" || tg.isContentEditable)) return;
+  if(listening){
+    e.preventDefault();
+    if(e.code === "Escape"){ listenMod = null; stopListen(); return; }
+    // 修饰键单独按下先不绑定：否则想录 "Ctrl+Z" 时会先被 Control 抢走。
+    // 记下它，等它「抬起且中间没按别的键」再把这个修饰键本身绑上去（见 onUp）。
+    if(e.key === "Control" || e.key === "Shift" || e.key === "Alt" || e.key === "Meta"){
+      listenMod = e.code;
+      return;
+    }
+    listenMod = null;
+    bindListenedKey(comboOf(e));
+    return;
+  }
+  if(maskOpen()){
+    if(e.code === "Escape"){ closeModal(); }
+    return;
+  }
+  // Esc 作为全局暂停键，放在这里统一处理，避免和“关闭设置”各触发一次
+  if(e.code === "Escape"){ e.preventDefault(); if(!e.repeat) togglePause(); return; }
+  /* 实验室页面：左右两侧都由 AI 驱动，物理键盘不再接管左侧棋子
+     （否则误按方向键/Space 会让 AI-A 的块被“人手”挪动或直接硬降）。 */
+  if(window.__labInputOff) return;
+  const act = actionOfCode(comboOf(e)) || actionOfCode(e.code);
+  if(!act) return;
+  /* 记下「物理键 → 动作」：keyup 时用它反查。组合键（Ctrl+Z 之类）抬起时
+     combo 已经凑不出按下时的那个字符串，只按 e.code 查会查不到，键就会永远卡在「按住」。 */
+  downActs[e.code] = act;
+  if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Space"].indexOf(e.code) >= 0) e.preventDefault();
+  if(e.repeat) return; // 系统按键重复一律忽略：软降靠按住状态 + 自身间隔匀速推进，不走充能
+  if(act === "pause"){ togglePause(); return; }
+  if(act === "restart"){ start(); return; }
+  if(act === "undo"){ undoMove(); return; }
+  if(act === "redo"){ redoMove(); return; }
+  if(!running || paused || over) return;
+  // 旋转 / 暂存按下全程登记物理状态并武装预输入（锁定前按住同样有效）
+  if(act === "cw") setKeyPhys("cw", true);
+  else if(act === "ccw") setKeyPhys("ccw", true);
+  else if(act === "hold") setKeyPhys("hold", true);
+  // 锁定后窗口（含消行动画与出块间隔）：登记横移与软降按住状态；旋转 / 暂存的效果延迟到窗口结束结算
+  if(inWindow()){
+    if(act === "left") pressShift("L", e.timeStamp);
+    else if(act === "right") pressShift("R", e.timeStamp);
+    else if(act === "soft") held.soft = true; // 仅记录按住，出块时按软降间隔立即接续
+    return;
+  }
+  if(act === "left") pressShift("L", e.timeStamp);
+  else if(act === "right") pressShift("R", e.timeStamp);
+  else if(act === "cw") tryRotate(1);
+  else if(act === "ccw") tryRotate(-1);
+  else if(act === "flip") tryRotate180();
+  else if(act === "soft"){ held.soft = true; gravityAcc = fallInterval(); } // 仅首次按下立即推进一格
+  else if(act === "hard") hardDrop();
+  else if(act === "hold") doHold();
+}
+function onUp(e){
+  // 录键时「只按了修饰键又松开」→ 把这个修饰键本身绑上去（Shift / Ctrl / Alt 都能单独用）
+  if(listening && listenMod && e.code === listenMod){
+    const code = listenMod; listenMod = null;
+    bindListenedKey(code);
+    return;
+  }
+  const act = downActs[e.code] || actionOfCode(e.code);
+  delete downActs[e.code];
+  if(!act) return;
+  if(act === "left") releaseShift("L", e.timeStamp);
+  else if(act === "right") releaseShift("R", e.timeStamp);
+  else if(act === "cw" || act === "ccw" || act === "hold") setKeyPhys(act, false);
+  if(act === "soft") held.soft = false;
+}
+window.addEventListener("keydown", onDown, { passive:false });
+window.addEventListener("keyup", onUp);
+function autoPause(){
+  clearInputState(); // 失焦时 keyup 可能收不到，先松开所有键
+  if(running && !paused && !over && !maskOpen()) togglePause();
+}
+window.addEventListener("blur", autoPause);
+document.addEventListener("visibilitychange", function(){ if(document.hidden) autoPause(); });
+
+/* SECTION: touch pad */
+(function(){
+  const pad = el("pad");
+  const btns = pad.querySelectorAll("button");
+  const activePointer = new Map(); // pointerId → 动作：用于全局兜底释放，避免状态卡住
+  for(const b of btns){
+    const act = b.getAttribute("data-act");
+    const down = function(e){
+      e.preventDefault();
+      activePointer.set(e.pointerId, act);
+      if(!running || paused || over){ if(act !== "hold") return; }
+      // 与键盘一致：旋转 / 暂存按下全程登记物理状态并武装预输入
+      if(act === "cw") setKeyPhys("cw", true);
+      else if(act === "ccw") setKeyPhys("ccw", true);
+      else if(act === "hold") setKeyPhys("hold", true);
+      if(inWindow()){
+        if(act === "left") pressShift("L", e.timeStamp);
+        else if(act === "right") pressShift("R", e.timeStamp);
+        else if(act === "soft") held.soft = true; // 仅记录按住，出块时按软降间隔立即接续
+        return;
+      }
+      if(act === "left") pressShift("L", e.timeStamp);
+      else if(act === "right") pressShift("R", e.timeStamp);
+      else if(act === "cw") tryRotate(1);
+      else if(act === "ccw") tryRotate(-1);
+      else if(act === "flip") tryRotate180();
+      else if(act === "soft") held.soft = true;
+      else if(act === "hard") hardDrop();
+      else if(act === "hold") doHold();
+    };
+    const up = function(e){
+      e.preventDefault();
+      activePointer.delete(e.pointerId);
+      if(act === "left") releaseShift("L", e.timeStamp);
+      else if(act === "right") releaseShift("R", e.timeStamp);
+      else if(act === "cw" || act === "ccw" || act === "hold") setKeyPhys(act, false);
+      if(act === "soft") held.soft = false;
+    };
+    b.addEventListener("pointerdown", down);
+    b.addEventListener("pointerup", up);
+    b.addEventListener("pointercancel", up);
+    b.addEventListener("pointerleave", up);
+  }
+  // 兜底：手指在页面其它位置抬起、被系统取消或页面失焦时，按键自身可能收不到 up，
+  // 这里按 pointerId 统一释放，避免“软降卡住”导致方块一直往下落。
+  const releasePointer = function(e){
+    const act = activePointer.get(e.pointerId);
+    if(!act) return;
+    activePointer.delete(e.pointerId);
+    if(act === "soft") held.soft = false;
+    else if(act === "left") releaseShift("L", e.timeStamp);
+    else if(act === "right") releaseShift("R", e.timeStamp);
+    else if(act === "cw" || act === "ccw" || act === "hold") setKeyPhys(act, false);
+  };
+  window.addEventListener("pointerup", releasePointer);
+  window.addEventListener("pointercancel", releasePointer);
+  window.addEventListener("blur", function(){ activePointer.clear(); held.soft = false; });
+})();
+
+/* SECTION: modal & settings */
+function maskOpen(){ return el("mask").classList.contains("show"); }
+function openModal(){
+  el("mask").classList.add("show");
+  renderRecords();
+  if(running && !paused && !over){ togglePause(); pausedByModal = true; }
+}
+function closeModal(){
+  el("mask").classList.remove("show");
+  stopListen();
+  if(pausedByModal){
+    pausedByModal = false;
+    if(running && paused && !over) togglePause(); // 只为看设置而暂停的，关掉后自动继续
+  }
+}
+function buildKeyRows(){
+  const box = el("keyRows"); box.textContent = "";
+  for(const a of ACTIONS){
+    const row = document.createElement("div"); row.className = "row"; row.setAttribute("data-act", a[0]);
+    const name = document.createElement("div"); name.className = "name";
+    name.textContent = a[1];
+    const sub = document.createElement("i"); sub.textContent = a[2]; name.appendChild(sub);
+    const cap = document.createElement("button"); cap.className = "keycap";
+    cap.textContent = keyName(keys[a[0]]);
+    cap.addEventListener("click", function(){
+      for(const r of box.children) r.classList.remove("listening");
+      listenMod = null;
+      listening = a[0]; row.classList.add("listening"); cap.textContent = "请按键…";
+    });
+    row.appendChild(name); row.appendChild(cap);
+    box.appendChild(row);
+  }
+  if(listening){
+    for(const r of box.children){
+      if(r.getAttribute("data-act") === listening){
+        r.classList.add("listening");
+        r.querySelector(".keycap").textContent = "请按键…";
+      }
+    }
+  }
+}
+function stopListen(){
+  listening = null;
+  listenMod = null;
+  for(const r of el("keyRows").children){ r.classList.remove("listening"); }
+  buildKeyRows();
+}
+function syncTuneUI(){
+  el("inDas").value = tune.das; el("outDas").textContent = tune.das + "ms";
+  el("inArr").value = tune.arr; el("outArr").textContent = tune.arr === 0 ? "0（即至）" : tune.arr + "ms";
+  el("inSdf").value = tune.sdf; el("outSdf").textContent = tune.sdf === 0 ? "0（即落）" : tune.sdf + "ms";
+  const dcdVal = Math.max(0, Number(tune.dcd) || 0);
+  el("inDcd").value = dcdVal; el("outDcd").textContent = dcdVal === 0 ? "0（关闭）" : dcdVal + "ms";
+    el("inLock").value = tune.lock;
+  el("outLock").textContent = lockText();
+  el("inReset").value = tune.resets; el("outReset").textContent = practiceMode() ? "∞（练习模式）" : (tune.resets + " 次");
+  el("inSpawn").value = tune.spawnWait; el("outSpawn").textContent = tune.spawnWait + "ms";
+  /* 消行延迟：允许 0（测试/录像时不想等消行动画） */
+  var cw = (tune.clearWait === undefined ? 220 : tune.clearWait);
+  el("inClear").value = cw; el("outClear").textContent = cw + "ms";
+  const volPct = Math.round(clampVolume(tune.volume) * 100);
+  el("inVolume").value = volPct; el("outVolume").textContent = volPct + "%";
+  el("swGhost").classList.toggle("on", !!tune.ghost);
+  const ovIn = el("inOverflow");
+  if(ovIn) ovIn.checked = overflowViewOn();
+  /* 预留超屏空间（22 行布局）：默认关；只在「超屏视野」开启时可操作 */
+  const ovResIn = el("inOverflowReserve");
+  if(ovResIn){
+    ovResIn.checked = tune.overflowReserve === true;
+    ovResIn.disabled = !overflowViewOn();
+    ovResIn.style.opacity = overflowViewOn() ? "1" : ".45";
+    ovResIn.style.cursor = overflowViewOn() ? "pointer" : "not-allowed";
+  }
+  el("swSrsPlus").classList.toggle("on", tune.srsPlus !== false);
+  el("swSeams").classList.toggle("on", tune.pieceSeams !== false);
+  /* 垃圾行抬升预览：默认开；旧存档没有这个键 → 视为开（只有明确存成 false 才关闭） */
+  const gpIn = el("inGarbagePreview");
+  if(gpIn) gpIn.checked = tune.garbagePreview !== false;
+  /* 方块阻挡预警：默认开；旧存档没有这个键 → 视为开（只有明确存成 false 才关闭） */
+  const bwIn = el("inBlockWarn");
+  if(bwIn) bwIn.checked = tune.blockWarn !== false;
+  /* 反噬上限（单人反噬练习）：设置里 8~20，默认 14；`#bfcap=NN` 覆盖时在输出里标出来 */
+  const capInp = el("inBfCap");
+  if(capInp){
+    const capVal = Math.max(8, Math.min(20, Math.floor(Number(tune.bfCap) || 14)));
+    capInp.value = capVal;
+    const capOut = el("outBfCap");
+    if(capOut) capOut.textContent = capVal + " 行" + (BF_CAP_H >= 0 ? "（#bfcap 覆盖中）" : "");
+  }
+  /* 单人训练压力：开局垃圾行 / 空窗补波 */
+  const swIn = el("inBfStartWaves");
+  if(swIn){ const v = Math.max(0, Math.min(8, Math.floor(Number(tune.bfStartWaves) || 0))); swIn.value = v;
+    if(el("outBfStartWaves")) el("outBfStartWaves").textContent = v + " 波（" + (v * 4) + " 行待受）"; }
+  el("inSkin").value = tune.skin === "stripe" || tune.skin === "outline" ? tune.skin : "flat";
+  el("swSound").classList.toggle("on", !!tune.sound);
+  /* 背景音乐：老存档没有 music / musicVolume / bgmDynamic 三个键 → 按默认（开 / 55% / 开）显示。
+     只有玩家页模板有这三件套；实验室 / 挖掘页 el() 拿到 null → 跳过。 */
+  const swBgmEl = el("swBgm");
+  if(swBgmEl) swBgmEl.classList.toggle("on", tune.music !== false);
+  const mvIn = el("inMusicVolume");
+  if(mvIn){
+    const pct = Math.round(clampVolume(tune.musicVolume == null ? 0.55 : tune.musicVolume) * 100);
+    mvIn.value = pct;
+    const mvOut = el("outMusicVolume");
+    if(mvOut) mvOut.textContent = pct + "%";
+  }
+  const swDynEl = el("swBgmDynamic");
+  if(swDynEl) swDynEl.classList.toggle("on", tune.bgmDynamic !== false);
+  el("swFx").classList.toggle("on", !!tune.fx);
+  const swBfTr = el("swBfTraining");
+  if(swBfTr) swBfTr.classList.toggle("on", !!tune.bfTrainingPressure);
+  el("inPreRot").value = preModeOf("rot");
+  el("inPreHold").value = preModeOf("hold");
+  renderKeySummary();
+}
+(function bindTune(){
+  const range = function(id, key, fmt){
+    const inp = el(id), out = el(id.replace("in","out"));
+    inp.addEventListener("input", function(){
+      tune[key] = Number(inp.value);
+      out.textContent = fmt(tune[key]);
+      saveTune(); syncTuneUI();
+    });
+  };
+  range("inDas","das", function(v){ return v + "ms"; });
+  range("inArr","arr", function(v){ return v === 0 ? "0（即至）" : v + "ms"; });
+  range("inSdf","sdf", function(v){ return v === 0 ? "0（即落）" : v + "ms"; });
+  range("inDcd","dcd", function(v){ return v === 0 ? "0（关闭）" : v + "ms"; });
+    range("inLock","lock", function(v){ return v + "ms"; });
+  range("inReset","resets", function(v){ return v + " 次"; });
+  range("inSpawn","spawnWait", function(v){ return v + "ms"; });
+  /* 消行延迟（ms）：0 = 消行立刻塌落，不显示中间那一拍（测试时用 0 能明显变快） */
+  range("inClear","clearWait", function(v){ return v + "ms"; });
+  const volInp = el("inVolume"), volOut = el("outVolume");
+  volInp.addEventListener("input", function(){
+    const v = Number(volInp.value);
+    tune.volume = v / 100;
+    volOut.textContent = v + "%";
+    saveTune();
+    setSfxVolume(tune.volume);
+  });
+  const sw = function(id, key, freq){
+    const b = el(id);
+    const toggle = function(){ tune[key] = !tune[key]; saveTune(); syncTuneUI(); if(tune[key]) beep(freq,.05,"triangle",.05); draw(); };
+    b.addEventListener("click", toggle);
+    b.addEventListener("keydown", function(e){ if(e.code === "Space" || e.code === "Enter"){ e.preventDefault(); toggle(); } });
+  };
+  sw("swGhost","ghost",600); sw("swSound","sound",760); sw("swFx","fx",500);
+  /* 背景音乐三件套（只有玩家页有）：开关 / 独立音量 / 局势联动。
+     改了立刻生效，不需要重开一局。 */
+  const bgmSwitch = function(id, key, onFreq){
+    const b = el(id);
+    if(!b) return;
+    const toggle = function(){
+      const cur = tune[key] !== false;
+      tune[key] = !cur;
+      saveTune(); syncTuneUI(); syncBgm();
+      if(!cur) beep(onFreq, .05, "triangle", .045);
+    };
+    b.addEventListener("click", toggle);
+    b.addEventListener("keydown", function(e){ if(e.code === "Space" || e.code === "Enter"){ e.preventDefault(); toggle(); } });
+  };
+  bgmSwitch("swBgm", "music", 780);
+  bgmSwitch("swBgmDynamic", "bgmDynamic", 660);
+  const musicVolInp = el("inMusicVolume");
+  if(musicVolInp){
+    musicVolInp.addEventListener("input", function(){
+      const v = Math.max(0, Math.min(100, Number(musicVolInp.value) || 0));
+      tune.musicVolume = v / 100;
+      const out = el("outMusicVolume");
+      if(out) out.textContent = v + "%";
+      saveTune(); syncBgm();
+    });
+  }
+  if(el("swBfTraining")) sw("swBfTraining","bfTrainingPressure",520);
+  preSel("inPreRot","preRotMode",660); preSel("inPreHold","preHoldMode",560);
+  sw("swSrsPlus","srsPlus",720);
+  sw("swSeams","pieceSeams",640);
+  /* 超屏视野：默认开启。改完立即重排 + 重绘（关闭后外侧 overlay 隐藏；开启后按场地 rect 定位），
+     刷新后由存档保持。 */
+  const ovBox = el("inOverflow");
+  if(ovBox){
+    ovBox.checked = overflowViewOn();
+    ovBox.addEventListener("change", function(){
+      tune.overflowView = !!ovBox.checked;
+      saveTune(); syncTuneUI();
+      layout(); draw(); drawMini(true);
+      if(tune.overflowView) beep(660, .05, "triangle", .05);
+    });
+  }
+  /* 预留超屏空间（22 行布局）：默认关。
+     关闭（默认）：场地保持原来的 20.5 行尺寸 / 位置，缓冲行方块画到场地上方外侧；
+     开启：cell 按 20.5+2 行预算缩小，顶部条带占布局内空间（旧方案）。
+     只在「超屏视野」开启时生效（关闭时复选框变灰）。 */
+  const ovReserveBox = el("inOverflowReserve");
+  if(ovReserveBox){
+    ovReserveBox.addEventListener("change", function(){
+      tune.overflowReserve = !!ovReserveBox.checked;
+      saveTune(); syncTuneUI();
+      layout(); draw(); drawMini(true);
+      if(tune.overflowReserve) beep(720, .05, "triangle", .05);
+    });
+  }
+  /* 垃圾行抬升预览：默认开，只影响绘制。改完立即重绘，刷新后由存档保持
+     （旧存档没有这个键 → syncTuneUI / gpEnabled 都按「开」处理）。 */
+  const gpBox = el("inGarbagePreview");
+  if(gpBox){
+    gpBox.addEventListener("change", function(){
+      tune.garbagePreview = !!gpBox.checked;
+      saveTune(); syncTuneUI();
+      draw();
+      if(tune.garbagePreview) beep(700, .05, "triangle", .05);
+    });
+  }
+  /* 方块阻挡预警：默认开，只影响绘制 / UI 提示（不改碰撞 / 计分 / 出块 / AI）。
+     改完立即重绘：关闭时下一次 draw 会把 ❌ 与红色外发光全部恢复原样。 */
+  const bwBox = el("inBlockWarn");
+  if(bwBox){
+    bwBox.addEventListener("change", function(){
+      tune.blockWarn = !!bwBox.checked;
+      saveTune(); syncTuneUI();
+      draw();
+      if(tune.blockWarn) beep(760, .05, "triangle", .05);
+    });
+  }
+  /* 反噬上限（单人反噬练习专用）：8~20，立即写存档；进行中的对局在下一块出场时生效 */
+  const capBox = el("inBfCap");
+  if(capBox){
+    capBox.addEventListener("input", function(){
+      const v = Math.max(8, Math.min(20, Math.floor(Number(capBox.value) || 14)));
+      tune.bfCap = v;
+      const out = el("outBfCap");
+      if(out) out.textContent = v + " 行" + (BF_CAP_H >= 0 ? "（#bfcap 覆盖中）" : "");
+      saveTune();
+    });
+  }
+  /* 单人训练压力：开局待受波数 / 垃圾行下限 */
+  const swBox = el("inBfStartWaves");
+  if(swBox) swBox.addEventListener("input", function(){
+    tune.bfStartWaves = Math.max(0, Math.min(8, Math.floor(Number(swBox.value) || 0)));
+    if(el("outBfStartWaves")) el("outBfStartWaves").textContent = tune.bfStartWaves + " 波（" + (tune.bfStartWaves * 4) + " 行待受）";
+    saveTune();
+  });
+  /* 序列种子：填了就按这个种子洗袋（同种子 = 每一局完全相同的方块序列），
+     留空 = 用 Math.random 每局随机。改完立刻按新种子重开一局。 */
+  const seedInp = el("inBagSeed");
+  if(seedInp){
+    const syncSeedUI = function(){
+      const fixed = bagSeed();
+      seedInp.value = fixed ? String(fixed) : "";              /* 只在用户设了种子时填入值 */
+      const active = bagSeedActive();
+      seedInp.placeholder = fixed ? "随机" : (active ? String(active) : "随机");  /* 随机时只显示本局种子数字，不填值 */
+      seedInp.style.width = "130px";   /* 10 位种子也能完整显示（不依赖各页模板里的旧宽度） */
+    };
+    try{ window.__updateSeedUI = syncSeedUI; }catch(e){}
+    seedInp.addEventListener("change", function(){
+      const v = Math.max(0, Math.floor(Number(seedInp.value) || 0));
+      bagSetSeed(v);
+      syncSeedUI();
+      toast(v ? ("序列种子 " + v + "（重开生效）") : "方块序列恢复随机", false);
+      start();
+    });
+    syncSeedUI();
+  }
+
+  // 皮肤切换：flat（纯色平面）/ stripe（块内连续斜纹）/ outline（描边）
+  const skinSel = el("inSkin");
+  skinSel.addEventListener("change", function(){
+    tune.skin = skinSel.value;
+    saveTune(); syncTuneUI();
+    draw(); drawMini(true);
+    beep(tune.skin === "flat" ? 560 : (tune.skin === "stripe" ? 760 : 660), .05, "triangle", .05);
+  });
+
+  const tabs = document.querySelectorAll(".tab");
+  for(const t of tabs){
+    t.addEventListener("click", function(){
+      for(const x of tabs) x.classList.toggle("on", x === t);
+      for(const id of ["keys","tune","rules","score","record"]) el("tab-" + id).classList.toggle("hide", id !== t.getAttribute("data-tab"));
+    });
+  }
+  el("btnClose").addEventListener("click", closeModal);
+  el("mask").addEventListener("click", function(e){ if(e.target === el("mask")) closeModal(); });
+  el("btnSettings").addEventListener("click", openModal);
+  el("btnResetKeys").addEventListener("click", function(){ keys = Object.assign({}, DEFAULT_KEYS); saveKeys(); buildKeyRows(); renderKeySummary(); toast("已恢复默认键位"); });
+  el("btnResetAll").addEventListener("click", function(){
+    keys = Object.assign({}, DEFAULT_KEYS);
+    tune = Object.assign({}, DEFAULT_TUNE);
+    saveKeys(); saveTune();
+    setSfxVolume(tune.volume);
+    syncBgm();
+    buildKeyRows(); syncTuneUI();
+    layout(); draw();
+    toast("已恢复全部默认");
+  });
+  el("btnClearRecords").addEventListener("click", function(){
+    if(window.confirm && !window.confirm("清空全部本地成绩记录？")) return;
+    records = []; saveRecords(); renderRecords(); toast("记录已清空");
+  });
+})();
+
+/* SECTION: score table */
+(function buildScoreTable(){
+  const rows = [
+    ["单行消除","100 × 等级","普通消除，会中断 Back-to-Back"],
+    ["双行消除","300 × 等级","普通消除"],
+    ["三行消除","500 × 等级","普通消除"],
+    ["四行消除","800 × 等级","困难线，可开启 / 延续 B2B ×1.5"],
+    ["T-Spin 无消行","400 × 等级","旋转入位 + 四角至少 3 格"],
+    ["T-Spin 单行","800 × 等级","困难线"],
+    ["T-Spin 双行","1200 × 等级","困难线"],
+    ["T-Spin 三行","1600 × 等级","困难线"],
+    ["T-Spin Mini","100 / 200 × 等级","仅背面两角满足时判 Mini"],
+    ["Combo 连消","50 × 连击数 × 等级","每次有消除则连击 +1，落块无消除归零"],
+    ["Perfect Clear","1000 ~ 8000 × 等级","消行后全场清空"],
+    ["软降","+1 / 格","按住加速下落"],
+    ["硬降","+2 / 格","落底距离计入"]
+  ];
+  const box = el("scoreRows");
+  for(const r of rows){
+    const tr = document.createElement("tr");
+    const t1 = document.createElement("td"); t1.textContent = r[0];
+    const t2 = document.createElement("td"); const b = document.createElement("b"); b.textContent = r[1]; t2.appendChild(b);
+    const t3 = document.createElement("td"); t3.textContent = r[2]; t3.style.color = "var(--dim)";
+    tr.appendChild(t1); tr.appendChild(t2); tr.appendChild(t3); box.appendChild(tr);
+  }
+})();
+
+/* SECTION: buttons */
+el("btnExportLog").addEventListener("click", function(){ exportMatchLog(); toast("对战日志已导出"); });
+el("btnExportInput").addEventListener("click", function(){ exportInputLog(); toast("输入日志已导出"); });
+  if(el("btnExportBotDiag")) el("btnExportBotDiag").addEventListener("click", function(){ exportBotDiag(); toast("BOT 诊断已导出"); });
+el("btnResetBot").addEventListener("click", function(){ resetBotBrain(); toast("BOT 学习已重置"); });
+el("btnStart").addEventListener("click", start);
+el("ovBtn").addEventListener("click", overlayAction);
+el("btnPause").addEventListener("click", togglePause);
+if(el("btnSettle")) el("btnSettle").addEventListener("click", settleSoloRun);
+window.addEventListener("resize", layout);
+
+/* SECTION: boot */
+(function boot(){
+  refreshModeButtons();
+  reset(); running = false;
+  buildKeyRows(); syncTuneUI(); renderRecords(); updateHud();
+  layout();
+  drawMini();
+  draw();
+  showOverlay("方块狂潮", "现代方块堆叠玩法：SRS 踢墙、7-bag、暂存、幽灵、Lock Delay、DAS / ARR、T-Spin、Back-to-Back、Combo 与 Perfect Clear。键位、手感与本地记录都保存在当前浏览器。", "开始游戏");
+  rafId = requestAnimationFrame(loop);
+})();
+
+/* SECTION: 超屏视野的测试 / 截图钩子
+   只有网址 hash 带对应参数时才执行，正常页面完全不跑：
+     #overflowautotest=1   自动验证（默认外侧模式 + 22 行预留模式）：
+                            · 默认模式：往里塞缓冲行方块 + 把当前块抬到高位，量外侧 overlay 的
+                              getImageData 非透明像素数；断言 #board / #botBoard 的尺寸、位置、
+                              cell 与「关闭超屏视野」时逐项一致（页面布局完全不变）；
+                              overlay 的位置贴住场地顶边、没有内容时像素为 0；
+                            · 预留模式：断言 cell 变小、场地 + 条带总高 = 22 行预算、条带在布局内、
+                              外侧 overlay 隐藏且条带里画出了内容；
+                            · 走真实设置复选框 change 事件，验证即时生效 + 写入存档 + 刷新入口可回读。
+                           结果写进 document.title 与隐藏 div#overflowautotest，
+                           页面停在「默认外侧模式 + 缓冲行演示画面」，便于同一个 hash 截图。
+     #overflowautotest=0   不做任何测试（等价于没写）。
+     #overflowshot=empty|on|off|reserve|tune|1|0
+                           截图用：关掉开局遮罩、切到人机对战：
+                            empty = 默认外侧模式但没有缓冲内容（页面应和原来一模一样）；
+                            on    = 默认外侧模式 + 缓冲行假方块 + 高位当前块；
+                            off   = 关闭超屏视野（与 empty 应逐像素一致）；
+                            reserve = 22 行预留模式；
+                            tune  = 打开设置弹窗并滚到「预留超屏空间」一行。
+     #overflowview=off     本次页面关闭超屏视野（启动处已处理，不写存档；用于回归对比）。 */
+(function overflowTestHooks(){
+  let hash = "";
+  try{ hash = String(location.hash || ""); }catch(e){ return; }
+  if(!hash) return;
+  const autoM = /(?:^|[#&])overflowautotest=([^&]*)/.exec(hash);
+  const shotM = /(?:^|[#&])overflowshot=(empty|on|off|reserve|tune|1|0)(?:&|$)/.exec(hash);
+  const auto = !!(autoM && autoM[1] === "1");
+  if(!auto && !shotM) return;
+  setTimeout(function(){
+    try{
+      if(auto) runOverflowAutoTest();
+      else{
+        const mode = shotM[1] === "1" ? "on" : (shotM[1] === "0" ? "off" : shotM[1]);
+        runOverflowShot(mode);
+      }
+    }catch(e){
+      try{ document.title = "OVERFLOW_TEST_ERROR=" + String((e && e.message) || e); }catch(_){}
+    }
+  }, 260);
+
+  function pxCount(cv){
+    try{
+      if(!cv || cv.style.display === "none" || !cv.width || !cv.height) return 0;
+      const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for(let i=3;i<d.length;i+=4) if(d[i]) n++;
+      return n;
+    }catch(e){ return -1; }
+  }
+  function sizeOf(node){
+    if(!node) return "?x?";
+    return parseFloat(node.style.width || 0) + "x" + parseFloat(node.style.height || 0);
+  }
+  /* 场地设备像素格宽（= 画布位图宽 / COLS） */
+  function cellOf(){
+    const b = el("board");
+    return b && b.width ? b.width / COLS : -1;
+  }
+  function rectKey(node){
+    if(!node) return "?";
+    const r = node.getBoundingClientRect();
+    return [r.left.toFixed(2), r.top.toFixed(2), r.width.toFixed(2), r.height.toFixed(2)].join(",");
+  }
+  /* 布局指标：默认外侧模式下，「超屏视野开 / 关」必须逐项一致（尺寸 + 位置） */
+  function measure(){
+    const side = document.querySelector(".col.side");
+    return {
+      board: sizeOf(el("board")),
+      bot: sizeOf(el("botBoard")),
+      cell: String(cellOf()),
+      hold: sizeOf(el("cvHold")),
+      next: sizeOf(el("cvNext")),
+      side: side ? side.getBoundingClientRect().width.toFixed(2) : "?",
+      boardRect: rectKey(el("board")),
+      botRect: rectKey(el("botBoard"))
+    };
+  }
+  function sameMetrics(a, b){
+    return !!a && !!b && a.board === b.board && a.bot === b.bot && a.cell === b.cell &&
+      a.hold === b.hold && a.next === b.next && a.side === b.side &&
+      a.boardRect === b.boardRect && a.botRect === b.botRect;
+  }
+  /* 外侧 overlay 是否贴住场地顶边、与场地同宽同列（用 DOM rect 独立量，不依赖引擎内部函数） */
+  function overlayAlignOk(cv, boardCv){
+    if(!cv || !boardCv || cv.style.display === "none") return false;
+    const cr = cv.getBoundingClientRect(), br = boardCv.getBoundingClientRect();
+    if(!(cr.width > 2) || !(cr.height > 2) || !(br.width > 2)) return false;
+    const cs = getComputedStyle(boardCv);
+    const bl = parseFloat(cs.borderLeftWidth) || 0, brw = parseFloat(cs.borderRightWidth) || 0;
+    const bt = parseFloat(cs.borderTopWidth) || 0, bb = parseFloat(cs.borderBottomWidth) || 0;
+    const bLeft = br.left + bl, bTop = br.top + bt, bW = br.width - bl - brw;
+    const hCell = (br.height - bt - bb) / VIS_ROWS;
+    /* 外侧 overlay 的高度是动态的：铺满「场地顶到视口顶」的空间（最多 20 行缓冲），
+       所以底边贴场地顶、顶边到视口顶（空间不够时）或到矩阵顶（空间富余时）。 */
+    const maxUp = (BUF - 0.5) * hCell;
+    const expH = Math.max(hCell * 0.5, Math.min(bTop, maxUp));
+    const reachTopOk = (bTop < maxUp) ? (cr.top <= 1.5) : true;
+    return Math.abs(cr.left - bLeft) <= 1.5 &&
+      Math.abs((cr.top + cr.height) - bTop) <= 1.5 &&
+      Math.abs(cr.width - bW) <= 1.5 &&
+      Math.abs(cr.height - expH) <= 1.5 &&
+      reachTopOk;
+  }
+  /* 预留模式的条带必须是布局内的流式元素（不是 fixed overlay），且紧贴场地上方 */
+  function stripInLayout(cv, boardCv){
+    if(!cv || !boardCv || cv.style.display === "none") return false;
+    if(getComputedStyle(cv).position === "fixed") return false;
+    const sr = cv.getBoundingClientRect(), br = boardCv.getBoundingClientRect();
+    return sr.width > 1 && sr.height > 1 && Math.abs(sr.bottom - br.top) <= 1.5;
+  }
+  function clearBufferRows(){
+    const rows = function(bd){
+      if(!bd) return;
+      for(let r = 0; r < BUF; r++){
+        if(!bd[r]) continue;
+        for(let c = 0; c < COLS; c++) bd[r][c] = 0;
+      }
+    };
+    rows(board); rows(BotField.board);
+  }
+  function fakeCells(){
+    const put = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
+    put(board, 19, 0, "I", 900001); put(board, 19, 1, "I", 900001);
+    put(board, 19, 8, "L", 900002);
+    put(board, 19, 4, "G", 900003);
+    put(board, 18, 9, "T", 900004);
+    if(BotField && BotField.board){
+      put(BotField.board, 19, 9, "J", 900011); put(BotField.board, 19, 8, "J", 900011);
+      put(BotField.board, 19, 0, "G", 900012);
+      put(BotField.board, 18, 5, "S", 900013);
+    }
+  }
+  function enterVersusDemo(){
+    tune.mode = "versus";
+    refreshModeButtons();
+    ensureOverflowCanvases();
+    if(!BotField.board || !BotField.board.length) BotField.reset();
+    const ov = el("overlay"); if(ov) ov.classList.add("hide");
+  }
+  function report(text){
+    try{ document.title = text; }catch(e){}
+    let d = document.getElementById("overflowautotest");
+    if(!d){ d = document.createElement("div"); d.id = "overflowautotest"; d.style.display = "none"; document.body.appendChild(d); }
+    d.textContent = text;
+  }
+  function runOverflowAutoTest(){
+    /* 自动测试会真实触发复选框 change（→ saveTune），先备份用户存档，跑完原样恢复，
+       避免测试覆盖用户自己的超屏视野偏好。 */
+    const rawTuneBefore = (function(){ try{ return localStorage.getItem(STORE_TUNE); }catch(e){ return null; } })();
+    const restoreTune = function(){
+      try{
+        if(rawTuneBefore === null) localStorage.removeItem(STORE_TUNE);
+        else localStorage.setItem(STORE_TUNE, rawTuneBefore);
+      }catch(e){}
+      try{ if(rawTuneBefore !== null) tune = Object.assign({}, tune, JSON.parse(rawTuneBefore)); }catch(e){}
+    };
+    enterVersusDemo();
+    ensureOverflowCanvases();
+    const botVisible = botWrapVisible();
+    /* ---------- 阶段 1：默认外侧模式（overflowReserve=false） ---------- */
+    tune.overflowView = true; tune.overflowReserve = false;
+    layout();
+    cur = null; BotField.cur = null;
+    clearBufferRows();
+    draw();
+    const emptyL = pxCount(ovOutL), emptyR = pxCount(ovOutR);
+    const mOuterOn = measure();
+    /* 关闭预留模式时：攻击条也要与场地逐格对齐（底边贴场地底边、每行 1 格、行边界落在 cell 整数倍） */
+    let atkNormalAlign = false, atkNormalH = false, atkNormalGrid = false, atkNormalGapDev = 999;
+    try{
+      const savedAtk = playerAtk.slice();
+      playerAtk = [2, 3]; draw();
+      const atkE = el("atkBar"), bdE = el("board");
+      if(atkE && bdE && getComputedStyle(atkE).display !== "none" && atkE.width && atkE.height){
+        const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+        atkNormalGapDev = (ar.bottom - br.bottom) * dpr;
+        atkNormalAlign = Math.abs(atkNormalGapDev) <= 0.05;
+        const expH = Math.round(cell * VIS_ROWS * dpr);
+        atkNormalH = Math.abs(atkE.height - expH) <= 1;
+        try{
+          const Wq = atkE.width, Hq = atkE.height;
+          const dd = atkE.getContext("2d").getImageData(0, 0, Wq, Hq).data;
+          const yb = Hq - Math.round(2 * cell * dpr);   // 第一波 2 行的顶边，应正好在 2 格刻度
+          const at = function(y){
+            const yy = Math.max(0, Math.min(Hq - 1, y));
+            const ii = (yy * Wq + Math.floor(Wq / 2)) * 4;
+            return dd[ii + 3];
+          };
+          atkNormalGrid = at(yb + 1) > 120 && at(yb - 1) < 60;
+        }catch(e){ atkNormalGrid = false; }
+      }
+      playerAtk = savedAtk; draw();
+    }catch(e){}
+    /* 遮罩对齐 + 攻击条左移 2px（相对 wrap 左边：board 内容左 = wrap.padLeft+14；条 left:-2 → 差 -16） */
+    let ovAlignOuter = false, atkLeftOuter = false;
+    try{
+      const ovE = el("overlay"), bdE = el("board"), atkE = el("atkBar");
+      if(ovE && bdE){
+        const wasHidden = ovE.classList.contains("hide");
+        ovE.classList.remove("hide"); alignOverlayToField();
+        const or = ovE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+        ovAlignOuter = Math.abs((or.left - br.left) * dpr) <= 0.5 && Math.abs((or.top - br.top) * dpr) <= 0.5 &&
+          Math.abs((or.width - br.width) * dpr) <= 0.5 && Math.abs((or.height - br.height) * dpr) <= 0.5;
+        if(wasHidden) ovE.classList.add("hide");
+      }
+      if(atkE && bdE && getComputedStyle(atkE).display !== "none"){
+        const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+        atkLeftOuter = Math.abs((ar.left - el("boardWrap").getBoundingClientRect().left) * dpr + 2 * dpr) <= 1;
+      }
+    }catch(e){}
+    // 只有高位当前块（棋盘缓冲行为空）→ 外侧 overlay 也必须出现像素：证明当前块会画到场地上方
+    cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
+    BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
+    draw();
+    const curPxL = pxCount(ovOutL), curPxR = pxCount(ovOutR);
+    // 再塞入缓冲行已锁方块（矩阵行 18/19，含垃圾格 G）→ overlap 像素继续增加
+    fakeCells();
+    draw();
+    const onL = pxCount(ovOutL), onR = pxCount(ovOutR);
+    const addLockedL = onL - curPxL, addLockedR = onR - curPxR;
+    const alignL = overlayAlignOk(ovOutL, el("board"));
+    const alignR = !botVisible || overlayAlignOk(ovOutR, el("botBoard"));
+    // 关闭超屏视野：场地尺寸 / 位置必须和开启时逐项完全一致（外侧模式不改布局）
+    tune.overflowView = false;
+    layout();
+    draw();
+    const offL = pxCount(ovOutL), offR = pxCount(ovOutR);
+    const mOuterOff = measure();
+    const layoutSame = sameMetrics(mOuterOn, mOuterOff);
+    /* ---------- 阶段 2：设置面板「超屏视野」复选框（真实 change 事件） ---------- */
+    let cbFound = false, toggleOk = false, savedOk = false, persistOk = false, persistOffOk = false;
+    const box = el("inOverflow");
+    if(box){
+      cbFound = true;
+      box.checked = false; box.dispatchEvent(new Event("change"));
+      const offSame = sameMetrics(measure(), mOuterOff) && pxCount(ovOutL) === 0;
+      try{
+        const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
+        persistOffOk = !!raw && raw.overflowView === false;
+      }catch(e){}
+      box.checked = true; box.dispatchEvent(new Event("change"));
+      const onOk = pxCount(ovOutL) > 0 && sameMetrics(measure(), mOuterOff);
+      toggleOk = offSame && onOk;
+      try{
+        const saved = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
+        savedOk = !!saved && saved.overflowView === true;
+      }catch(e){}
+      try{ persistOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).overflowView === true; }catch(e){}
+    }
+    /* ---------- 阶段 3：预留模式（overflowReserve=true，22 行布局） ---------- */
+    let rcbFound = false, reserveToggleOk = false, reserveSavedOk = false, reservePersistOk = false;
+    let reservePersistOffOk = false;
+    let reserveCell = -1, boardReserve = "?", stripReserve = "?", reserveTotalRows = 0;
+    let reservePxL = 0, reservePxR = 0, reserveInLayout = false, reserveOuterHidden = false;
+    let reserveAtkAlign = false, reserveAtkH = false, reserveTintPx = 0, reserveTintOk = false;
+    let reserveTintBotPx = 0, reserveTintBotOk = false;
+    let reserveOvAlign = false, reserveAtkLeft = false, reserveAtkGapDev = 999;
+    const rbox = el("inOverflowReserve");
+    if(rbox){
+      rcbFound = true;
+      rbox.checked = true; rbox.dispatchEvent(new Event("change"));
+      reserveCell = cellOf();
+      boardReserve = sizeOf(el("board"));
+      stripReserve = "(gone)";
+      reservePxL = pxCount(el("board")); reservePxR = pxCount(el("botBoard"));
+      /* 预留模式现在是单块 22 行画布：主画布高度 = (VIS_ROWS+OVER_ROWS) 行，
+         旧流内条带必须隐藏；不再有「场地+条带」两块拼接。 */
+      const boardCvR = el("board"), stripCvR = ovCvL;
+      reserveTotalRows = boardCvR.height / cellDev;
+      reserveInLayout = (!stripCvR || stripCvR.style.display === "none" || !stripCvR.width) &&
+        getComputedStyle(el("boardWrap")).flexDirection !== "column";
+      reserveOuterHidden = (!ovOutL || ovOutL.style.display === "none") && (!ovOutR || ovOutR.style.display === "none");
+      /* 预留模式：攻击条按 22 行场地对齐（底边贴场地底边、每行 1 格） */
+      clearBufferRows(); cur = null; BotField.cur = null;
+      playerAtk = [1, 3]; botAtk = [];
+      draw();
+      const atkCvR = el("atkBar"), boardCvR2 = el("board");
+      if(atkCvR && boardCvR2 && getComputedStyle(atkCvR).display !== "none" && atkCvR.width){
+        const ar = atkCvR.getBoundingClientRect(), brr = boardCvR2.getBoundingClientRect();
+        reserveAtkAlign = Math.abs((ar.bottom - brr.bottom) * dpr) <= 0.5;
+        const expBarH = Math.round(cell * (VIS_ROWS + OVER_ROWS) * dpr);
+        reserveAtkH = Math.abs(atkCvR.height - expBarH) <= 1;
+      }
+      /* 单块 22 行画布：生成区高亮直接从画布最上方开始、共 4 行；第 4.3 行处应已恢复底色 */
+      const boardCvT = el("board");
+      if(boardCvT && boardCvT.width && boardCvT.height){
+        const d = boardCvT.getContext("2d").getImageData(0, 0, boardCvT.width, boardCvT.height).data;
+        const Wt = boardCvT.width;
+        const sx = Math.min(Wt - 1, Math.round(2.5 * cellDev));
+        const at = function(row){
+          const ii2 = (Math.round(row * cellDev) * Wt + sx) * 4;
+          return { r: d[ii2], g: d[ii2 + 1], b: d[ii2 + 2] };
+        };
+        const cTop = at(0.3), cTint = at(2.0), cPlain = at(4.3);
+        reserveTintPx = cTint.b;
+        reserveTintOk = cTop.b > cTop.g && cTop.g > cTop.r + 3 && cTop.b > 25 &&
+          cTint.b > cTint.g && cTint.g > cTint.r + 3 && cTint.b > 25 &&
+          cPlain.g < 18;   // 4 行以外恢复底色
+      }
+      /* 右场地（BOT）生成区高亮必须是粉色（255,110,150），同样从画布最上方开始 4 行 */
+      if(botVisible && el("botBoard") && el("botBoard").width && el("botBoard").height){
+        const bcvT = el("botBoard");
+        const d = bcvT.getContext("2d").getImageData(0, 0, bcvT.width, bcvT.height).data;
+        const Wt = bcvT.width;
+        const sx = Math.min(Wt - 1, Math.round(2.5 * cellDev));
+        const ii = (Math.round(2.0 * cellDev) * Wt + sx) * 4;
+        const pr = d[ii], pg = d[ii + 1], pb = d[ii + 2];
+        reserveTintBotPx = pr;
+        reserveTintBotOk = pr > pg + 3 && pb > pg + 6 && pr > 15;
+      }
+      playerAtk = []; botAtk = [];
+      draw();
+      /* 预留模式（22 行单画布）下遮罩仍贴场地、攻击条仍左移 2px */
+      try{
+        const ovE = el("overlay"), bdE = el("board"), atkE = el("atkBar");
+        if(ovE && bdE){
+          const wasHidden = ovE.classList.contains("hide");
+          ovE.classList.remove("hide"); alignOverlayToField();
+          const or = ovE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+          reserveOvAlign = Math.abs((or.left - br.left) * dpr) <= 0.5 && Math.abs((or.top - br.top) * dpr) <= 0.5 &&
+            Math.abs((or.width - br.width) * dpr) <= 0.5 && Math.abs((or.height - br.height) * dpr) <= 0.5;
+          if(wasHidden) ovE.classList.add("hide");
+        }
+        if(atkE && bdE && getComputedStyle(atkE).display !== "none"){
+          const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+          reserveAtkGapDev = (ar.bottom - br.bottom) * dpr;
+          reserveAtkLeft = Math.abs((ar.left - el("boardWrap").getBoundingClientRect().left) * dpr + 2 * dpr) <= 1;
+        }
+      }catch(e){}
+      try{
+        const saved = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
+        reserveSavedOk = !!saved && saved.overflowReserve === true;
+      }catch(e){}
+      try{ reservePersistOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).overflowReserve === true; }catch(e){}
+      /* 预留模式 cell 应更小；但在部分分辨率下 20.5→22 行按偶数设备像素格取整后无法再小
+         （1280×900 / 800×600 实测都是 28/12），此时只要求「不更大」；22 行高度由 boardOk/rowsOk 保证。 */
+      const reserveCellOk = reserveCell > 0 && reserveCell <= mOuterOff.cell;
+      const stripOk = reserveInLayout;   // 旧条带已隐藏
+      const boardOk = boardCvR.height === Math.round(cellDev * (VIS_ROWS + OVER_ROWS));
+      const rowsOk = Math.abs(reserveTotalRows - (VIS_ROWS + OVER_ROWS)) < 1e-6;
+      rbox.checked = false; rbox.dispatchEvent(new Event("change"));
+      const afterOffOk = sameMetrics(measure(), mOuterOff);
+      try{
+        const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
+        reservePersistOffOk = !!raw && raw.overflowReserve === false;
+      }catch(e){}
+      reserveToggleOk = reserveCellOk && stripOk && boardOk && rowsOk && reservePxL > 0 &&
+        reserveInLayout && reserveOuterHidden && afterOffOk && reserveAtkAlign && reserveAtkH &&
+        reserveTintOk && (!botVisible || (reservePxR > 0 && reserveTintBotOk));
+    }
+    /* ---------- 收尾：恢复默认设置，停在「外侧模式 + 演示画面」方便截图 ---------- */
+    tune.overflowView = true; tune.overflowReserve = false;
+    saveTune();
+    cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
+    BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
+    layout(); draw(); drawMini(true);
+    const pass =
+      emptyL === 0 && emptyR === 0 &&
+      curPxL > 0 && onL > 0 &&
+      addLockedL > 0 &&
+      alignL && alignR &&
+      layoutSame && offL === 0 && offR === 0 &&
+      cbFound && toggleOk && savedOk && persistOk && persistOffOk &&
+      ovAlignOuter && atkLeftOuter && reserveOvAlign && reserveAtkLeft &&
+      atkNormalAlign && atkNormalH && atkNormalGrid &&
+      rcbFound && reserveToggleOk && reserveSavedOk && reservePersistOk && reservePersistOffOk &&
+      (!botVisible || (curPxR > 0 && onR > 0 && addLockedR > 0));
+    const txt =
+      "OVF_MODE_DEFAULT=OUTER" +
+      " PX_OUT_EMPTY_L=" + emptyL + " PX_OUT_EMPTY_R=" + emptyR +
+      " PX_OUT_CUR_L=" + curPxL + " PX_OUT_CUR_R=" + curPxR +
+      " PX_OUT_ON_L=" + onL + " PX_OUT_ON_R=" + onR +
+      " ADD_LOCKED_L=" + addLockedL + " ADD_LOCKED_R=" + addLockedR +
+      " PX_OUT_OFF_L=" + offL + " PX_OUT_OFF_R=" + offR +
+      " BOARD_OUT_ON=" + mOuterOn.board + " BOARD_OUT_OFF=" + mOuterOff.board +
+      " BOTBOARD_OUT_ON=" + mOuterOn.bot + " BOTBOARD_OUT_OFF=" + mOuterOff.bot +
+      " CELL_OUT_ON=" + mOuterOn.cell + " CELL_OUT_OFF=" + mOuterOff.cell +
+      " LAYOUT_SAME=" + (layoutSame ? 1 : 0) + " OVERLAY_ALIGN=" + (alignL && alignR ? 1 : 0) +
+      " RESERVE_CELL=" + reserveCell + " BOARD_RESERVE=" + boardReserve +
+      " STRIP_RESERVE=" + stripReserve + " RESERVE_ROWS=" + (Math.round(reserveTotalRows * 100) / 100) +
+      " PX_RESERVE_L=" + reservePxL + " PX_RESERVE_R=" + reservePxR +
+      " RESERVE_INLAYOUT=" + (reserveInLayout ? 1 : 0) + " OUTER_HIDDEN_IN_RESERVE=" + (reserveOuterHidden ? 1 : 0) +
+      " RESERVE_ATK_ALIGN=" + (reserveAtkAlign ? 1 : 0) + " RESERVE_ATK_H=" + (reserveAtkH ? 1 : 0) +
+      " RESERVE_TINT=" + (reserveTintOk ? 1 : 0) + " RESERVE_TINT_PX=" + reserveTintPx +
+      " RESERVE_TINT_BOT=" + (botVisible ? (reserveTintBotOk ? 1 : 0) : "skip") + " RESERVE_TINT_BOT_PX=" + reserveTintBotPx +
+      " OV_MASK_ALIGN=" + (ovAlignOuter ? 1 : 0) + "/" + (reserveOvAlign ? 1 : 0) +
+      " ATK_LEFT_2PX=" + (atkLeftOuter ? 1 : 0) + "/" + (reserveAtkLeft ? 1 : 0) +
+      " ATK_NORMAL_ALIGN=" + (atkNormalAlign ? 1 : 0) + " ATK_NORMAL_H=" + (atkNormalH ? 1 : 0) +
+      " ATK_NORMAL_GRID=" + (atkNormalGrid ? 1 : 0) + " ATK_NORMAL_GAP_DEV=" + atkNormalGapDev.toFixed(2) +
+      " ATK_RESERVE_GAP_DEV=" + reserveAtkGapDev.toFixed(2) +
+      " TOGGLE=" + (toggleOk ? 1 : 0) + " SAVED=" + (savedOk ? 1 : 0) + " PERSIST=" + (persistOk && persistOffOk ? 1 : 0) +
+      " RTOGGLE=" + (reserveToggleOk ? 1 : 0) + " RSAVED=" + (reserveSavedOk ? 1 : 0) +
+      " RPERSIST=" + (reservePersistOk && reservePersistOffOk ? 1 : 0) +
+      " BOT_HIDDEN=" + (botVisible ? 0 : 1) +
+      " RESULT=" + (pass ? "PASS" : "FAIL");
+    report(txt);
+    restoreTune();
+    // 额外调试信息（只写隐藏 div，不写 title）：窗口 / 舞台尺寸，方便对比不同 headless 模式的布局
+    try{
+      const st = document.querySelector(".stage");
+      const tb = document.querySelector(".topbar");
+      const dbg = "DBG window=" + window.innerWidth + "x" + window.innerHeight +
+        " dpr=" + dpr + " stage=" + (st ? st.clientWidth + "x" + st.clientHeight : "?") +
+        " topbar=" + (tb ? tb.offsetHeight : "?") +
+        " pad=" + (function(){ const p = document.getElementById("pad"); return p ? getComputedStyle(p).display : "?"; })() +
+        " wrap=" + (function(){ const w = el("boardWrap"); return w ? w.clientWidth + "x" + w.clientHeight : "?"; })();
+      const d = document.getElementById("overflowautotest");
+      if(d) d.setAttribute("data-debug", dbg);
+      console.log(dbg, txt);
+    }catch(e){}
+  }
+  function runOverflowShot(mode){
+    const showTune = mode === "tune";
+    const reserve = mode === "reserve";
+    const on = mode === "on" || showTune || reserve;
+    enterVersusDemo();
+    tune.overflowView = mode !== "off";
+    tune.overflowReserve = reserve;
+    clearBufferRows();
+    layout();
+    if(on){
+      fakeCells();
+      /* 截图用：再放几层更高的缓冲方块，验证「一直画到屏幕最上方」不是被页面顶部布局截断 */
+      (function(){
+        const put = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
+        for(let r = 14; r < 19; r++){ put(board, r, 2, "I", 910001); put(BotField.board, r, 7, "L", 910002); }
+      })();
+      // 高位当前块：让「当前块也会画到场地上方」这件事在截图里看得见
+      cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
+      BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
+    }else{
+      // 空场景：当前块放在正常生成位（可见区内），缓冲行没有任何内容
+      cur = { type: "T", rot: 0, x: 6, y: BUF };
+      BotField.cur = null;
+    }
+    draw(); drawMini(true);
+    if(showTune){
+      try{
+        syncTuneUI();
+        openModal();
+        const tab = document.querySelector('.tab[data-tab="tune"]');
+        if(tab) tab.click();
+        const field = el("inOverflowReserve") || el("inOverflow");
+        if(field && field.parentNode && field.parentNode.scrollIntoView) field.parentNode.scrollIntoView({ block: "center" });
+      }catch(e){}
+    }
+    try{ document.title = "OVERFLOW_SHOT=" + mode; }catch(e){}
+  }
+})();
+
+/* SECTION: 设备像素对齐的测试 / 截图钩子
+   只有网址 hash 带 #pixelautotest=1 时才执行，正常页面完全不跑：
+     · 场地画布（#board / #botBoard）：board.width % COLS == 0、
+       board.height == (board.width/COLS)*VIS_ROWS（整数设备像素）、
+       board.width / parseFloat(style.width) == dpr（误差 < 1e-6）、
+       max-width / max-height 没有把画布二次收缩；
+     · 设备像素吸附：#board / #botBoard 的 getBoundingClientRect().left/top × dpr 是整数
+       （wrap transform 生效；≤0.05 设备像素）；
+     · 网格清晰度：空盘面扫一行 / 一列设备像素 → 每条网格线正好占 round(dpr) 列（行）设备像素、
+       线内颜色纯一、左右（上下）相邻像素就是底色，没有抗锯齿灰边；
+     · 外侧超屏 overlay（#overflowOut / #overflowOutBot）：位图宽 == 场地位图宽、
+       left 与场地左边缘对齐、bottom == 场地内容顶边（±0.5 设备像素）；
+       同一列的方块在 overlay 与主场地画在完全相同的设备像素列上；
+     · 顶部 overlay（#gpTopOverlay / #gpTopOverlayBot，垃圾预览与 ❌ 共用）：
+       位图宽 == 场地位图宽、left/bottom 对齐；超屏阶梯线的列坐标 = c*cellDev，
+       跨 y=0 接缝处主场地与 overlay 的竖线落在同一设备像素列上；❌ 每格落在自己的设备像素格内。
+   结果写进 document.title 与隐藏 div#pixelautotest（RESULT=PASS/FAIL），
+   页面最后停在「对战 + 缓冲行 + 垃圾预览」的演示画面上，便于截图做像素分析。 */
+(function pixelAlignTestHooks(){
+  let hash = "";
+  try{ hash = String(location.hash || ""); }catch(e){ return; }
+  const autoM = /(?:^|[#&])pixelautotest=([^&]*)/.exec(hash);
+  if(!autoM || autoM[1] !== "1") return;
+  setTimeout(function(){
+    try{ runPixelAutoTest(); }
+    catch(e){
+      try{ document.title = "PIXEL_TEST_ERROR=" + String((e && e.message) || e); }catch(_){}
+    }
+  }, 300);
+
+  const rows = [], fails = [];
+  function chk(name, ok, detail){
+    rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
+    if(!ok) fails.push(name);
+  }
+  function report(text){
+    try{ document.title = text; }catch(e){}
+    let d = document.getElementById("pixelautotest");
+    if(!d){ d = document.createElement("div"); d.id = "pixelautotest"; d.style.display = "none"; document.body.appendChild(d); }
+    d.textContent = text;
+    return d;
+  }
+  function near(v, target, tol){ return Math.abs(v - target) <= tol; }
+  function wrapVisible(side){
+    const w = document.getElementById(side === "bot" ? "botWrap" : "boardWrap");
+    return !!w && getComputedStyle(w).display !== "none";
+  }
+  function boardCvOf(side){ return document.getElementById(side === "bot" ? "botBoard" : "board"); }
+  function ovOutOf(side){ return document.getElementById(side === "bot" ? "overflowOutBot" : "overflowOut"); }
+  function gpTopOf(side){ return document.getElementById(side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay"); }
+  /* 一次读整张画布的 RGBA（getImageData 比逐像素反复取快） */
+  function pixelsOf(cv){
+    if(!cv || !cv.width || !cv.height) return null;
+    return { W: cv.width, H: cv.height, d: cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data };
+  }
+  function pxAt(p, x, y){
+    if(!p || x < 0 || y < 0 || x >= p.W || y >= p.H) return null;
+    const i = (y * p.W + x) * 4;
+    return [p.d[i], p.d[i + 1], p.d[i + 2], p.d[i + 3]];
+  }
+  /* 主场地像素：可见区（不透明）里的「非底色」连续段 */
+  function scanRuns(cv, y, opts){
+    const p = pixelsOf(cv); if(!p) return null;
+    const W = p.W;
+    const bg = pxAt(p, 0, y).slice(0, 3);
+    const runs = [];
+    let x = 0;
+    while(x < W){
+      const q = pxAt(p, x, y);
+      const isBg = q[0] === bg[0] && q[1] === bg[1] && q[2] === bg[2];
+      if(isBg){ x++; continue; }
+      const col = [q[0], q[1], q[2]];
+      let w = 1;
+      while(x + w < W){
+        const q2 = pxAt(p, x + w, y);
+        if(!(q2[0] === col[0] && q2[1] === col[1] && q2[2] === col[2])) break;
+        w++;
+      }
+      runs.push({ x: x, w: w, color: col });
+      x += w;
+    }
+    return { bg: bg, runs: runs, W: W };
+  }
+  /* 顶部 overlay（透明画布）里「不透明像素」的连续段 */
+  function scanAlphaRuns(cv, y){
+    const p = pixelsOf(cv); if(!p) return null;
+    const W = p.W, runs = [];
+    let x = 0;
+    while(x < W){
+      const q = pxAt(p, x, y);
+      if(q[3] < 64){ x++; continue; }
+      const col = [q[0], q[1], q[2], q[3]];
+      let w = 1;
+      while(x + w < W){
+        const q2 = pxAt(p, x + w, y);
+        if(q2[3] !== col[3] || q2[0] !== col[0] || q2[1] !== col[1] || q2[2] !== col[2]) break;
+        w++;
+      }
+      runs.push({ x: x, w: w, color: col });
+      x += w;
+    }
+    return { runs: runs, W: W };
+  }
+  /* 指定矩形内「强红」像素数量（❌ 用） */
+  function redPixelsInRect(p, x0, y0, w, h){
+    if(!p) return -1;
+    const xa = Math.max(0, x0), xb = Math.min(p.W, x0 + w);
+    const ya = Math.max(0, y0), yb = Math.min(p.H, y0 + h);
+    if(xb <= xa || yb <= ya) return 0;
+    let n = 0;
+    for(let y = ya; y < yb; y++){
+      for(let x = xa; x < xb; x++){
+        const i = (y * p.W + x) * 4;
+        if(p.d[i + 3] < 64) continue;
+        const r = p.d[i], g = p.d[i + 1], b = p.d[i + 2];
+        if(r > 200 && (r - g) > 100 && (r - b) > 90) n++;
+      }
+    }
+    return n;
+  }
+  /* 强红像素的包围盒与颜色集合（overlay） */
+  function redInfo(cv){
+    const p = pixelsOf(cv);
+    if(!p) return null;
+    let n = 0, minX = p.W, maxX = -1, minY = p.H, maxY = -1;
+    const colors = {};
+    for(let y = 0; y < p.H; y++){
+      for(let x = 0; x < p.W; x++){
+        const i = (y * p.W + x) * 4;
+        if(p.d[i + 3] < 64) continue;
+        const r = p.d[i], g = p.d[i + 1], b = p.d[i + 2];
+        if(r > 200 && (r - g) > 100 && (r - b) > 90){
+          n++;
+          if(x < minX) minX = x; if(x > maxX) maxX = x;
+          if(y < minY) minY = y; if(y > maxY) maxY = y;
+          colors[r + "," + g + "," + b] = 1;
+        }
+      }
+    }
+    return { n: n, minX: minX, maxX: maxX, minY: minY, maxY: maxY, colors: Object.keys(colors) };
+  }
+  function lineInfo(cv, wantRed){
+    const p = pixelsOf(cv);
+    if(!p) return null;
+    const tr = wantRed ? 235 : 128, tg = wantRed ? 70 : 132, tb = wantRed ? 90 : 140;
+    let n = 0, minX = p.W, maxX = -1;
+    const colors = {};
+    for(let y = 0; y < p.H; y++){
+      for(let x = 0; x < p.W; x++){
+        const i = (y * p.W + x) * 4;
+        if(p.d[i + 3] < 64) continue;
+        const r = p.d[i], g = p.d[i + 1], b = p.d[i + 2];
+        if(Math.abs(r - tr) <= 3 && Math.abs(g - tg) <= 3 && Math.abs(b - tb) <= 3){
+          n++; if(x < minX) minX = x; if(x > maxX) maxX = x;
+          colors[r + "," + g + "," + b] = 1;
+        }
+      }
+    }
+    return { n: n, minX: minX, maxX: maxX, colors: Object.keys(colors) };
+  }
+  function blank(bd){
+    if(!bd) return;
+    for(let r = 0; r < TOT; r++){ const row = bd[r]; if(!row) continue; for(let c = 0; c < COLS; c++) row[c] = 0; }
+  }
+  function put(bd, r, c, t, id){ if(bd && bd[r] && c >= 0 && c < COLS) bd[r][c] = { t: t, id: id }; }
+
+  function runPixelAutoTest(){
+    const rawTuneBefore = (function(){ try{ return localStorage.getItem(STORE_TUNE); }catch(e){ return null; } })();
+    const snap = {
+      mode: tune.mode, running: running,
+      ov: tune.overflowView, reserve: tune.overflowReserve, gp: tune.garbagePreview, bw: tune.blockWarn,
+      skin: tune.skin, seams: tune.pieceSeams,
+      board: board.map(function(r){ return r.slice(); }),
+      botBoard: (BotField.board ? BotField.board.map(function(r){ return r.slice(); }) : null),
+      cur: cur, botCur: BotField.cur,
+      playerAtk: playerAtk.slice(), botAtk: botAtk.slice(),
+      pg: playerGarbagePending, bg: botGarbagePending, bf: backfirePending,
+      hold: holdType, canHold: canHold, botHold: BotField.hold, botCanHold: BotField.canHold,
+      queue: queue.slice(), queueEnd: queueEnd.slice(),
+      botQueue: BotField.queue.slice(), botQueueEnd: BotField.queueEnd.slice()
+    };
+    const restore = function(){
+      try{
+        if(rawTuneBefore === null) localStorage.removeItem(STORE_TUNE);
+        else localStorage.setItem(STORE_TUNE, rawTuneBefore);
+      }catch(e){}
+      tune.mode = snap.mode; tune.overflowView = snap.ov; tune.overflowReserve = snap.reserve;
+      tune.garbagePreview = snap.gp; tune.blockWarn = snap.bw; tune.skin = snap.skin; tune.pieceSeams = snap.seams;
+      board = snap.board.map(function(r){ return r.slice(); });
+      if(snap.botBoard) BotField.board = snap.botBoard.map(function(r){ return r.slice(); });
+      cur = snap.cur; BotField.cur = snap.botCur;
+      playerAtk = snap.playerAtk.slice(); botAtk = snap.botAtk.slice();
+      playerGarbagePending = snap.pg; botGarbagePending = snap.bg; backfirePending = snap.bf;
+      holdType = snap.hold; canHold = snap.canHold; BotField.hold = snap.botHold; BotField.canHold = snap.botCanHold;
+      queue = snap.queue.slice(); queueEnd = snap.queueEnd.slice();
+      BotField.queue = snap.botQueue.slice(); BotField.queueEnd = snap.botQueueEnd.slice();
+      running = snap.running;
+      try{ refreshModeButtons(); layout(); }catch(e){}
+      try{ draw(); drawMini(true); }catch(e){}
+    };
+    const enterVersus = function(){
+      running = false; paused = false; over = false;
+      tune.mode = "versus";
+      try{ refreshModeButtons(); }catch(e){}
+      if(!BotField.board || !BotField.board.length) BotField.reset();
+      ensureOverflowCanvases();
+      layout();
+      const ov = el("overlay"); if(ov) ov.classList.add("hide");
+    };
+    let dprNow = 1, cellDevNow = 0, boardW = 0, boardH = 0;
+    let playerSnap = null, gridLw = 1, gridHalf = 0;
+    let ovW = 0, ovLeftGap = 0, ovBottomGap = 0, ovBlockOverlayX = -1, ovBlockBoardX = -1, ovBlockDx = -1;
+    let gpW = 0, gpLeftGap = 0, gpBottomGap = 0, gpSeamBoardPx = 0, gpSeamTopPx = 0, gpTopColorCount = 0;
+    let xCellsOk = 0, xCellsTotal = 0, xMainRed = -1;
+    try{
+      enterVersus();
+      dprNow = dpr;
+      /* ---------- 1) 场地画布：整数设备像素 + DPR 校验 + 无 max 收缩 ---------- */
+      for(const side of ["player", "bot"]){
+        const tag = side === "bot" ? "BOT" : "PLAYER";
+        if(side === "bot" && !wrapVisible("bot")){
+          /* 窄屏 / 非对战：BOT 场地本来就不显示 → 跳过（不算失败），只记一条信息 */
+          chk("BOT_BOARD_SKIPPED", true, "bot wrap hidden (narrow layout)");
+          continue;
+        }
+        const cv = boardCvOf(side);
+        const rect = cv.getBoundingClientRect();
+        const cs = getComputedStyle(cv);
+        const styleW = parseFloat(cv.style.width), styleH = parseFloat(cv.style.height);
+        const wDev = cv.width, hDev = cv.height;
+        const cellDevNow2 = wDev / COLS;
+        chk(tag + "_W_MOD_COLS", Number.isInteger(wDev) && wDev % COLS === 0,
+          "w=" + wDev + " cellDev=" + cellDevNow2);
+        chk(tag + "_H_INT_ROWS", Number.isInteger(hDev) && hDev === cellDevNow2 * VIS_ROWS,
+          "h=" + hDev + " exp=" + (cellDevNow2 * VIS_ROWS));
+        chk(tag + "_CELL_EVEN", cellDevNow2 % 2 === 0, "cellDev=" + cellDevNow2);
+        chk(tag + "_DPR_EXACT", near(wDev / styleW, dpr, 1e-6) && near(hDev / styleH, dpr, 1e-6),
+          "ratioW=" + (wDev / styleW) + " ratioH=" + (hDev / styleH) + " dpr=" + dpr);
+        chk(tag + "_NO_MAX_SHRINK", cs.maxWidth === "none" && cs.maxHeight === "none" &&
+          near(rect.width, styleW, 0.05) && near(rect.height, styleH, 0.05),
+          "maxW=" + cs.maxWidth + " rectW=" + rect.width + " styleW=" + styleW);
+        const leftDev = rect.left * dpr, topDev = rect.top * dpr;
+        chk(tag + "_SNAP_INT", near(leftDev, Math.round(leftDev), 0.05) && near(topDev, Math.round(topDev), 0.05),
+          "leftDev=" + leftDev.toFixed(3) + " topDev=" + topDev.toFixed(3));
+        chk(tag + "_DEV_SIZE", near(rect.width * dpr, wDev, 0.5) && near(rect.height * dpr, hDev, 0.5),
+          "rectDev=" + (rect.width * dpr).toFixed(3) + "x" + (rect.height * dpr).toFixed(3) + " bmp=" + wDev + "x" + hDev);
+        if(side === "player"){
+          boardW = wDev; boardH = hDev; cellDevNow = cellDevNow2;
+          playerSnap = { left: rect.left, top: rect.top, w: rect.width, h: rect.height };
+        }
+      }
+      gridLw = Math.max(1, Math.round(dpr));
+      gridHalf = gridLw >> 1;
+      /* 吸附实现方式校验：吸附必须用 position:relative 的亚像素偏移（不走合成层）。
+         wrap 上带 translate3d 会让 canvas 在 dpr=1.25 时按 0.5 设备像素重采样 → 变糊。 */
+      {
+        const pw = document.getElementById("boardWrap"), bw = document.getElementById("botWrap");
+        const pt = pw ? getComputedStyle(pw).transform : "?";
+        const bt = bw ? getComputedStyle(bw).transform : "?";
+        const shakeOff = !(typeof shakeMag === "number" && shakeMag > 0.12);
+        chk("NO_COMPOSITE_TRANSFORM", shakeOff && (pt === "none" || pt === "") && (bt === "none" || bt === ""),
+          "playerTransform=" + pt + " botTransform=" + bt);
+        /* 吸附用 position:relative 的 left/top 实现：wrap 的内联值必须等于 FIELD_SNAP（没偏移时为空） */
+        const pwL = pw ? parseFloat(pw.style.left || "0") : 0, pwT = pw ? parseFloat(pw.style.top || "0") : 0;
+        const bwL = bw ? parseFloat(bw.style.left || "0") : 0, bwT = bw ? parseFloat(bw.style.top || "0") : 0;
+        chk("SNAP_REL_APPLIED",
+          near(pwL, FIELD_SNAP.player.x, 0.02) && near(pwT, FIELD_SNAP.player.y, 0.02) &&
+          near(bwL, FIELD_SNAP.bot.x, 0.02) && near(bwT, FIELD_SNAP.bot.y, 0.02),
+          "playerPx=" + FIELD_SNAP.player.x.toFixed(4) + "," + FIELD_SNAP.player.y.toFixed(4) +
+          " botPx=" + FIELD_SNAP.bot.x.toFixed(4) + "," + FIELD_SNAP.bot.y.toFixed(4));
+      }
+      /* ---------- 2) 网格清晰度：空盘面（flat 皮肤、关接缝）扫一行 / 一列 ---------- */
+      tune.skin = "flat"; tune.pieceSeams = false;
+      tune.garbagePreview = false; tune.blockWarn = false;
+      tune.overflowView = true; tune.overflowReserve = false;
+      blank(board); blank(BotField.board);
+      cur = null; BotField.cur = null;
+      layout(); draw();
+      {
+        const cv = boardCvOf("player");
+        const W = cv.width, H = cv.height;
+        const line = scanRuns(cv, H - 1);
+        let runsOk = line && line.runs.length === COLS - 1;
+        let detail = "runs=" + (line ? line.runs.length : "?") + " lw=" + gridLw;
+        if(runsOk){
+          for(let i = 0; i < line.runs.length; i++){
+            const r = line.runs[i];
+            const expX = (i + 1) * cellDevNow - gridHalf;
+            if(r.x !== expX || r.w !== gridLw){ runsOk = false; detail += " bad[" + i + "]=" + r.x + "/" + r.w + " exp=" + expX + "/" + gridLw; break; }
+          }
+        }else if(line){
+          detail += " [" + line.runs.slice(0, 3).map(function(r){ return r.x + ":" + r.w; }).join(",") + "]";
+        }
+        chk("GRID_V_CRISP", !!runsOk, detail);
+        /* 横线：从 tint 区以下开始扫 x=0 列（空盘面没有竖线经过 x=0）。
+           起点再跳过 1 个线宽，避免正好压在 tint 边界上的半条线干扰统计。 */
+        const p = pixelsOf(cv);
+        const tintH = px(TOP_TINT * cell);
+        const colRuns = [];
+        const scanY = tintH + gridLw;
+        const rStart = Math.ceil(19.5 + (scanY + gridHalf) / cellDevNow);
+        let y = scanY;
+        const bg = pxAt(p, 0, H - 1);   // 最底行一定是底色（最后一条横线在 H-cellDev 附近）
+        while(y < H){
+          const q = pxAt(p, 0, y);
+          const isBg = q[0] === bg[0] && q[1] === bg[1] && q[2] === bg[2];
+          if(isBg){ y++; continue; }
+          const col = [q[0], q[1], q[2]];
+          let h2 = 1;
+          while(y + h2 < H){
+            const q2 = pxAt(p, 0, y + h2);
+            if(!(q2[0] === col[0] && q2[1] === col[1] && q2[2] === col[2])) break;
+            h2++;
+          }
+          colRuns.push({ y: y, h: h2, color: col });
+          y += h2;
+        }
+        let hOk = colRuns.length === (TOT - rStart);
+        let hDetail = "runs=" + colRuns.length + "/" + (TOT - rStart);
+        for(const r of colRuns){
+          const rr = Math.round((r.y + gridHalf) / cellDevNow + 19.5);
+          const expY = (rr - FIELD_TOP_ROW) * cellDevNow - gridHalf;
+          if(r.h !== gridLw || r.y !== expY){ hOk = false; hDetail += " bad=" + r.y + "/" + r.h + " exp=" + expY + "/" + gridLw; break; }
+        }
+        chk("GRID_H_CRISP", hOk, hDetail);
+        /* 方块边缘：底部一行放一块 → 左/右边缘正好在 c*cellDev、（c+1)*cellDev-1 */
+        put(board, TOT - 1, 3, "I", 970001);
+        draw();
+        const line2 = scanRuns(cv, H - 1);
+        const cellRuns = line2 ? line2.runs.filter(function(r){ return r.color[0] === 46 && r.color[1] === 230 && r.color[2] === 246; }) : [];
+        const blockRun = cellRuns.length === 1 ? cellRuns[0] : null;
+        chk("BLOCK_EDGE_DEV", !!blockRun && blockRun.x === 3 * cellDevNow && blockRun.w === cellDevNow,
+          blockRun ? ("x=" + blockRun.x + " w=" + blockRun.w + " exp=" + (3 * cellDevNow) + "/" + cellDevNow) : "not found");
+        blank(board); draw();
+      }
+      /* ---------- 3) 外侧超屏 overlay：与场地共用设备像素网格 ---------- */
+      {
+        blank(board); blank(BotField.board);
+        put(board, 19, 3, "T", 971001);
+        put(BotField.board, 19, 6, "L", 971002);
+        cur = null; BotField.cur = null;
+        draw();
+        const cv = boardCvOf("player"), ov = ovOutOf("player");
+        const cvR = cv.getBoundingClientRect(), ovR = ov.getBoundingClientRect();
+        const shown = ov && ov.style.display !== "none" && ov.width > 0 && ov.height > 0;
+        ovW = shown ? ov.width : 0;
+        ovLeftGap = shown ? (ovR.left - cvR.left) * dpr : 999;
+        ovBottomGap = shown ? (ovR.bottom - cvR.top) * dpr : 999;
+        chk("OV_OUT_SHOWN", shown, "w=" + (shown ? ov.width : 0) + " h=" + (shown ? ov.height : 0));
+        chk("OV_OUT_W_EQ_BOARD", shown && ov.width === cv.width,
+          "ovW=" + (shown ? ov.width : 0) + " boardW=" + cv.width);
+        chk("OV_OUT_ALIGN", Math.abs(ovLeftGap) <= 0.5 && Math.abs(ovBottomGap) <= 0.5,
+          "leftGapDev=" + ovLeftGap.toFixed(3) + " bottomGapDev=" + ovBottomGap.toFixed(3));
+        /* 行 19 在 overlay 里只占下半格（矩阵行 19.5 对齐场地顶边）：取 overlay 底行找方块列 */
+        const ovP = pixelsOf(ov);
+        const ovRun = scanAlphaRuns(ov, ov.height - 1);
+        const ovBlock = ovRun ? ovRun.runs.filter(function(r){ return r.color[3] >= 250; })[0] : null;
+        ovBlockOverlayX = ovBlock ? ovBlock.x : -1;
+        /* 主场地同列方块：行 19 的上半格画在画布顶部（y=1） */
+        const bdRun = scanRuns(cv, 1);
+        const bdBlock = bdRun ? bdRun.runs.filter(function(r){ return r.color[0] === 192 && r.color[1] === 92 && r.color[2] === 255; })[0] : null;
+        ovBlockBoardX = bdBlock ? bdBlock.x : -1;
+        ovBlockDx = (ovBlockOverlayX >= 0 && ovBlockBoardX >= 0) ? (ovR.left * dpr + ovBlockOverlayX) - (cvR.left * dpr + ovBlockBoardX) : 999;
+        chk("OV_OUT_COLUMN_X", ovBlockOverlayX === 3 * cellDevNow,
+          "overlayX=" + ovBlockOverlayX + " exp=" + (3 * cellDevNow));
+        chk("OV_OUT_SAME_DEVICE_COL", ovBlockBoardX === 3 * cellDevNow && Math.abs(ovBlockDx) <= 0.5,
+          "boardX=" + ovBlockBoardX + " dxDev=" + (ovBlockDx === 999 ? "?" : ovBlockDx.toFixed(3)));
+        /* BOT 侧同样检查 */
+        const botCv = boardCvOf("bot"), botOv = ovOutOf("bot");
+        if(wrapVisible("bot")){
+          const bcvR = botCv.getBoundingClientRect(), bovR = botOv.getBoundingClientRect();
+          const bshown = botOv && botOv.style.display !== "none" && botOv.width > 0;
+          const bLeft = bshown ? (bovR.left - bcvR.left) * dpr : 999;
+          const bBottom = bshown ? (bovR.bottom - bcvR.top) * dpr : 999;
+          chk("OV_OUT_BOT_ALIGN", bshown && botOv.width === botCv.width && Math.abs(bLeft) <= 0.5 && Math.abs(bBottom) <= 0.5,
+            "shown=" + (bshown ? 1 : 0) + " w=" + (bshown ? botOv.width : 0) + "/" + botCv.width +
+            " leftGap=" + bLeft.toFixed(3) + " bottomGap=" + bBottom.toFixed(3));
+        }
+        blank(board); blank(BotField.board);
+      }
+      /* ---------- 4) 顶部 overlay：垃圾行抬升预览（超屏部分） ---------- */
+      {
+        blank(board); blank(BotField.board);
+        for(let r = 20; r < TOT; r++) put(board, r, 0, "J", 972000 + r);   // col0 高 20 → h+G=22 > 20.5
+        playerAtk = [2]; botAtk = []; playerGarbagePending = 0; backfirePending = 0;
+        cur = null; BotField.cur = null; clutchPending = false;   // 无当前块 → 场地红框风险 false → 预览线保持灰色
+        tune.garbagePreview = true; tune.blockWarn = false; tune.overflowView = false;
+        gpTopPassBegin(); draw(); gpTopPassBegin(); draw();   // 两帧：第一帧建立几何，第二帧稳定
+        const cv = boardCvOf("player"), gp = gpTopOf("player");
+        const cvR = cv.getBoundingClientRect(), gpR = gp.getBoundingClientRect();
+        const shown = gp && gp.style.display !== "none" && gp.width > 0 && gp.height > 0;
+        gpW = shown ? gp.width : 0;
+        gpLeftGap = shown ? (gpR.left - cvR.left) * dpr : 999;
+        gpBottomGap = shown ? (gpR.bottom - cvR.top) * dpr : 999;
+        chk("GP_TOP_SHOWN", shown, "w=" + gpW + " h=" + (shown ? gp.height : 0));
+        chk("GP_TOP_W_EQ_BOARD", shown && gp.width === cv.width, "gpW=" + gpW + " boardW=" + cv.width);
+        chk("GP_TOP_ALIGN", Math.abs(gpLeftGap) <= 0.5 && Math.abs(gpBottomGap) <= 0.5,
+          "leftGapDev=" + gpLeftGap.toFixed(3) + " bottomGapDev=" + gpBottomGap.toFixed(3));
+        const gpP = pixelsOf(gp);
+        const gpWantRed = !!(window.__gpPreview && window.__gpPreview("player") && window.__gpPreview("player").redLine);
+        const line = gpP ? lineInfo(gp, gpWantRed) : null;
+        gpTopColorCount = line ? line.colors.length : 0;
+        const lineC = gpWantRed ? [235, 70, 90] : [128, 132, 140];
+        const isLinePx = function(q){
+          return !!q && q[3] > 64 && Math.abs(q[0] - lineC[0]) <= 3 && Math.abs(q[1] - lineC[1]) <= 3 && Math.abs(q[2] - lineC[2]) <= 3;
+        };
+        /* col0 的水平线 y = (VIS_ROWS-20-2)*cell = -1.5 格 → overlay 内 y = H - 1.5*cellDev（减半线宽对齐） */
+        const lineY = gp.height + Math.round((-1.5) * cellDevNow) - gridHalf;
+        let hPx = 0;
+        for(let x = 0; x < cellDevNow; x++){
+          if(isLinePx(pxAt(gpP, x, lineY))) hPx++;
+        }
+        chk("GP_TOP_COL0_LINE", line && line.minX === 0 && line.maxX <= cellDevNow + gridLw,
+          "minX=" + (line ? line.minX : "?") + " maxX=" + (line ? line.maxX : "?") + " cellDev=" + cellDevNow);
+        chk("GP_TOP_PURE_COLOR", gpTopColorCount === 1, "colors=" + (line ? line.colors.join("|") : "?"));
+        /* 跨 y=0 接缝：竖线在 x = cellDev - halfLen 处，主场地顶行与 overlay 底行都要有虚线像素 */
+        const seamX = cellDevNow - gridHalf;
+        for(let x = seamX - 1; x <= seamX + 1; x++){
+          for(let y = 0; y < gridLw; y++){
+            if(isLinePx(pxAt(pixelsOf(cv), x, y))) gpSeamBoardPx++;
+          }
+          if(isLinePx(pxAt(gpP, x, gp.height - 1))) gpSeamTopPx++;
+        }
+        chk("GP_TOP_SEAM_CONTINUOUS", gpSeamBoardPx > 0 && gpSeamTopPx > 0, "boardTopPx=" + gpSeamBoardPx + " overlayBottomPx=" + gpSeamTopPx);
+        blank(board); playerAtk = [];
+      }
+      /* ---------- 5) 顶部 overlay：生成位 ❌（与垃圾预览共用同一块画布 / 同一网格） ---------- */
+      {
+        blank(board); blank(BotField.board);
+        put(board, 20, 4, "J", 973001);            // 只挡 T 的标准生成位 → spawn 抬到 BUF-2
+        cur = null; BotField.cur = null; clutchPending = false;
+        queue = ["T", "J", "L", "O", "S"]; queueEnd = [false, false, false, false, true];
+        tune.garbagePreview = false; tune.blockWarn = true; tune.overflowView = true;
+        playerAtk = [];                             // G=0：maxH=20 已 ≥17，生成位预测不做垃圾抬升
+        draw();
+        const cv = boardCvOf("player"), gp = gpTopOf("player");
+        const dbg = window.__blockWarn ? window.__blockWarn("player") : null;
+        const pred = bwPredictSpawnSpot("player");
+        const gpP = pixelsOf(gp);
+        xMainRed = 0;
+        const bdP = pixelsOf(cv);
+        let xMainHalfRed = 0, xMainBelowHalf = 0;
+        const halfDev = Math.round(cellDevNow / 2);
+        for(let i = 0; i < bdP.d.length; i += 4){
+          if(bdP.d[i + 3] < 64) continue;
+          if(bdP.d[i] > 200 && (bdP.d[i] - bdP.d[i + 1]) > 100 && (bdP.d[i] - bdP.d[i + 2]) > 90){
+            xMainRed++;
+            const y = Math.floor((i / 4) / bdP.W);
+            if(y < halfDev) xMainHalfRed++; else xMainBelowHalf++;   // 20.5 行接缝：主场地合法红色只在顶部半格
+          }
+        }
+        if(pred && pred.cells){
+          xCellsTotal = pred.cells.length;
+          for(const q of pred.cells){
+            if(q.r >= BUF) continue;               // 只看超屏部分（应全部在顶部 overlay）
+            const x0 = q.c * cellDevNow, y0 = gp.height + (q.r - FIELD_TOP_ROW) * cellDevNow;
+            const n = redPixelsInRect(gpP, x0, y0, cellDevNow, cellDevNow);
+            if(n > 0) xCellsOk++;
+          }
+        }
+        chk("X_TOP_SHOWN", !!dbg && dbg.danger === true && gp && gp.style.display !== "none" && gp.width > 0,
+          "danger=" + (dbg ? (dbg.danger ? 1 : 0) : "?") + " w=" + (gp ? gp.width : 0));
+        chk("X_TOP_W_EQ_BOARD", !!gp && gp.width === cv.width, "gpW=" + (gp ? gp.width : 0) + " boardW=" + cv.width);
+        chk("X_TOP_CELLS", xCellsTotal > 0 && xCellsOk === xCellsTotal && xMainHalfRed > 0 &&
+          xMainBelowHalf <= Math.max(8, Math.round(xMainHalfRed * 0.5)),
+          "ok=" + xCellsOk + "/" + xCellsTotal + " mainHalfRed=" + xMainHalfRed + " mainBelowHalf=" + xMainBelowHalf);
+        playerAtk = []; tune.blockWarn = false;
+      }
+    }finally{
+      restore();
+    }
+    /* ---------- 收尾：布置「对战 + 缓冲行 + 垃圾预览」演示画面（截图用），再写报告 ---------- */
+    (function pixelDemoScene(){
+      try{
+        tune.mode = "versus"; running = false; paused = false; over = false;
+        refreshModeButtons();
+        hideOverlay();
+        if(!BotField.board || !BotField.board.length) BotField.reset();
+        ensureOverflowCanvases();
+        tune.overflowView = true; tune.overflowReserve = false;
+        tune.garbagePreview = true; tune.blockWarn = true; tune.skin = "flat"; tune.pieceSeams = true;
+        blank(board); blank(BotField.board);
+        const put2 = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
+        /* 缓冲行内容（走到场地上方外侧 overlay） */
+        put2(board, 19, 0, "I", 980001); put2(board, 19, 1, "I", 980001);
+        put2(board, 19, 8, "L", 980002); put2(board, 19, 4, "G", 980003);
+        put2(BotField.board, 19, 9, "J", 980011); put2(BotField.board, 19, 8, "J", 980011);
+        for(let r = 14; r < 19; r++){ put2(board, r, 2, "I", 980004); put2(BotField.board, r, 7, "L", 980012); }
+        /* 可见区底部的方块（检查方块边缘 / 网格） */
+        for(let c = 0; c < COLS; c++){
+          if(c === 4) continue;
+          put2(board, TOT - 1, c, ["I","J","L","O","S","T","Z"][c % 7], 981000 + c);
+        }
+        for(let c = 0; c < COLS; c++) put2(BotField.board, TOT - 1, c, ["S","T","Z","I","J","L","O"][c % 7], 982000 + c);
+        cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
+        BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
+        /* 垃圾预览：col0 超屏 → 顶部 overlay 警示红；其余列正常灰线 */
+        for(let r = 20; r < TOT; r++) put2(board, r, 0, "J", 983000 + r);
+        playerAtk = [1]; botAtk = [2];
+        playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
+        layout(); drawMini(true); draw();
+      }catch(e){}
+    })();
+    const pass = fails.length === 0;
+    const txt = "PIXEL_MODE=DEVICE_EXACT DPR=" + dprNow + " CELL_DEV=" + cellDevNow +
+      " BOARD_DEV=" + boardW + "x" + boardH +
+      " STYLE_CSS=" + (playerSnap ? (playerSnap.w + "x" + playerSnap.h) : "?") +
+      " GRID_LW=" + gridLw +
+      " SNAP_PX=" + FIELD_SNAP.player.x.toFixed(4) + "," + FIELD_SNAP.player.y.toFixed(4) +
+      " SNAP_LEFT_DEV=" + (playerSnap ? (playerSnap.left * dprNow).toFixed(2) : "?") +
+      " SNAP_TOP_DEV=" + (playerSnap ? (playerSnap.top * dprNow).toFixed(2) : "?") +
+      " OV_OUT_W=" + ovW + " OV_OUT_LEFT_GAP_DEV=" + (ovLeftGap === 999 ? "?" : ovLeftGap.toFixed(2)) +
+      " OV_OUT_BOTTOM_GAP_DEV=" + (ovBottomGap === 999 ? "?" : ovBottomGap.toFixed(2)) +
+      " OV_OUT_COL_X=" + ovBlockOverlayX + "/" + ovBlockBoardX + " DX_DEV=" + (ovBlockDx === 999 ? "?" : ovBlockDx.toFixed(2)) +
+      " GP_TOP_W=" + gpW +
+      " GP_TOP_LEFT_GAP_DEV=" + (gpLeftGap === 999 ? "?" : gpLeftGap.toFixed(2)) +
+      " GP_TOP_BOTTOM_GAP_DEV=" + (gpBottomGap === 999 ? "?" : gpBottomGap.toFixed(2)) +
+      " GP_TOP_COLORS=" + gpTopColorCount +
+      " GP_SEAM_PX=" + gpSeamBoardPx + "/" + gpSeamTopPx +
+      " X_CELLS=" + xCellsOk + "/" + xCellsTotal + " X_MAIN_RED=" + xMainRed +
+      " CHECKS=" + rows.length + " FAILED=" + fails.length +
+      (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
+      " RESULT=" + (pass ? "PASS" : "FAIL");
+    const d = report(txt);
+    try{ d.setAttribute("data-debug", JSON.stringify({ checks: rows, dpr: dprNow, cellDev: cellDevNow, board: [boardW, boardH], gridLw: gridLw })); }catch(e){}
+    try{ console.log("PIXEL_TEST", JSON.stringify({ rows: rows, fails: fails, dpr: dprNow, cellDev: cellDevNow })); }catch(e){}
+  }
+})();
+
+/* SECTION: 垃圾行抬升预览的测试 / 截图钩子
+   只有网址 hash 带对应参数时才执行，正常页面完全不跑（不产生任何额外绘制 / 定时器）：
+     #garbageautotest=1  自动验证（结果写进 document.title 与隐藏 div#garbageautotest，RESULT=PASS/FAIL）：
+                          · 平坦墙 h=2 + G=2 → 主场地一条灰虚线；抽样列 y = (VIS_ROWS-h-G)*cell；
+                            统计水平线竖向覆盖行数 LINE_ROWS（1 CSS px + 半像素对齐 → dpr=1 时 1~2 行）；
+                          · 高堆 h+G>VIS_ROWS → 模型返回真实负 y（不再 clamp 到 0），整条线变警示红，
+                            超屏部分画在专用顶部 overlay（#gpTopOverlay）上；主场地该列顶部不再有
+                            clamp 到 y=0 的线；
+                          · 平坦场景 overlay 隐藏；没有待受攻击不画；
+                          · tune.garbagePreview=false 不画；真实复选框 change 即时生效 + 存档回读；
+                          · 旧存档缺键 → 视为开；backfirePending / playerGarbagePending 也能预览；
+                          · 右场地（BOT）同样预览，清空后不画。
+     #garbageshot=on|off|empty|high|tune
+                         截图用（切人机对战、关开局遮罩、冻结游戏逻辑，不写存档）：
+                          on    = 两侧都有待受攻击 → 两条细灰虚线；
+                          off   = 同一场景但 tune.garbagePreview=false → 没有虚线；
+                          empty = 无待受攻击 + 开关开启 → 没有虚线（回归对比用）；
+                          high  = 左右两侧高堆，h+G>VIS_ROWS → 超屏部分出现在顶部 overlay 上（警示红）；
+                          tune  = 打开设置弹窗并滚到「垃圾行抬升预览」一行。
+   注意：autotest 会真实触发复选框 change（→ saveTune），先备份用户存档、跑完原样恢复。
+   截图 / 像素分析里临时关闭 tune.blockWarn，避免 ❌ 的红色混进虚线像素统计。 */
+(function garbageTestHooks(){
+  let hash = "";
+  try{ hash = String(location.hash || ""); }catch(e){ return; }
+  if(!hash) return;
+  const autoM = /(?:^|[#&])garbageautotest=([^&]*)/.exec(hash);
+  const shotM = /(?:^|[#&])garbageshot=(on|off|empty|high|tune)(?:&|$)/.exec(hash);
+  const auto = !!(autoM && autoM[1] === "1");
+  if(!auto && !shotM) return;
+  setTimeout(function(){
+    try{
+      if(auto) runGarbageAutoTest();
+      else runGarbageShot(shotM[1]);
+    }catch(e){
+      try{ document.title = "GARBAGE_TEST_ERROR=" + String((e && e.message) || e); }catch(_){}
+    }
+  }, 260);
+
+  function gpTopEl(side){ return document.getElementById(side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay"); }
+  function gpTopShown(side){
+    const cv = gpTopEl(side);
+    return !!(cv && cv.style.display !== "none" && cv.width > 0 && cv.height > 0);
+  }
+  /* 像素分析：一次读全画布，按颜色分成「虚线（灰/旧黄）」/「警示红」并统计每列平均 y。
+     raw=true 用于顶部 overlay（透明画布，getImageData 返回未预乘的原始颜色）；
+     raw=false 用于主场地（不透明深色底，虚线与底混合后是灰色）。 */
+  function gpAnalyze(cv, raw){
+    const out = { yellow: 0, gray: 0, red: 0, yellowAvgY: new Array(COLS).fill(-1), redMinY: -1, rows: [], rowSegs: 0, colors: {}, err: "" };
+    try{
+      if(!cv || !cv.width || !cv.height){ out.err = "no-canvas"; return out; }
+      const W = cv.width, H = cv.height;
+      const d = cv.getContext("2d").getImageData(0, 0, W, H).data;
+      const sum = new Array(COLS).fill(0), cnt = new Array(COLS).fill(0);
+      const colW = Math.max(1, cell * dpr);
+      const pad = Math.max(2, Math.round(2 * dpr));
+      const hit = {};
+      for(let y=0;y<H;y++){
+        for(let x=0;x<W;x++){
+          const i = (y * W + x) * 4;
+          const a = d[i + 3];
+          if(a < 40) continue;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          let isGray, isRed;
+          if(raw){
+            isGray = Math.abs(r - 128) <= 40 && Math.abs(g - 132) <= 40 && Math.abs(b - 140) <= 40;
+            isRed = r > 180 && (r - g) > 70 && (r - b) > 45;
+          }else{
+            /* 主场地里的「垃圾预览虚线」是 OPAQUE 的 rgb(128,132,140)（fillRect 实心，无混合）。
+               网格线现在是 rgba(120,140,200,.10) 的实心 1 设备像素线，在 BOT 粉色 tint 区里
+               交叉点会到 (46,41,65) 这种偏红灰；所以下限提到 r≥90，避免把网格交叉点误判成虚线。 */
+            isGray = r >= 90 && r < 210 && b < 210 && Math.abs(r - g) <= 24 && Math.abs(g - b) <= 32;
+            isRed = (r > 90 && (r - g) > 45 && (r - b) > 30 && b < 160) ||
+                    (r > 180 && (r - g) > 90 && (r - b) > 60 && b >= 60);
+          }
+          if(!isGray && !isRed) continue;
+          hit[y] = 1;
+          if(isGray){
+            out.yellow++; out.gray++;
+            const key = r + "," + g + "," + b;
+            if(!out.colors[key]) out.colors[key] = 1;
+            const col = Math.min(COLS - 1, Math.floor(x / colW));
+            const x0 = col * colW + pad, x1 = (col + 1) * colW - pad;
+            if(x >= x0 && x < x1){ sum[col] += y; cnt[col]++; }
+          }else{
+            out.red++; if(out.redMinY < 0 || y < out.redMinY) out.redMinY = y;
+          }
+        }
+      }
+      for(let c=0;c<COLS;c++) out.yellowAvgY[c] = cnt[c] ? (sum[c] / cnt[c]) : -1;
+      const rr = [];
+      for(const k in hit) rr.push(parseInt(k, 10));
+      rr.sort(function(a, b){ return a - b; });
+      out.rows = rr;
+      let segs = 0, prev = -999;
+      for(let i=0;i<rr.length;i++){ if(rr[i] !== prev + 1) segs++; prev = rr[i]; }
+      out.rowSegs = segs;
+    }catch(e){ out.err = String((e && e.message) || e); }
+    return out;
+  }
+  /* 指定矩形内匹配「虚线 / 警示红」的像素数（用于断言主场地顶部没有 clamp 残留 / overlay 上有像素） */
+  function gpPixelsInRect(cv, rc, raw){
+    try{
+      if(!cv || !cv.width || !cv.height || !rc) return -1;
+      const W = cv.width, H = cv.height;
+      const x0 = Math.max(0, Math.floor(rc.x)), y0 = Math.max(0, Math.floor(rc.y));
+      const x1 = Math.min(W, Math.ceil(rc.x + rc.w)), y1 = Math.min(H, Math.ceil(rc.y + rc.h));
+      if(x1 <= x0 || y1 <= y0) return 0;
+      const d = cv.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      const w = x1 - x0;
+      let n = 0;
+      for(let y=0;y<y1-y0;y++){
+        for(let x=0;x<w;x++){
+          const i = (y * w + x) * 4;
+          if(d[i + 3] < 40) continue;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          let ok;
+          if(raw) ok = (Math.abs(r - 128) <= 40 && Math.abs(g - 132) <= 40 && Math.abs(b - 140) <= 40) ||
+                       (r > 180 && (r - g) > 70 && (r - b) > 45);
+          else ok = (r >= 90 && r < 210 && b < 210 && Math.abs(r - g) <= 24 && Math.abs(g - b) <= 32) ||
+                    (r > 90 && (r - g) > 45 && (r - b) > 30 && b < 160) ||
+                    (r > 180 && (r - g) > 90 && (r - b) > 60 && b >= 60);
+          if(ok) n++;
+        }
+      }
+      return n;
+    }catch(e){ return -2; }
+  }
+  function gpReport(text){
+    try{ document.title = text; }catch(e){}
+    let d = document.getElementById("garbageautotest");
+    if(!d){ d = document.createElement("div"); d.id = "garbageautotest"; d.style.display = "none"; document.body.appendChild(d); }
+    d.textContent = text;
+    return d;
+  }
+  function gpHideOverlay(){
+    const ov = el("overlay");
+    if(ov) ov.classList.add("hide");
+  }
+  function gpEnterVersus(){
+    running = false; paused = false; over = false;
+    tune.mode = "versus";
+    try{ refreshModeButtons(); }catch(e){}
+    if(!BotField.board || !BotField.board.length) BotField.reset();
+    layout();
+    gpHideOverlay();
+  }
+  function gpPaint(){
+    try{ draw(); drawMini(true); }catch(e){}
+  }
+  function gpTopOverlayModelY(r){
+    /* 矩阵行 r 的顶边映射到顶部 overlay 位图里的 y（设备像素）：
+       overlay 底边 = 场地可见区顶边（19.5），所以 y = H + (r-19.5)*cell*dpr */
+    const cv = gpTopEl("player");
+    if(!cv || !cv.height) return null;
+    return cv.height + Math.round((r - FIELD_TOP_ROW) * cell * dpr);
+  }
+
+  function runGarbageAutoTest(){
+    /* 用户存档备份：autotest 会真实触发复选框 change（→ saveTune），跑完原样恢复 */
+    const rawTuneBefore = (function(){ try{ return localStorage.getItem(STORE_TUNE); }catch(e){ return null; } })();
+    const snap = {
+      mode: tune.mode, gp: tune.garbagePreview, bw: tune.blockWarn, ov: tune.overflowView, running: running,
+      board: board.map(function(r){ return r.slice(); }),
+      botBoard: (BotField.board ? BotField.board.map(function(r){ return r.slice(); }) : null),
+      cur: cur, botCur: BotField.cur, clearing: clearing, botClearing: BotField.clearing,
+      playerAtk: playerAtk.slice(), botAtk: botAtk.slice(),
+      pg: playerGarbagePending, bg: botGarbagePending, bf: backfirePending
+    };
+    const restore = function(){
+      try{
+        if(rawTuneBefore === null) localStorage.removeItem(STORE_TUNE);
+        else localStorage.setItem(STORE_TUNE, rawTuneBefore);
+      }catch(e){}
+      tune.mode = snap.mode; tune.garbagePreview = snap.gp; tune.blockWarn = snap.bw; tune.overflowView = snap.ov;
+      board = snap.board;
+      if(snap.botBoard) BotField.board = snap.botBoard;
+      cur = snap.cur; BotField.cur = snap.botCur;
+      clearing = snap.clearing; BotField.clearing = snap.botClearing;
+      playerAtk = snap.playerAtk; botAtk = snap.botAtk;
+      playerGarbagePending = snap.pg; botGarbagePending = snap.bg; backfirePending = snap.bf;
+      running = snap.running;
+      try{ refreshModeButtons(); layout(); }catch(e){}
+      gpPaint();
+    };
+    const rows = [], fails = [];
+    const chk = function(name, ok, detail){
+      rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
+      if(!ok) fails.push(name);
+    };
+    try{
+      gpEnterVersus();
+      cur = null; BotField.cur = null; clearing = null; BotField.clearing = null;
+      tune.blockWarn = false;   // 隔离：❌ 红色不参与虚线像素统计
+      const blank = function(bd){ for(let r=0;r<TOT;r++){ for(let c=0;c<COLS;c++) bd[r][c] = 0; } };
+      const put = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
+      const expY = function(h, G){ return (VIS_ROWS - h - G) * cell * dpr; };
+      const tol = Math.max(2, Math.round(2 * dpr));
+
+      /* ---------- 1) 平坦墙 h=2、G=2：主场地细灰线 + y 公式 + 行覆盖 1~2 行 ---------- */
+      tune.garbagePreview = true;
+      blank(board); blank(BotField.board);
+      for(let r=38;r<TOT;r++) for(let c=0;c<COLS;c++) put(board, r, c, "J", 990000 + r * 10 + c);
+      playerAtk = [2]; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
+      gpPaint();
+      const aFlat = gpAnalyze(el("board"));
+      const expFlat = expY(2, 2);
+      const gotFlat = [aFlat.yellowAvgY[0], aFlat.yellowAvgY[4], aFlat.yellowAvgY[9]];
+      const flatYOk = gotFlat.every(function(v){ return v >= 0 && Math.abs(v - expFlat) <= tol; });
+      chk("FLAT_MAIN_LINE", aFlat.gray > 0, "gray=" + aFlat.gray);
+      chk("FLAT_LINE_Y", flatYOk, "y=" + gotFlat.map(function(v){ return Math.round(v); }).join("/") + "/" + Math.round(expFlat) + " tol=" + tol);
+      /* 纯色实心矩形细线：竖向只覆盖 lw 行（dpr=1 → 1 行），且线内颜色唯一（无灰度渐变 / 抗锯齿边） */
+      const lineRows = aFlat.rows.length;
+      const lwExp = Math.max(1, Math.round(dpr));
+      const flatColors = Object.keys(aFlat.colors);
+      const pureOk = flatColors.length === 1 && flatColors[0] === "128,132,140";
+      chk("LINE_WIDTH_1PX", lineRows === lwExp && aFlat.rowSegs === 1,
+        "rows=" + lineRows + "[" + aFlat.rows.join(",") + "] exp=" + lwExp + " segs=" + aFlat.rowSegs);
+      chk("LINE_PURE_COLOR", pureOk, "colors=" + flatColors.slice(0, 4).join("|"));
+      chk("FLAT_TOP_OVERLAY_HIDDEN", !gpTopShown("player"), "");
+
+      /* ---------- 2) 超屏（h+G=21 > VIS_ROWS=20.5）：模型负 y + 顶部 overlay + 主场地不再 clamp ---------- */
+      blank(board); blank(BotField.board);
+      for(let r=20;r<TOT;r++) put(board, r, 0, "J", 991000 + r);   // col0 高 20
+      playerAtk = [1]; playerGarbagePending = 0; backfirePending = 0;
+      gpPaint();
+      const mOver = gpPreviewModel(board, 1);
+      const cssY0 = (VIS_ROWS - 20 - 1) * cell;                    // -0.5 格
+      const topCvOver = gpTopEl("player");
+      const aTopOver = gpAnalyze(topCvOver, true);
+      const expTopRow = topCvOver && topCvOver.height ? (topCvOver.height + Math.round(cssY0 * dpr)) : -999;
+      const overPx = topCvOver ? gpPixelsInRect(topCvOver, { x: 0, y: Math.max(0, expTopRow - 2), w: topCvOver.width, h: Math.round(cell * dpr) + 4 }, true) : -1;
+      const overH = topCvOver ? topCvOver.height : -1;
+      chk("OVER_TOP_MODEL_NEG", !!mOver && mOver.clamped === true && mOver.ys[0] < 0 && Math.abs(mOver.ys[0] - cssY0) < 1e-6,
+        "y0=" + (mOver ? mOver.ys[0].toFixed(1) : "?") + "/" + cssY0.toFixed(1) + " clamped=" + (mOver && mOver.clamped ? 1 : 0));
+      chk("OVER_TOP_OVERLAY_PX", gpTopShown("player") && (aTopOver.gray + aTopOver.red) > 0 && overPx > 0,
+        "shown=" + (gpTopShown("player") ? 1 : 0) + " topLine=" + (aTopOver.gray + aTopOver.red) + " bandPx=" + overPx + " expRow=" + expTopRow + " H=" + (topCvOver ? topCvOver.height : -1));
+      const mainClampPx = gpPixelsInRect(el("board"), { x: Math.round(2 * dpr), y: 0, w: Math.round(cell * dpr) - Math.max(2, Math.round(4 * dpr)), h: Math.round(3 * dpr) }, false);
+      chk("OVER_TOP_MAIN_NO_CLAMP", mainClampPx === 0, "px=" + mainClampPx);
+      /* 2b) 深超屏（y=-3.5 格）：模型仍是真实负值；主场地该列顶部没有 clamp 到 y=0 的横线 */
+      blank(board);
+      for(let r=20;r<TOT;r++) put(board, r, 0, "J", 992000 + r);
+      playerAtk = [4];
+      gpPaint();
+      const mDeep = gpPreviewModel(board, 4);
+      const deepCss = (VIS_ROWS - 20 - 4) * cell;
+      const deepMainPx = gpPixelsInRect(el("board"), { x: Math.round(2 * dpr), y: 0, w: Math.round(cell * dpr) - Math.max(2, Math.round(4 * dpr)), h: Math.round(3 * dpr) }, false);
+      chk("DEEP_OVER_MODEL_NEG", !!mDeep && mDeep.clamped === true && Math.abs(mDeep.ys[0] - deepCss) < 1e-6 && deepCss < 0,
+        "y0=" + (mDeep ? mDeep.ys[0].toFixed(1) : "?") + " exp=" + deepCss.toFixed(1));
+      chk("DEEP_OVER_MAIN_NO_CLAMP", deepMainPx === 0, "px=" + deepMainPx);
+      /* 2c) 与「超屏视野」设置无关：关掉超屏视野后，预览线的超屏部分仍在顶部 overlay 上 */
+      tune.overflowView = false;
+      gpPaint();
+      const ovOffLinePx = (function(){
+        const cv = gpTopEl("player");
+        if(!cv || !cv.width) return 0;
+        const a = gpAnalyze(cv);
+        return a.gray + a.red;
+      })();
+      chk("TOP_OVERLAY_OVERFLOW_INDEPENDENT", ovOffLinePx > 0, "px=" + ovOffLinePx);
+      tune.overflowView = true;
+      gpPaint();
+
+      /* overlay 几何（此刻 overlay 正显示）：底边贴场地顶边、高度 = min(场地顶到视口顶, 20 行*cell)、
+         透明、pointer-events:none、挂在 board-wrap 内、不占布局 */
+      const ovCv = gpTopEl("player");
+      let geomOk = false, geomDetail = "no-canvas";
+      if(ovCv && ovCv.width){
+        const br = el("board").getBoundingClientRect();
+        const orc = ovCv.getBoundingClientRect();
+        const cs = getComputedStyle(ovCv);
+        const boardTop = br.top + (parseFloat(getComputedStyle(el("board")).borderTopWidth) || 0);
+        const hNeeded = Math.min(Math.max(0, boardTop), 20 * cell);
+        const bottomOk = Math.abs(orc.bottom - boardTop) <= 1.5;
+        const hOk = Math.abs(orc.height - hNeeded) <= 2.5;
+        const noPtr = cs.pointerEvents === "none";
+        const inWrap = ovCv.parentElement === el("boardWrap");
+        geomOk = bottomOk && hOk && noPtr && inWrap;
+        geomDetail = "bottomGap=" + (orc.bottom - boardTop).toFixed(1) + " h=" + orc.height.toFixed(1) + "/" + hNeeded.toFixed(1) +
+          " ptr=" + cs.pointerEvents + " wrap=" + (inWrap ? 1 : 0) + " cell=" + cell + " dpr=" + dpr;
+      }
+      chk("TOP_OVERLAY_GEOM", geomOk, geomDetail);
+
+      /* ---------- 3) 普通场景（col0 高 4、col1 高 2、其余空列）G=4 → y 公式 + 主场地线 ---------- */
+      blank(board); blank(BotField.board);
+      for(let r=36;r<TOT;r++) put(board, r, 0, "I", 990100 + r);
+      for(let r=38;r<TOT;r++) put(board, r, 1, "S", 991100 + r);
+      playerAtk = [4]; playerGarbagePending = 0; backfirePending = 0;
+      gpPaint();
+      const aOn = gpAnalyze(el("board"));
+      const expL = [expY(4, 4), expY(2, 4), expY(0, 4)];
+      const gotL = [aOn.yellowAvgY[0], aOn.yellowAvgY[1], aOn.yellowAvgY[2]];
+      const yOkL = gotL.every(function(v, i){ return v >= 0 && Math.abs(v - expL[i]) <= tol; });
+      chk("LEFT_PX_ON", aOn.yellow > 0, aOn.yellow);
+      chk("LEFT_COL_Y", yOkL, "col0=" + Math.round(gotL[0]) + "/" + Math.round(expL[0]) +
+        " col1=" + Math.round(gotL[1]) + "/" + Math.round(expL[1]) +
+        " col2=" + Math.round(gotL[2]) + "/" + Math.round(expL[2]) + " tol=" + tol);
+      chk("LEFT_TOP_OVERLAY_HIDDEN", !gpTopShown("player"), "");
+
+      /* ---------- 4) 清空待受攻击 → 不画 + overlay 隐藏 ---------- */
+      playerAtk = []; botAtk = []; playerGarbagePending = 0; backfirePending = 0;
+      gpPaint();
+      const pxNoAtkL = gpAnalyze(el("board")).yellow;
+      chk("LEFT_PX_NO_ATTACK", pxNoAtkL === 0, pxNoAtkL);
+      chk("NO_ATTACK_TOP_OVERLAY_HIDDEN", !gpTopShown("player"), "");
+
+      /* ---------- 5) 关闭开关（直接改 tune）→ 不画 ---------- */
+      playerAtk = [4];
+      tune.garbagePreview = false;
+      gpPaint();
+      const pxOffL = gpAnalyze(el("board")).yellow;
+      chk("LEFT_PX_OFF", pxOffL === 0 && !gpTopShown("player"), pxOffL);
+      tune.garbagePreview = true;
+
+      /* ---------- 6) 真实设置复选框 change 事件 + 存档回读 + 旧存档缺键 ---------- */
+      let cbFound = false, cbOk = false, cbDetail = "no-checkbox";
+      const box = el("inGarbagePreview");
+      if(box){
+        cbFound = true;
+        box.checked = false; box.dispatchEvent(new Event("change"));
+        const offPx = gpAnalyze(el("board")).yellow;
+        let savedOff = false;
+        try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOff = !!raw && raw.garbagePreview === false; }catch(e){}
+        box.checked = true; box.dispatchEvent(new Event("change"));
+        const onPx = gpAnalyze(el("board")).yellow;
+        let savedOn = false, persistOn = false;
+        try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOn = !!raw && raw.garbagePreview === true; }catch(e){}
+        try{ persistOn = loadJSON(STORE_TUNE, DEFAULT_TUNE).garbagePreview !== false; }catch(e){}
+        cbOk = offPx === 0 && onPx > 0 && savedOff && savedOn && persistOn && box.checked === true;
+        cbDetail = "off=" + offPx + " on=" + onPx + " saved=" + (savedOff && savedOn ? 1 : 0);
+      }
+      chk("SWITCH_EVENT", cbFound && cbOk, cbDetail);
+      let legacyOk = false;
+      try{
+        const legacy = Object.assign({}, DEFAULT_TUNE);
+        delete legacy.garbagePreview;
+        localStorage.setItem(STORE_TUNE, JSON.stringify(legacy));
+        legacyOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).garbagePreview === true;
+      }catch(e){}
+      chk("LEGACY_DEFAULT_ON", legacyOk, "");
+
+      /* ---------- 7) Backfire / playerGarbagePending：没有 playerAtk 也能预览 ---------- */
+      blank(board); blank(BotField.board);
+      for(let r=36;r<TOT;r++) put(board, r, 0, "I", 990300 + r);
+      playerAtk = []; backfirePending = 3; playerGarbagePending = 0;
+      gpPaint();
+      const aBf = gpAnalyze(el("board"));
+      const expBf = expY(4, 3), gotBf = aBf.yellowAvgY[0];
+      chk("BACKFIRE_PREVIEW", aBf.yellow > 0 && gotBf >= 0 && Math.abs(gotBf - expBf) <= tol,
+        "px=" + aBf.yellow + " y0=" + Math.round(gotBf) + "/" + Math.round(expBf));
+      backfirePending = 0; playerGarbagePending = 2;
+      gpPaint();
+      const aPg = gpAnalyze(el("board"));
+      const expPg = expY(4, 2), gotPg = aPg.yellowAvgY[0];
+      chk("PENDING_GARBAGE_PREVIEW", aPg.yellow > 0 && gotPg >= 0 && Math.abs(gotPg - expPg) <= tol,
+        "px=" + aPg.yellow + " y0=" + Math.round(gotPg) + "/" + Math.round(expPg));
+
+      /* ---------- 8) 右场地（BOT）：botAtk[0] 预览 + 清空后不画 ---------- */
+      blank(board); blank(BotField.board);
+      for(let r=34;r<TOT;r++) put(BotField.board, r, 6, "J", 996000 + r);
+      for(let r=37;r<TOT;r++) put(BotField.board, r, 7, "S", 996500 + r);
+      playerAtk = []; botAtk = [3]; botGarbagePending = 0;
+      gpPaint();
+      const aBot = gpAnalyze(el("botBoard"));
+      const pxBotOn = aBot.yellow;
+      const expBot = [expY(6, 3), expY(3, 3), expY(0, 3)];
+      const gotBot = [aBot.yellowAvgY[6], aBot.yellowAvgY[7], aBot.yellowAvgY[0]];
+      const yOkBot = gotBot.every(function(v, i){ return v >= 0 && Math.abs(v - expBot[i]) <= tol; });
+      chk("BOT_PX_ON", pxBotOn > 0, pxBotOn);
+      chk("BOT_COL_Y", yOkBot, "col6=" + Math.round(gotBot[0]) + "/" + Math.round(expBot[0]) +
+        " col7=" + Math.round(gotBot[1]) + "/" + Math.round(expBot[1]) +
+        " col0=" + Math.round(gotBot[2]) + "/" + Math.round(expBot[2]));
+      botAtk = [];
+      gpPaint();
+      const pxBotNo = gpAnalyze(el("botBoard")).yellow;
+      chk("BOT_PX_NO_ATTACK", pxBotNo === 0, pxBotNo);
+
+      /* ---------- 9) 变红规则 = 方块阻挡预警的场地红框规则 ---------- */
+      const gpRedPxOf = function(side){
+        const main = side === "bot" ? el("botBoard") : el("board");
+        let n = gpAnalyze(main).red;
+        const top = document.getElementById(side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay");
+        if(top && top.width && top.style.display !== "none") n += gpAnalyze(top).red;
+        return n;
+      };
+      /* 9a) 预览线超顶（clamped=true）但没有「当前块硬降+抬升顶出」→ 保持灰色 */
+      blank(board); blank(BotField.board);
+      for(let r=20;r<TOT;r++) put(board, r, 0, "J", 997000 + r);   // col0 高 20，G=2 → 预览超出可见顶
+      cur = null; BotField.cur = null; playerAtk = [2]; botAtk = [];
+      playerGarbagePending = 0; backfirePending = 0;
+      gpPaint();
+      const gpDbgA = window.__gpPreview("player");
+      const redA = gpRedPxOf("player");
+      chk("GP_RED_NOT_ONLY_CLAMP", !!gpDbgA && !!gpDbgA.model && gpDbgA.model.clamped === true &&
+        gpDbgA.redLine === false && redA === 0,
+        "clamped=" + (gpDbgA && gpDbgA.model && gpDbgA.model.clamped ? 1 : 0) +
+        " redLine=" + (gpDbgA && gpDbgA.redLine ? 1 : 0) + " redPx=" + redA);
+      /* 9b) 与场地红框同场景（当前块硬降 0 消行 + 抬 2 行 → 抬升顶出/下一块生成被堵）→ 变红 */
+      blank(board); blank(BotField.board);
+      put(board, 0, 0, "J", 998001); put(board, 1, 0, "J", 998002);   // 顶部两行有方块，抬 2 行必顶出
+      cur = { type: "T", rot: 0, x: 0, y: BUF };
+      queue[0] = "T";
+      playerAtk = [2]; playerGarbagePending = 0; backfirePending = 0;
+      gpPaint();
+      const gpDbgB = window.__gpPreview("player");
+      const bwDbgB = window.__blockWarn ? window.__blockWarn("player") : null;
+      const fieldTopout = !!(bwDbgB && bwDbgB.fieldRisk && bwDbgB.fieldRisk.topout);
+      const redB = gpRedPxOf("player");
+      chk("GP_RED_EQ_FIELD_WARN", fieldTopout === true && !!gpDbgB && gpDbgB.redLine === true && redB > 0,
+        "fieldTopout=" + (fieldTopout ? 1 : 0) + " redLine=" + (gpDbgB && gpDbgB.redLine ? 1 : 0) + " redPx=" + redB);
+
+      /* ---------- 收尾：报告 ---------- */
+      const pass = fails.length === 0;
+      const gpDbg = (function(){ try{ return window.__gpPreview("player"); }catch(e){ return null; } })();
+      const txt = "GP_MODE=HEIGHT_PLUS_G_TOP_OVERLAY CELL=" + cell + " DPR=" + dpr +
+        " PX_ON_L=" + aOn.yellow + " PX_FLAT=" + aFlat.gray + " LINE_ROWS=" + lineRows +
+        " Y_FLAT=" + Math.round(gotFlat[0]) + "/" + Math.round(expFlat) +
+        " Y_LEFT[" + "col0=" + Math.round(gotL[0]) + "/" + Math.round(expL[0]) +
+        " col1=" + Math.round(gotL[1]) + "/" + Math.round(expL[1]) +
+        " col2=" + Math.round(gotL[2]) + "/" + Math.round(expL[2]) + "]" +
+        " OVER_TOP_Y=" + (mOver ? mOver.ys[0].toFixed(1) : "?") + " OVER_TOP_TOP_PX=" + aTopOver.red +
+        " OVER_TOP_H=" + overH + " LINE_LW=" + lwExp + " LINE_COLOR=" + flatColors.join("|") +
+        " OVERFLOW_INDEP=" + (ovOffLinePx > 0 ? 1 : 0) +
+        " OVERLAY_GEOM=" + (geomOk ? 1 : 0) +
+        " PX_OFF_L=" + pxOffL + " PX_NO_ATTACK_L=" + pxNoAtkL +
+        " BOT_PX_ON=" + pxBotOn + " BOT_PX_NO_ATTACK=" + pxBotNo +
+        " SWITCH=" + (cbFound && cbOk ? 1 : 0) + " LEGACY_ON=" + (legacyOk ? 1 : 0) +
+        " CHECKS=" + rows.length + " FAILED=" + fails.length +
+        (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
+        " RESULT=" + (pass ? "PASS" : "FAIL");
+      gpReport(txt);
+      try{ el("garbageautotest").setAttribute("data-debug", "GP_MODEL=" + JSON.stringify(gpDbg)); }catch(e){}
+      try{ console.log("GARBAGE_TEST", txt); }catch(e){}
+    }finally{
+      restore();
+    }
+  }
+
+  function runGarbageShot(mode){
+    gpEnterVersus();
+    cur = null; BotField.cur = null; clearing = null; BotField.clearing = null;
+    const blank = function(bd){ for(let r=0;r<TOT;r++){ for(let c=0;c<COLS;c++) bd[r][c] = 0; } };
+    const put = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
+    blank(board); blank(BotField.board);
+    const TYPES7 = ["I","J","L","O","S","T","Z"];
+    if(mode === "high"){
+      /* 高堆截图：h+G > VIS_ROWS 的列 → 线超屏（顶部 overlay，警示红）；其余列阶梯下探 */
+      const hL = [20,20,19,19,17,15,13,10,8,6];
+      const hR = [20,19,18,16,14,12,10,8,6,4];
+      for(let c=0;c<COLS;c++){
+        for(let i=0;i<hL[c];i++) put(board, TOT - 1 - i, c, TYPES7[(c + i) % 7], 900000 + c * 1000 + i);
+        for(let i=0;i<hR[c];i++) put(BotField.board, TOT - 1 - i, c, TYPES7[(c + i + 3) % 7], 960000 + c * 1000 + i);
+      }
+      playerAtk = [2, 2]; botAtk = [2];
+    }else{
+      /* 普通截图：右高左低（留出低洼，能看到阶梯线） */
+      for(let r=33;r<TOT;r++){ for(let c=0;c<=3;c++) put(board, r, c, TYPES7[(r + c) % 7], 900000 + r * 10 + c); }
+      for(let r=36;r<TOT;r++) put(board, r, 4, "T", 930000 + r);
+      for(let r=38;r<TOT;r++){ for(let c=5;c<=8;c++) put(board, r, c, TYPES7[(r + c + 2) % 7], 940000 + r * 10 + c); }
+      put(board, 39, 9, "O", 950001);
+      for(let r=35;r<TOT;r++){ for(let c=3;c<=6;c++) put(BotField.board, r, c, TYPES7[(r + c + 1) % 7], 960000 + r * 10 + c); }
+      for(let r=38;r<TOT;r++){ put(BotField.board, r, 8, "I", 970000 + r); put(BotField.board, r, 9, "I", 970000 + r); }
+      playerAtk = mode === "empty" ? [] : [4, 2];
+      botAtk = mode === "empty" ? [] : [3];
+    }
+    cur = { type: "T", rot: 0, x: 6, y: BUF };
+    BotField.cur = { type: "L", rot: 0, x: 2, y: BUF };
+    /* 截图对比用：固定 NEXT / HOLD，让 on / off 两张图只差虚线本身 */
+    queue = ["T","J","L","O","S"]; queueEnd = [false,false,false,false,true];
+    holdType = null; canHold = true;
+    BotField.queue = ["I","L","T","S","Z"]; BotField.queueEnd = [false,false,false,false,true];
+    BotField.hold = null; BotField.canHold = true;
+    playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
+    tune.blockWarn = false;                 // 截图只看虚线，避免 ❌ 红色混淆（预警另有截图/自检）
+    tune.garbagePreview = mode !== "off";
+    gpPaint();
+    try{ updateHud(); }catch(e){}
+    if(mode === "tune"){
+      try{
+        syncTuneUI();
+        openModal();
+        const tab = document.querySelector('.tab[data-tab="tune"]');
+        if(tab) tab.click();
+        const field = el("inGarbagePreview");
+        if(field && field.parentNode && field.parentNode.scrollIntoView) field.parentNode.scrollIntoView({ block: "center" });
+      }catch(e){}
+    }
+    try{ document.title = "GARBAGE_SHOT=" + mode; }catch(e){}
+  }
+})();
+/* SECTION: 方块阻挡预警的测试 / 截图钩子
+   只有网址 hash 带对应参数时才执行，正常页面完全不跑（不产生任何额外绘制 / 定时器）：
+     #blockwarnautotest=1  自动验证（结果写进 document.title 与隐藏 div#blockwarnautotest，
+                           RESULT=PASS/FAIL）：
+                           · 左场地生成位 ❌（标准位，可见区）：col0 高 10 + playerAtk=[8] → 每格红 ❌；
+                             G=0 且高 10 → 不画；关闭 tune.blockWarn → 消失；
+                           · ❌ 位置 = **当前块锁定 + 消行 + 抬升之后**预测的 spawn：
+                             A. 当前块硬降 0 消行 + 待受 G → ❌ 出现在抬升后预测的 spawn 行
+                                （r<BUF 时在顶部 overlay #gpTopOverlay / #gpTopOverlayBot 上），
+                                X_CELLS = spawn 格数 = UNIQUE，主场地顶边不重复画；
+                             B. 当前块硬降消行 → 不抬升（liftedG=0, clutchAfter=1），❌ 按消行后盘面；
+                             C. 当前块为 null（spawn 窗口）+ 待受 G 抬升 → ❌ 在抬升后的 spawn 行；
+                             D. 无当前块标准位被堵（up=2）/ Clutch 更高位 / 真顶出 → ❌ 在 overlay；
+                                真顶出超出 overlay 顶边时 clamp 到顶边并用 (c, 屏幕 y) 去重，
+                                断言同一屏不会出现重复 X（KEYS 唯一）；
+                             E. 关闭超屏视野 → ❌ 仍在顶部 overlay 上（与超屏视野无关），主场地不 clamp 重复画；
+                           · HOLD 红影 / 场地红影 / 三样同屏 / 真实复选框 / 默认值与旧存档；
+                           · 右场地（BOT）：生成位 ❌ / HOLD 红影 / 场地红影（BOT 无 Clutch）。
+     #blockwarnshot=on|off  截图用（切人机对战、关开局遮罩、冻结游戏逻辑，不写存档）：
+                            on  = 左右场地「预测抬升后 spawn 在 BUF 上方」的高危盘面：
+                                  生成位 ❌ 画在顶部 overlay 上 + HOLD 红色外发光；
+                            off = 同一盘面但 tune.blockWarn=false（对照组，什么都不画）。
+   注意：autotest 会真实触发复选框 change（→ saveTune），先备份用户存档、跑完原样恢复。 */
+(function blockWarnTestHooks(){
+  let hash = "";
+  try{ hash = String(location.hash || ""); }catch(e){ return; }
+  if(!hash) return;
+  const autoM = /(?:^|[#&])blockwarnautotest=([^&]*)/.exec(hash);
+  const shotM = /(?:^|[#&])blockwarnshot=(on|off)(?:&|$)/.exec(hash);
+  const auto = !!(autoM && autoM[1] === "1");
+  if(!auto && !shotM) return;
+  setTimeout(function(){
+    try{
+      if(auto) runBlockWarnAutoTest();
+      else runBlockWarnShot(shotM[1]);
+    }catch(e){
+      try{ document.title = "BLOCKWARN_TEST_ERROR=" + String((e && e.message) || e); }catch(_){}
+    }
+  }, 260);
+
+  /* ---------- 通用辅助（只读 / 临时改盘面，跑完 restore） ---------- */
+  function bwHideOverlay(){ const ov = el("overlay"); if(ov) ov.classList.add("hide"); }
+  function bwEnterVersus(){
+    running = false; paused = false; over = false;
+    tune.mode = "versus";
+    try{ refreshModeButtons(); }catch(e){}
+    if(!BotField.board || !BotField.board.length) BotField.reset();
+    clutchPending = false;
+    layout();
+    bwHideOverlay();
+  }
+  function bwPaint(){ try{ draw(); }catch(e){} }
+  function bwBlank(bd){
+    if(!bd) return;
+    for(let r=0;r<TOT;r++){ const row = bd[r]; if(!row) continue; for(let c=0;c<COLS;c++) row[c] = 0; }
+  }
+  function bwPut(bd, r, c, t, id){ if(bd && bd[r] && c >= 0 && c < COLS) bd[r][c] = { t: t, id: id }; }
+  function bwSetQueues(p, b){
+    queue = p.slice();
+    queueEnd = p.map(function(_, i){ return i === p.length - 1; });
+    BotField.queue = b.slice();
+    BotField.queueEnd = b.map(function(_, i){ return i === b.length - 1; });
+  }
+  function bwClearAtk(){
+    playerAtk = []; botAtk = [];
+    playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
+  }
+  function bwRedShadow(node){
+    if(!node) return false;
+    const s = (node.style && node.style.boxShadow) || "";
+    return s.indexOf(BW_RED_RGB) >= 0 || (node.getAttribute && node.getAttribute("data-bw-warn") === "1");
+  }
+  /* 顶部 overlay 画布（生成位 ❌ 超屏部分的专用 canvas，与超屏视野无关） */
+  function bwTopEl(side){ return document.getElementById(side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay"); }
+  function bwTopShown(side){
+    const cv = bwTopEl(side);
+    return !!(cv && cv.style.display !== "none" && cv.width > 0 && cv.height > 0);
+  }
+  /* 矩阵行区间 [r0,r1] 映射到顶部 overlay 位图里的矩形（底边 = 场地可见区顶边 19.5，
+     与场地共用同一设备像素网格：y = H + (r-19.5)*cellDev，cellDev 为偶数设备格宽） */
+  function bwOverlayRect(side, r0, r1){
+    const cv = bwTopEl(side);
+    if(!cv || !cv.width || !cv.height) return null;
+    const H = cv.height, W = cv.width;
+    const y0 = H + (r0 - FIELD_TOP_ROW) * cellDev;
+    const y1 = H + (r1 + 1 - FIELD_TOP_ROW) * cellDev;
+    const py0 = Math.max(0, Math.min(H - 1, y0));
+    const py1 = Math.max(py0 + 1, Math.min(H, y1));
+    return { x: 0, y: py0, w: W, h: Math.max(1, py1 - py0) };
+  }
+  /* 下一块标准生成位（rot=0、x0、y=BUF）每一格在画布里的设备像素矩形 */
+  function bwSpawnRects(type){
+    const shape = SHAPES[type] || SHAPES.T;
+    const cells = shape[0].cells;
+    const x0 = type === "O" ? 4 : 3;
+    const out = [];
+    const cw = cellDev;
+    for(let i=0;i<cells.length;i++){
+      const c = x0 + cells[i][1];
+      const r = BUF + cells[i][0];
+      if(c < 0 || c >= COLS || r < BUF || r >= TOT) continue;
+      out.push({
+        x: c * cellDev,
+        y: (r - BUF + 0.5) * cellDev,
+        w: cw, h: cw
+      });
+    }
+    return out;
+  }
+  /* 按「强红」阈值统计矩形内像素：❌ 画在深色底 / 方块 / 顶部高亮区 / 透明 overlay 上都满足
+     r>150、r-g>90、r-b>80（overlay 是透明画布，getImageData 返回未预乘的 (255,64,86)）。
+     只认强红：避免把橙色 / 红色系方块与警示红虚线算成 ❌。 */
+  function bwCountRedPerCell(cv, rects){
+    const out = new Array(rects.length).fill(-1);
+    try{
+      if(!cv || !cv.width || !cv.height) return out;
+      const W = cv.width, H = cv.height;
+      const d = cv.getContext("2d").getImageData(0, 0, W, H).data;
+      for(let k=0;k<rects.length;k++){
+        const rc = rects[k];
+        const x0 = Math.max(0, rc.x), x1 = Math.min(W, rc.x + rc.w);
+        const y0 = Math.max(0, rc.y), y1 = Math.min(H, rc.y + rc.h);
+        let n = 0;
+        for(let y=y0;y<y1;y++){
+          for(let x=x0;x<x1;x++){
+            const i = (y * W + x) * 4;
+            if(d[i + 3] < 64) continue;
+            const r = d[i], g = d[i + 1], b = d[i + 2];
+            if(r > 150 && (r - g) > 90 && (r - b) > 80) n++;
+          }
+        }
+        out[k] = n;
+      }
+    }catch(e){}
+    return out;
+  }
+  function bwSum(arr){ let n = 0; for(let i=0;i<arr.length;i++) if(arr[i] > 0) n += arr[i]; return n; }
+  function bwCountRedInRect(cv, rect){ return rect ? bwSum(bwCountRedPerCell(cv, [rect])) : -1; }
+  function bwWhole(cv){
+    if(!cv || !cv.width || !cv.height) return 0;
+    return bwCountRedInRect(cv, { x: 0, y: 0, w: cv.width, h: cv.height });
+  }
+  /* 画布上最靠上的「强红」像素 y（用来断言 ❌ 是不是画到了更高的行） */
+  function bwTopRedY(cv){
+    try{
+      if(!cv || !cv.width || !cv.height) return -1;
+      const W = cv.width, H = cv.height;
+      const d = cv.getContext("2d").getImageData(0, 0, W, H).data;
+      for(let y=0;y<H;y++){
+        for(let x=0;x<W;x++){
+          const i = (y * W + x) * 4;
+          if(d[i + 3] < 64) continue;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          if(r > 150 && (r - g) > 90 && (r - b) > 80) return y;
+        }
+      }
+    }catch(e){}
+    return -1;
+  }
+  function bwTopRedYOf(side){ return bwTopRedY(bwTopEl(side)); }
+  /* 本侧 ❌ 画布像素总数（主场地 + 顶部 overlay） */
+  function bwCanvasRed(side){
+    const main = side === "bot" ? el("botBoard") : el("board");
+    let n = bwWhole(main);
+    const top = bwTopEl(side);
+    if(top && top.width && top.height) n += bwWhole(top);
+    return n;
+  }
+  function bwDebugX(side){
+    try{ const d = window.__blockWarn(side); return d ? d.x : null; }catch(e){ return null; }
+  }
+  function bwXKeysUnique(x){
+    if(!x || !x.xKeys) return false;
+    const seen = {};
+    for(let i=0;i<x.xKeys.length;i++){
+      if(seen[x.xKeys[i]]) return false;
+      seen[x.xKeys[i]] = 1;
+    }
+    return true;
+  }
+  function bwReport(text){
+    try{ document.title = text; }catch(e){}
+    let d = document.getElementById("blockwarnautotest");
+    if(!d){ d = document.createElement("div"); d.id = "blockwarnautotest"; d.style.display = "none"; document.body.appendChild(d); }
+    d.textContent = text;
+    return d;
+  }
+
+  /* ---------- #blockwarnautotest=1 ---------- */
+  function runBlockWarnAutoTest(){
+    const rawTuneBefore = (function(){ try{ return localStorage.getItem(STORE_TUNE); }catch(e){ return null; } })();
+    const snap = {
+      mode: tune.mode, bw: tune.blockWarn, gp: tune.garbagePreview, ov: tune.overflowView, running: running,
+      board: board.map(function(r){ return r.slice(); }),
+      botBoard: (BotField.board ? BotField.board.map(function(r){ return r.slice(); }) : null),
+      cur: cur, botCur: BotField.cur,
+      hold: holdType, canHold: canHold, botHold: BotField.hold, botCanHold: BotField.canHold,
+      queue: queue.slice(), queueEnd: queueEnd.slice(),
+      botQueue: BotField.queue.slice(), botQueueEnd: BotField.queueEnd.slice(),
+      clearing: clearing, botClearing: BotField.clearing,
+      playerAtk: playerAtk.slice(), botAtk: botAtk.slice(),
+      pg: playerGarbagePending, bg: botGarbagePending, bf: backfirePending,
+      clutch: clutchPending
+    };
+    const restore = function(){
+      try{
+        if(rawTuneBefore === null) localStorage.removeItem(STORE_TUNE);
+        else localStorage.setItem(STORE_TUNE, rawTuneBefore);
+      }catch(e){}
+      tune.mode = snap.mode; tune.blockWarn = snap.bw; tune.garbagePreview = snap.gp; tune.overflowView = snap.ov;
+      board = snap.board.map(function(r){ return r.slice(); });
+      if(snap.botBoard) BotField.board = snap.botBoard.map(function(r){ return r.slice(); });
+      cur = snap.cur; BotField.cur = snap.botCur;
+      holdType = snap.hold; canHold = snap.canHold; BotField.hold = snap.botHold; BotField.canHold = snap.botCanHold;
+      queue = snap.queue.slice(); queueEnd = snap.queueEnd.slice();
+      BotField.queue = snap.botQueue.slice(); BotField.queueEnd = snap.botQueueEnd.slice();
+      clearing = snap.clearing; BotField.clearing = snap.botClearing;
+      playerAtk = snap.playerAtk.slice(); botAtk = snap.botAtk.slice();
+      playerGarbagePending = snap.pg; botGarbagePending = snap.bg; backfirePending = snap.bf;
+      clutchPending = snap.clutch;
+      running = snap.running;
+      try{ refreshModeButtons(); layout(); }catch(e){}
+      bwPaint();
+    };
+    const rows = [], fails = [];
+    const chk = function(name, ok, detail){
+      rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
+      if(!ok) fails.push(name);
+    };
+    try{
+      tune.garbagePreview = false;   // 隔离：警示红虚线不参与红色像素统计
+      tune.blockWarn = true;
+      bwEnterVersus();
+      cur = null; BotField.cur = null; clearing = null; BotField.clearing = null;
+      holdType = null; canHold = true; BotField.hold = null; BotField.canHold = true;
+      bwSetQueues(["T","J","L","O","S"], ["I","L","T","S","Z"]);
+      bwBlank(board); bwBlank(BotField.board);
+      bwClearAtk();
+
+      /* ---------- 1) 左场地生成位 ❌：maxH=10 + G=8 ≥ 17（spawn 窗口） ---------- */
+      for(let r=30;r<TOT;r++) bwPut(board, r, 0, "J", 800000 + r);   // col0 高 10
+      playerAtk = [8];
+      bwPaint();
+      const rectsT = bwSpawnRects("T");
+      const perCellOn = bwCountRedPerCell(el("board"), rectsT);
+      const pxXOn = bwSum(perCellOn);
+      const dbgXOn = window.__blockWarn("player");
+      chk("LEFT_X_ON", pxXOn > 0 && perCellOn.every(function(v){ return v > 0; }) && dbgXOn && dbgXOn.danger === true,
+        "px=" + pxXOn + " cells=" + perCellOn.join("/") + " maxH+G=" + (dbgXOn ? dbgXOn.maxH + "+" + dbgXOn.G : "?"));
+      const xOn = dbgXOn && dbgXOn.x;
+      chk("LEFT_X_ON_UNIQUE", !!xOn && xOn.xCells === xOn.xUnique && xOn.xUnique === xOn.spawnCellCount && bwXKeysUnique(xOn),
+        xOn ? ("cells=" + xOn.xCells + " unique=" + xOn.xUnique + " keys=" + xOn.xKeys.length) : "no-x");
+
+      /* ---------- 2) G=0、高度 10 → 无 ❌ ---------- */
+      playerAtk = [];
+      bwPaint();
+      const pxXSafe = bwSum(bwCountRedPerCell(el("board"), rectsT));
+      const dbgXSafe = window.__blockWarn("player");
+      chk("LEFT_X_NO_DANGER", pxXSafe === 0 && dbgXSafe && dbgXSafe.danger === false,
+        "px=" + pxXSafe + " danger=" + (dbgXSafe && dbgXSafe.danger ? 1 : 0));
+
+      /* ---------- 2b) 无当前块、标准位被堵 → spawn 抬到 BUF-2，❌ 只画在顶部 overlay ---------- */
+      bwBlank(board); bwClearAtk();
+      bwPut(board, 20, 4, "J", 802001);          // 只挡 T 的标准位：y=20 → 18
+      bwSetQueues(["T","J","L","O","S"], ["I","L","T","S","Z"]);
+      holdType = null; canHold = true; cur = null; clutchPending = false;
+      bwPaint();
+      const dbgUp2 = window.__blockWarn("player");
+      const up2Std = bwSum(bwCountRedPerCell(el("board"), rectsT));
+      const up2Ov = bwCountRedInRect(bwTopEl("player"), bwOverlayRect("player", BUF - 2, BUF - 1));
+      const topYUp2 = bwTopRedYOf("player");
+      chk("X_SPAWN_UP2_POS", dbgUp2 && dbgUp2.spawnSpot && dbgUp2.spawnSpot.y === BUF - 2 && !dbgUp2.spawnSpot.topout &&
+        up2Std === 0 && up2Ov > 0,
+        "spotY=" + (dbgUp2 && dbgUp2.spawnSpot ? dbgUp2.spawnSpot.y : "?") + "/exp" + (BUF - 2) +
+        " stdPx=" + up2Std + " ovPx=" + up2Ov + " topY=" + topYUp2);
+      const xUp2 = dbgUp2 && dbgUp2.x;
+      const topOverlayH = bwTopEl("player") ? bwTopEl("player").height : -1;
+      chk("X_SPAWN_UP2_OVERLAY_UNIQUE", !!xUp2 && xUp2.mainCells === 0 &&
+        xUp2.topCells === 1 && xUp2.mainHalf === 3 &&
+        xUp2.xCells === 4 && xUp2.xUnique === 4 && bwXKeysUnique(xUp2),
+        xUp2 ? ("topCells=" + xUp2.topCells + " mainHalf=" + xUp2.mainHalf + " mainCells=" + xUp2.mainCells + " unique=" + xUp2.xUnique) : "no-x");
+
+      /* ---------- 2c) clutchPending=true → ❌ 跟着 Clutch 抬到更高行（BUF-3） ---------- */
+      bwPut(board, 19, 3, "J", 802002);
+      clutchPending = true;
+      bwPaint();
+      const dbgClutchX = window.__blockWarn("player");
+      /* 取「顶部两行 + 正在抬升的 Clutch 行」范围：BUF-4..BUF-2。
+         （cell 很大时 overlay 只有 ~1.5 行高，越界行会被 clamp 到 overlay 顶边，
+          用 BUF-3 作下界在 1920×1080 / cell=48 时会切掉圆头线帽的 1~2 个设备像素。） */
+      const clutchOv = bwCountRedInRect(bwTopEl("player"), bwOverlayRect("player", BUF - 4, BUF - 2));
+      const topYClutch = bwTopRedYOf("player");
+      chk("X_SPAWN_CLUTCH_POS", dbgClutchX && dbgClutchX.spawnSpot && dbgClutchX.spawnSpot.y === BUF - 3 &&
+        !dbgClutchX.spawnSpot.topout && clutchOv > 0 && topYClutch >= 0 && topYUp2 >= 0 && topYClutch < topYUp2,
+        "spotY=" + (dbgClutchX && dbgClutchX.spawnSpot ? dbgClutchX.spawnSpot.y : "?") + "/exp" + (BUF - 3) +
+        " px=" + clutchOv + " topY=" + topYClutch + "/prev" + topYUp2);
+
+      /* ---------- 2d) Clutch 也放不下（真顶出）→ ❌ 在 overlay 顶边 + 屏幕槽位去重 ---------- */
+      clutchPending = false;
+      bwPaint();
+      const dbgTopOut = window.__blockWarn("player");
+      const topEl = bwTopEl("player");
+      const ovRetryPx = topEl ? bwCountRedInRect(topEl, bwOverlayRect("player", BUF - 3, BUF - 2)) : -1;
+      chk("X_TOPOUT_AT_MAX_RETRY", dbgTopOut && dbgTopOut.spawnSpot && dbgTopOut.spawnSpot.topout === true &&
+        dbgTopOut.spawnSpot.y === BUF - SPAWN_UP && ovRetryPx > 0,
+        "topout=" + (dbgTopOut && dbgTopOut.spawnSpot && dbgTopOut.spawnSpot.topout ? 1 : 0) +
+        " y=" + (dbgTopOut && dbgTopOut.spawnSpot ? dbgTopOut.spawnSpot.y : "?") + "/exp" + (BUF - SPAWN_UP) +
+        " px=" + ovRetryPx);
+      const xTop = dbgTopOut && dbgTopOut.x;
+      chk("X_TOPOUT_DEDUPE", !!xTop && xTop.xUnique === xTop.xCells && bwXKeysUnique(xTop) &&
+        xTop.xCells >= 1 && xTop.xCells <= xTop.spawnCellCount,
+        xTop ? ("cells=" + xTop.xCells + " spawn=" + xTop.spawnCellCount + " unique=" + xTop.xUnique +
+          " dropped=" + xTop.xDropped + " clamped=" + xTop.xClamped + " keys=" + xTop.xKeys.join("|")) : "no-x");
+
+      /* ---------- 2e) 关闭超屏视野 → ❌ 仍在顶部 overlay（与超屏视野无关），主场地不 clamp 重复 ---------- */
+      tune.overflowView = false;
+      bwPaint();
+      const offTopPx = (function(){
+        const cv = bwTopEl("player");
+        return (cv && cv.width) ? bwWhole(cv) : 0;
+      })();
+      const offMainHalfPx = bwCountRedInRect(el("board"), { x: 0, y: 0, w: el("board").width,
+        h: Math.max(1, Math.round(cellDev / 2 + dpr)) });
+      const offMainBelowHalf = bwCountRedInRect(el("board"), { x: 0, y: Math.round(cellDev / 2 + dpr),
+        w: el("board").width, h: Math.max(1, Math.round(2 * cell * dpr)) });
+      const offOvOutPx = (function(){
+        const cv = el("overflowOut");
+        return (cv && cv.width && cv.style.display !== "none") ? bwWhole(cv) : 0;
+      })();
+      chk("X_OVERFLOW_OFF_OVERLAY", offTopPx > 0 && offMainHalfPx > 0 && offMainBelowHalf === 0 && offOvOutPx === 0,
+        "topPx=" + offTopPx + " mainHalfPx=" + offMainHalfPx + " mainBelowHalf=" + offMainBelowHalf + " ovOutPx=" + offOvOutPx);
+      tune.overflowView = true;
+      bwPaint();
+
+      /* ---------- 3) 预测 = 当前块硬降 0 消行 + 抬 2 行 → ❌ 在 BUF-2（顶部 overlay），无重复 ---------- */
+      bwBlank(board); bwBlank(BotField.board); bwClearAtk();
+      cur = null; BotField.cur = null; holdType = null; canHold = true; clutchPending = false;
+      for(let r=22;r<=23;r++){ for(let c=3;c<=5;c++) bwPut(board, r, c, "J", 810000 + r * 10 + c); }
+      bwSetQueues(["T","J","L","O","S"], ["I","L","T","S","Z"]);
+      cur = { type:"T", rot:0, x:0, y:BUF };     // 原地硬降到底、0 消行
+      playerAtk = [2];
+      bwPaint();
+      const dbgLockLift = window.__blockWarn("player");
+      const xLockLift = dbgLockLift && dbgLockLift.x;
+      const lockTopPx = bwCountRedInRect(bwTopEl("player"), bwOverlayRect("player", BUF - 2, BUF - 1));
+      const lockMainRed = bwWhole(el("board"));
+      chk("PREDICT_LOCK_LIFT", dbgLockLift && dbgLockLift.spawnSpot && dbgLockLift.spawnSpot.y === BUF - 2 &&
+        !dbgLockLift.spawnSpot.topout && dbgLockLift.predict && dbgLockLift.predict.liftedG === 2 &&
+        dbgLockLift.predict.cleared === 0 && dbgLockLift.predict.spawnWindow === false,
+        "spotY=" + (dbgLockLift && dbgLockLift.spawnSpot ? dbgLockLift.spawnSpot.y : "?") + "/exp" + (BUF - 2) +
+        " liftedG=" + (dbgLockLift && dbgLockLift.predict ? dbgLockLift.predict.liftedG : "?") +
+        " cleared=" + (dbgLockLift && dbgLockLift.predict ? dbgLockLift.predict.cleared : "?"));
+      /* 20.5 行接缝：r=BUF-1 的 ❌ 上半格在 overlay、下半格在主场地顶边（红像素只在主场地
+         顶部半格内，不应有整格 ❌ 落到可见区里）。 */
+      const lockMainHalfRed = bwCountRedInRect(el("board"), { x: 0, y: 0, w: el("board").width,
+        h: Math.max(1, Math.round(cellDev / 2 + dpr)) });
+      chk("PREDICT_LOCK_LIFT_TOP_PX", lockTopPx > 0 && lockMainHalfRed > 0 && lockMainRed <= lockMainHalfRed,
+        "topPx=" + lockTopPx + " mainRed=" + lockMainRed + " mainHalfRed=" + lockMainHalfRed);
+      chk("PREDICT_LOCK_LIFT_UNIQUE", !!xLockLift && xLockLift.xCells === 4 && xLockLift.xUnique === 4 &&
+        xLockLift.spawnCellCount === 4 && bwXKeysUnique(xLockLift) && xLockLift.xDups.length === 0,
+        xLockLift ? ("cells=" + xLockLift.xCells + " unique=" + xLockLift.xUnique + " keys=" + xLockLift.xKeys.join("|")) : "no-x");
+
+      /* ---------- 4) 预测 = 当前块硬降消 1 行 → 不抬升（liftedG=0），❌ 按消行后盘面在 BUF ---------- */
+      bwBlank(board); bwBlank(BotField.board); bwClearAtk();
+      for(let c=0;c<=7;c++) bwPut(board, 39, c, "J", 820000 + c);
+      bwPut(board, 4, 9, "I", 829999);                 // 高塔（让 danger 成立；用青色，避免红色系方块污染红色统计）
+      bwSetQueues(["O","J","L","S","Z"], ["I","L","T","S","Z"]);
+      cur = { type:"O", rot:0, x:8, y:BUF };
+      playerAtk = [2];
+      bwPaint();
+      const dbgClearLift = window.__blockWarn("player");
+      const clearRects = bwSpawnRects("O");
+      const clearMainPx = bwSum(bwCountRedPerCell(el("board"), clearRects));
+      const clearTopShown = bwTopShown("player");
+      chk("PREDICT_CLEAR_NO_LIFT", dbgClearLift && dbgClearLift.predict &&
+        dbgClearLift.predict.cleared === 1 && dbgClearLift.predict.liftedG === 0 && dbgClearLift.predict.clutchAfter === true &&
+        dbgClearLift.spawnSpot && dbgClearLift.spawnSpot.y === BUF,
+        "cleared=" + (dbgClearLift && dbgClearLift.predict ? dbgClearLift.predict.cleared : "?") +
+        " liftedG=" + (dbgClearLift && dbgClearLift.predict ? dbgClearLift.predict.liftedG : "?") +
+        " clutchAfter=" + (dbgClearLift && dbgClearLift.predict && dbgClearLift.predict.clutchAfter ? 1 : 0) +
+        " spotY=" + (dbgClearLift && dbgClearLift.spawnSpot ? dbgClearLift.spawnSpot.y : "?"));
+      chk("PREDICT_CLEAR_NO_LIFT_PX", clearMainPx > 0 && !clearTopShown,
+        "mainPx=" + clearMainPx + " topShown=" + (clearTopShown ? 1 : 0));
+
+      /* ---------- 5) 预测 = 无当前块（spawn 窗口）+ 待受 G 抬升 → ❌ 在 BUF-2 overlay ---------- */
+      bwBlank(board); bwBlank(BotField.board); bwClearAtk();
+      cur = null;
+      for(let r=22;r<=23;r++){ for(let c=3;c<=5;c++) bwPut(board, r, c, "J", 825000 + r * 10 + c); }
+      bwSetQueues(["T","J","L","O","S"], ["I","L","T","S","Z"]);
+      playerAtk = [2];
+      bwPaint();
+      const dbgWin = window.__blockWarn("player");
+      const winTopPx = bwCountRedInRect(bwTopEl("player"), bwOverlayRect("player", BUF - 2, BUF - 1));
+      const winMainRed = bwWhole(el("board"));
+      const winMainHalfRed = bwCountRedInRect(el("board"), { x: 0, y: 0, w: el("board").width,
+        h: Math.max(1, Math.round(cellDev / 2 + dpr)) });
+      chk("PREDICT_SPAWN_WINDOW_LIFT", dbgWin && dbgWin.predict && dbgWin.predict.spawnWindow === true &&
+        dbgWin.predict.liftedG === 2 && dbgWin.spawnSpot && dbgWin.spawnSpot.y === BUF - 2 &&
+        winTopPx > 0 && winMainHalfRed > 0 && winMainRed <= winMainHalfRed,
+        "window=" + (dbgWin && dbgWin.predict && dbgWin.predict.spawnWindow ? 1 : 0) +
+        " liftedG=" + (dbgWin && dbgWin.predict ? dbgWin.predict.liftedG : "?") +
+        " spotY=" + (dbgWin && dbgWin.spawnSpot ? dbgWin.spawnSpot.y : "?") +
+        " topPx=" + winTopPx + " mainRed=" + winMainRed + " mainHalfRed=" + winMainHalfRed);
+      /* 对照：无待受 G → spawn 回到 BUF（主场地） */
+      playerAtk = [];
+      bwPaint();
+      const dbgWinCtl = window.__blockWarn("player");
+      const winCtlPx = bwSum(bwCountRedPerCell(el("board"), bwSpawnRects("T")));
+      chk("PREDICT_SPAWN_WINDOW_CONTROL", dbgWinCtl && dbgWinCtl.predict && dbgWinCtl.predict.liftedG === 0 &&
+        dbgWinCtl.spawnSpot && dbgWinCtl.spawnSpot.y === BUF && winCtlPx > 0 && !bwTopShown("player"),
+        "liftedG=" + (dbgWinCtl && dbgWinCtl.predict ? dbgWinCtl.predict.liftedG : "?") +
+        " spotY=" + (dbgWinCtl && dbgWinCtl.spawnSpot ? dbgWinCtl.spawnSpot.y : "?") + " mainPx=" + winCtlPx);
+
+      /* ---------- 6) HOLD 顶出：换 I 在当前盘面放不下 ---------- */
+      bwBlank(board); bwClearAtk();
+      bwPut(board, 19, 3, "J", 810001); bwPut(board, 20, 3, "J", 810002); bwPut(board, 21, 3, "J", 810003);
+      bwSetQueues(["O","J","L","S","Z"], ["I","L","T","S","Z"]);
+      holdType = "I"; canHold = true; cur = null;
+      bwPaint();
+      const holdCardL = el("cvHold") ? el("cvHold").closest(".card") : null;
+      const holdOnFlag = bwRedShadow(holdCardL);
+      const dbgHoldOn = window.__blockWarn("player");
+      chk("HOLD_WARN_ON", holdOnFlag && dbgHoldOn && dbgHoldOn.holdWarn === true,
+        "clutch=" + (dbgHoldOn ? (dbgHoldOn.clutchPending ? 1 : 0) : "?") + " spawn=" + (dbgHoldOn ? dbgHoldOn.holdPiece : "?"));
+
+      /* ---------- 7) HOLD 安全：清掉阻挡 → 恢复原样 ---------- */
+      bwBlank(board);
+      bwPaint();
+      chk("HOLD_WARN_SAFE", !bwRedShadow(holdCardL), "");
+
+      /* ---------- 8) canHold=false → 不预警 ---------- */
+      bwPut(board, 19, 3, "J", 811001); bwPut(board, 20, 3, "J", 811002); bwPut(board, 21, 3, "J", 811003);
+      canHold = false;
+      bwPaint();
+      const dbgHoldNo = window.__blockWarn("player");
+      chk("HOLD_CANHOLD_OFF", !bwRedShadow(holdCardL) && dbgHoldNo && dbgHoldNo.holdWarn === false, "");
+      canHold = true;
+      /* 8b) hold 为空：换的是队列第一块（queue[0]=I） */
+      holdType = null;
+      bwSetQueues(["I","J","L","O","S"], ["I","L","T","S","Z"]);
+      bwPaint();
+      chk("HOLD_EMPTY_QUEUE_ON", bwRedShadow(holdCardL) && window.__blockWarn("player").holdWarn === true, "");
+
+      /* ---------- 9) clutchPending=true（上一手刚消行）→ Clutch 兜底，不预警 ---------- */
+      clutchPending = true;
+      bwPaint();
+      const dbgHoldClutch = window.__blockWarn("player");
+      chk("HOLD_CLUTCH_OFF", !bwRedShadow(holdCardL) && dbgHoldClutch && dbgHoldClutch.holdWarn === false && dbgHoldClutch.clutchPending === true, "");
+      /* 10) clutchPending=false 的同一场景 → 重新预警（对照组） */
+      clutchPending = false;
+      bwPaint();
+      chk("HOLD_CLUTCH_ON_AGAIN", bwRedShadow(holdCardL) && window.__blockWarn("player").holdWarn === true, "");
+
+      /* ---------- 11) 场地顶出（0 消行 + G=2 抬升后下一块 T 放不下） ---------- */
+      bwBlank(board); bwClearAtk();
+      for(let r=20;r<=23;r++){ bwPut(board, r, 4, "J", 820000 + r); bwPut(board, r, 5, "J", 821000 + r); }
+      bwSetQueues(["T","J","L","O","S"], ["I","L","T","S","Z"]);
+      holdType = null; canHold = true;
+      cur = { type:"T", rot:0, x:0, y:BUF };
+      playerAtk = [2];
+      bwPaint();
+      const dbgFieldOn = window.__blockWarn("player");
+      const fieldOnFlag = bwRedShadow(el("board"));
+      chk("FIELD_WARN_ON", fieldOnFlag && dbgFieldOn && dbgFieldOn.fieldRisk && dbgFieldOn.fieldRisk.topout === true,
+        "lines=" + (dbgFieldOn && dbgFieldOn.fieldRisk ? dbgFieldOn.fieldRisk.lines : "?") + " G=" + (dbgFieldOn && dbgFieldOn.fieldRisk ? dbgFieldOn.fieldRisk.G : "?"));
+
+      /* ---------- 12) 场地安全：清掉生成位阻挡（抬升后 up=2 能放下） ---------- */
+      bwBlank(board);
+      for(let r=22;r<=23;r++){ bwPut(board, r, 4, "J", 822000 + r); bwPut(board, r, 5, "J", 822100 + r); }
+      bwPaint();
+      chk("FIELD_WARN_SAFE", !bwRedShadow(el("board")), "");
+
+      /* ---------- 13) 消行不触抬升 + Clutch 兜底：硬降消 1 行 → 不预警 ---------- */
+      bwBlank(board); bwClearAtk();
+      for(let c=2;c<COLS;c++) bwPut(board, 39, c, "J", 830000 + c);
+      bwPut(board, 0, 9, "J", 839999);              // 顶部缓冲行有方块：若抬升会被顶出
+      bwSetQueues(["O","J","L","S","Z"], ["I","L","T","S","Z"]);
+      cur = { type:"O", rot:0, x:0, y:BUF };
+      playerAtk = [2];
+      bwPaint();
+      const dbgClear = window.__blockWarn("player");
+      chk("FIELD_CLEAR_NO_WARN", !bwRedShadow(el("board")) && dbgClear && dbgClear.fieldRisk &&
+        dbgClear.fieldRisk.topout === false && dbgClear.fieldRisk.lines === 1 && dbgClear.fieldRisk.G === 0,
+        "lines=" + (dbgClear && dbgClear.fieldRisk ? dbgClear.fieldRisk.lines : "?") +
+        " G=" + (dbgClear && dbgClear.fieldRisk ? dbgClear.fieldRisk.G : "?"));
+
+      /* ---------- 14) 同一盘面不消行 + G=2 抬升顶出 → 预警（对照组） ---------- */
+      bwBlank(board); bwClearAtk();
+      for(let c=2;c<COLS-1;c++) bwPut(board, 39, c, "J", 831000 + c);   // col9 留空 → 不满行
+      bwPut(board, 0, 9, "J", 839998);
+      cur = { type:"O", rot:0, x:0, y:BUF };
+      playerAtk = [2];
+      bwPaint();
+      const dbgNoClear = window.__blockWarn("player");
+      chk("FIELD_NO_CLEAR_LIFT_WARN", bwRedShadow(el("board")) && dbgNoClear && dbgNoClear.fieldRisk &&
+        dbgNoClear.fieldRisk.topout === true && dbgNoClear.fieldRisk.lines === 0 && dbgNoClear.fieldRisk.G === 2,
+        "lines=" + (dbgNoClear && dbgNoClear.fieldRisk ? dbgNoClear.fieldRisk.lines : "?") +
+        " G=" + (dbgNoClear && dbgNoClear.fieldRisk ? dbgNoClear.fieldRisk.G : "?"));
+
+      /* ---------- 15) 三样同屏（预测 ❌ + HOLD 红影 + 抬升顶出场地红框）+ 真实复选框 ---------- */
+      bwBlank(board); bwClearAtk();
+      // 高堆：col0-2 高 18、col7-8 高 16、col3-6 低 4（col9 留空，避免出现满行）；
+      // 缓冲行 row0 放一块（用青色，避免红色系方块污染红色像素统计）→ 0 消行 + G=2 抬升顶出
+      for(let r=22;r<TOT;r++){ for(let c=0;c<=2;c++) bwPut(board, r, c, "J", 840000 + r * 10 + c); }
+      for(let r=24;r<TOT;r++){ for(let c=7;c<=8;c++) bwPut(board, r, c, "S", 841000 + r * 10 + c); }
+      for(let r=36;r<TOT;r++){ for(let c=3;c<=6;c++) bwPut(board, r, c, "L", 842000 + r * 10 + c); }
+      bwPut(board, 0, 9, "I", 843001);
+      bwPut(board, 20, 4, "J", 843002); bwPut(board, 19, 4, "J", 843003);   // 挡 O 的生成位（HOLD 红影）
+      bwSetQueues(["J","L","T","S","Z"], ["I","L","T","S","Z"]);
+      holdType = "O"; canHold = true; clutchPending = false;
+      cur = { type:"L", rot:0, x:0, y:BUF };
+      playerAtk = [2];
+      tune.blockWarn = true;
+      bwPaint();
+      const allJRects = bwSpawnRects("J");
+      const allX = bwSum(bwCountRedPerCell(el("board"), allJRects));
+      const allHold = bwRedShadow(holdCardL);
+      const allField = bwRedShadow(el("board"));
+      const dbgAll = window.__blockWarn("player");
+      const allXCells = dbgAll && dbgAll.x ? dbgAll.x.xCells : 0;
+      chk("ALL_THREE_SCENE", allXCells > 0 && allHold && allField,
+        "x=" + allX + " xCells=" + allXCells + " hold=" + (allHold ? 1 : 0) + " field=" + (allField ? 1 : 0) +
+        " risk=" + JSON.stringify(dbgAll && dbgAll.fieldRisk) + " spawnG=" + (dbgAll ? dbgAll.spawnG : "?") +
+        " danger=" + (dbgAll ? dbgAll.danger : "?"));
+      let cbFound = false, cbOff = false, cbOn = false, savedOffOk = false, savedOnOk = false, persistOk = false;
+      let uiDefaultChecked = false;
+      const box = el("inBlockWarn");
+      if(box){
+        cbFound = true;
+        uiDefaultChecked = box.checked === true;
+        box.checked = false; box.dispatchEvent(new Event("change"));
+        const offX = bwCanvasRed("player");
+        const offHold = bwRedShadow(holdCardL);
+        const offField = bwRedShadow(el("board"));
+        try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOffOk = !!raw && raw.blockWarn === false; }catch(e){}
+        cbOff = offX === 0 && !offHold && !offField;
+        box.checked = true; box.dispatchEvent(new Event("change"));
+        const onX = bwCanvasRed("player");
+        const onHold = bwRedShadow(holdCardL);
+        const onField = bwRedShadow(el("board"));
+        try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOnOk = !!raw && raw.blockWarn === true; }catch(e){}
+        try{ persistOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).blockWarn === true; }catch(e){}
+        cbOn = onX > 0 && onHold && onField;
+        chk("SWITCH_EVENT", cbOff && cbOn && savedOffOk && savedOnOk && persistOk,
+          "off=" + offX + " on=" + onX + " saved=" + (savedOffOk && savedOnOk ? 1 : 0) + " persist=" + (persistOk ? 1 : 0));
+        chk("UI_DEFAULT_CHECKED", uiDefaultChecked, "checked=" + (uiDefaultChecked ? 1 : 0));
+      }else{
+        chk("SWITCH_EVENT", false, "no-checkbox");
+      }
+      /* 关闭开关（直接改 tune）→ ❌ 立即消失（不依赖 DOM 事件） */
+      tune.blockWarn = false;
+      bwPaint();
+      const directOffX = bwCanvasRed("player");
+      chk("SWITCH_DIRECT_OFF", directOffX === 0 && !bwRedShadow(el("board")) && !bwRedShadow(holdCardL), "px=" + directOffX);
+      tune.blockWarn = true;
+      bwPaint();
+      chk("SWITCH_DIRECT_ON", bwCanvasRed("player") > 0, "");
+
+      /* ---------- 16) 默认值 / 旧存档缺键视为开 ---------- */
+      chk("DEFAULT_ON", DEFAULT_TUNE.blockWarn === true, "");
+      let legacyOk = false;
+      try{
+        const legacy = Object.assign({}, DEFAULT_TUNE);
+        delete legacy.blockWarn;
+        localStorage.setItem(STORE_TUNE, JSON.stringify(legacy));
+        legacyOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).blockWarn === true;
+      }catch(e){}
+      chk("LEGACY_DEFAULT_ON", legacyOk, "");
+
+      /* ---------- 17) 右场地（BOT）：生成位 ❌（spawn 窗口，标准位） ---------- */
+      bwBlank(board); bwBlank(BotField.board); bwClearAtk();
+      cur = null; BotField.cur = null;
+      holdType = null; canHold = true; BotField.hold = null; BotField.canHold = true;
+      bwSetQueues(["T","J","L","O","S"], ["T","J","L","O","S"]);
+      for(let r=30;r<TOT;r++) bwPut(BotField.board, r, 9, "J", 850000 + r);   // BOT col9 高 10
+      botAtk = [8];
+      tune.blockWarn = true;
+      bwPaint();
+      const botRects = bwSpawnRects("T");
+      const botXOn = bwSum(bwCountRedPerCell(el("botBoard"), botRects));
+      const dbgBotX = window.__blockWarn("bot");
+      botAtk = [];
+      bwPaint();
+      const botXOff = bwSum(bwCountRedPerCell(el("botBoard"), botRects));
+      chk("BOT_X_ON", botXOn > 0 && dbgBotX && dbgBotX.danger === true, "px=" + botXOn);
+      chk("BOT_X_NO_DANGER", botXOff === 0 && window.__blockWarn("bot") && window.__blockWarn("bot").danger === false, "px=" + botXOff);
+
+      /* ---------- 18) 右场地（BOT）：HOLD 红影 ---------- */
+      bwBlank(BotField.board); bwClearAtk();
+      BotField.hold = "I"; BotField.canHold = true; BotField.cur = null;
+      BotField.queue = ["O","J","L","S","Z"]; BotField.queueEnd = [false,false,false,false,true];
+      bwPut(BotField.board, 19, 3, "J", 860001); bwPut(BotField.board, 20, 3, "J", 860002); bwPut(BotField.board, 21, 3, "J", 860003);
+      bwPaint();
+      const botHoldCard = el("cvBotHold") ? el("cvBotHold").closest(".card") : null;
+      const dbgBotHold = window.__blockWarn("bot");
+      chk("BOT_HOLD_WARN", bwRedShadow(botHoldCard) && dbgBotHold && dbgBotHold.holdWarn === true, "");
+      bwBlank(BotField.board);
+      bwPaint();
+      chk("BOT_HOLD_SAFE", !bwRedShadow(botHoldCard), "");
+
+      /* ---------- 19) 右场地（BOT）：场地红影 ---------- */
+      bwBlank(BotField.board); bwClearAtk();
+      for(let r=20;r<=23;r++){ bwPut(BotField.board, r, 4, "J", 870000 + r); bwPut(BotField.board, r, 5, "J", 871000 + r); }
+      BotField.queue = ["T","J","L","O","S"]; BotField.queueEnd = [false,false,false,false,true];
+      BotField.hold = null; BotField.canHold = true;
+      BotField.cur = { type:"T", rot:0, x:0, y:BUF };
+      botAtk = [2];
+      bwPaint();
+      const dbgBotField = window.__blockWarn("bot");
+      chk("BOT_FIELD_WARN", bwRedShadow(el("botBoard")) && dbgBotField && dbgBotField.fieldRisk && dbgBotField.fieldRisk.topout === true,
+        "lines=" + (dbgBotField && dbgBotField.fieldRisk ? dbgBotField.fieldRisk.lines : "?") +
+        " G=" + (dbgBotField && dbgBotField.fieldRisk ? dbgBotField.fieldRisk.G : "?"));
+      bwBlank(BotField.board); BotField.cur = null; botAtk = [];
+      bwPaint();
+      chk("BOT_FIELD_SAFE", !bwRedShadow(el("botBoard")), "");
+
+      /* ---------- 收尾：报告 ---------- */
+      const pass = fails.length === 0;
+      const txt = "BW_MODE=PREDICTED_SPAWN_X CELL=" + cell + " DPR=" + dpr +
+        " LEFT_X_ON=" + pxXOn + " LEFT_X_SAFE=" + pxXSafe +
+        " X_UP2_Y=" + (dbgUp2 && dbgUp2.spawnSpot ? dbgUp2.spawnSpot.y : "?") +
+        " X_CLUTCH_Y=" + (dbgClutchX && dbgClutchX.spawnSpot ? dbgClutchX.spawnSpot.y : "?") +
+        " PREDICT_LIFT_Y=" + (dbgLockLift && dbgLockLift.spawnSpot ? dbgLockLift.spawnSpot.y : "?") +
+        " PREDICT_LIFT_X=" + (xLockLift ? (xLockLift.xCells + "/" + xLockLift.xUnique) : "?") +
+        " PREDICT_CLEAR=" + (dbgClearLift && dbgClearLift.predict ? (dbgClearLift.predict.cleared + "/lift" + dbgClearLift.predict.liftedG) : "?") +
+        " SPAWN_WINDOW_Y=" + (dbgWin && dbgWin.spawnSpot ? dbgWin.spawnSpot.y : "?") +
+        " TOPOUT_X=" + (xTop ? (xTop.xCells + "/" + xTop.xUnique + "/drop" + xTop.xDropped) : "?") +
+        " TOP_OVERLAY_H=" + topOverlayH +
+        " HOLD_ON=" + (holdOnFlag ? 1 : 0) + " FIELD_ON=" + (fieldOnFlag ? 1 : 0) +
+        " ALL_X=" + allX + " ALL_HOLD=" + (allHold ? 1 : 0) + " ALL_FIELD=" + (allField ? 1 : 0) +
+        " BOT_X_ON=" + botXOn + " BOT_X_SAFE=" + botXOff +
+        " CHECKS=" + rows.length + " FAILED=" + fails.length +
+        (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
+        " RESULT=" + (pass ? "PASS" : "FAIL");
+      const d = bwReport(txt);
+      try{ d.setAttribute("data-debug", JSON.stringify({
+        leftX: { on: pxXOn, safe: pxXSafe, cells: perCellOn },
+        predict: {
+          liftSpotY: (dbgLockLift && dbgLockLift.spawnSpot) ? dbgLockLift.spawnSpot.y : null,
+          liftX: xLockLift ? { cells: xLockLift.xCells, unique: xLockLift.xUnique, keys: xLockLift.xKeys, dropped: xLockLift.xDropped } : null,
+          clearX: dbgClearLift && dbgClearLift.predict ? { cleared: dbgClearLift.predict.cleared, liftedG: dbgClearLift.predict.liftedG, clutchAfter: dbgClearLift.predict.clutchAfter } : null,
+          windowSpotY: (dbgWin && dbgWin.spawnSpot) ? dbgWin.spawnSpot.y : null,
+          windowLiftedG: (dbgWin && dbgWin.predict) ? dbgWin.predict.liftedG : null,
+          topoutX: xTop ? { cells: xTop.xCells, unique: xTop.xUnique, dropped: xTop.xDropped, clamped: xTop.xClamped, keys: xTop.xKeys, dups: xTop.xDups } : null
+        },
+        spawnFollow: {
+          up2Y: (dbgUp2 && dbgUp2.spawnSpot) ? dbgUp2.spawnSpot.y : null,
+          clutchY: (dbgClutchX && dbgClutchX.spawnSpot) ? dbgClutchX.spawnSpot.y : null,
+          topout: !!(dbgTopOut && dbgTopOut.spawnSpot && dbgTopOut.spawnSpot.topout),
+          overflowOffOverlay: offTopPx
+        },
+        hold: { on: !!allHold, clutchOff: true, canHoldOff: true },
+        field: { on: !!allField, clearNoWarn: true },
+        bot: { xOn: botXOn, xSafe: botXOff, hold: true, field: true },
+        cell: cell, dpr: dpr, checks: rows.map(function(s){ return s; })
+      })); }catch(e){}
+      try{ console.log("BLOCKWARN_TEST", txt); }catch(e){}
+    }finally{
+      restore();
+    }
+  }
+
+  /* ---------- #blockwarnshot=on|off ---------- */
+  /* 高危演示盘面：当前块 T 硬降 0 消行 + 待受 G=2 抬升后，下一块 T 的 spawn 被顶到 BUF-2；
+     生成位 ❌ 的 4 格都在可见区上方 → 全部画在顶部 overlay 上（无重复）；
+     HOLD 里的 I 在当前盘面放不下 → HOLD 卡片红色外发光。
+     截图的垃圾行虚线临时关闭，避免红色警示虚线混淆（虚线另有截图/自检）。 */
+  function bwFillShotBoard(bd, base){
+    bwBlank(bd);
+    // 抬升 2 行后挡 T 的 spawn（y=20/19 被挡，y=18 可放）
+    for(let r=22;r<=23;r++){ for(let c=3;c<=5;c++) bwPut(bd, r, c, "J", base + r * 10 + c); }
+    // 挡 I 的生成位（I 的三档标准生成位各堵 1 格）→ HOLD 红影
+    bwPut(bd, 19, 6, "J", base + 919001);
+    bwPut(bd, 20, 6, "J", base + 920001);
+    bwPut(bd, 21, 6, "J", base + 921001);
+    // 其他列堆一点方块，让场地面貌正常 + danger 成立
+    for(let r=30;r<TOT;r++){
+      for(let c=0;c<3;c++) bwPut(bd, r, c, "J", base + r * 10 + c);
+      for(let c=7;c<10;c++) bwPut(bd, r, c, "S", base + r * 10 + c);
+    }
+  }
+  function runBlockWarnShot(mode){
+    bwEnterVersus();
+    tune.garbagePreview = false;          // 截图只看预测 ❌ + 红色预警
+    tune.blockWarn = mode !== "off";
+    bwBlank(board); bwBlank(BotField.board); bwClearAtk();
+    bwFillShotBoard(board, 910000);
+    bwFillShotBoard(BotField.board, 920000);
+    bwSetQueues(["T","J","L","O","S"], ["T","J","L","O","S"]);
+    holdType = "I"; canHold = true; BotField.hold = "I"; BotField.canHold = true;
+    cur = { type:"T", rot:0, x:0, y:BUF };
+    BotField.cur = { type:"T", rot:0, x:0, y:BUF };
+    playerAtk = [2]; botAtk = [2];
+    playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
+    clutchPending = false;
+    bwPaint();
+    try{ updateHud(); }catch(e){}
+    try{ document.title = "BLOCKWARN_SHOT=" + mode; }catch(e){}
+  }
+})();
+/* ==========================================================================
+   SECTION: 单人反噬练习的测试 / 截图钩子
+   只有网址 hash 带对应参数时才执行，正常页面完全不跑（不产生任何额外绘制 / 定时器）：
+     #bfevalautotest=1   自动验证（结果写进 document.title 与隐藏 div#bfevalautotest，RESULT=PASS/FAIL）：
+                          · 模式切换：pickMode("backfire") 后 soloBackfireMode() 为真、body.solo-bf、
+                            BOT 场地隐藏、tickBot 不推进 BOT、HUD 模式 = 反噬练习；
+                          · 攻击 / 抬升：消行攻击进 backfirePending（0 消行不产生攻击）；
+                            spawn 前按 cap 抬升（5 行 → 高 5；高 10 + pending 8 + cap14 → 高 14；
+                            已达 cap 不再抬 / 不降低地形）；设置里的 bfCap 生效；
+                          · 指标跟踪：构造已知盘面逐块喂 tracker，断言洞数 / 最高垃圾洞位置与
+                            role episode 持续块数（跨 3 块 = 3）、抬升后洞身份延续、自造洞
+                            lineage 继承与手算一致（±0）；垃圾缺口 dig 比例；
+                          · 评估卡：真实 topout → 卡片出现、关键文本 / 评级在 S/A/B/C、导出 JSON
+                            返回合法对象；关闭 / 再来一局按钮行为；窄屏不横向溢出（允许纵向滚动）。
+     #bfevalshot=running|eval  截图用（切反噬练习、关开局遮罩、冻结游戏逻辑，不写存档）：
+                          running = 进行中：堆 + 待抬垃圾 + 攻击条上的反噬行；
+                          eval    = 伪造一局 summary → 评估卡（洞指标对比 / 评级）。
+   ========================================================================== */
+(function bfSoloTestHooks(){
+  let hash = "";
+  try{ hash = String(location.hash || ""); }catch(e){ return; }
+  if(!hash) return;
+  const autoM = /(?:^|[#&])bfevalautotest=([^&]*)/.exec(hash);
+  const shotM = /(?:^|[#&])bfevalshot=(running|nuke-running|eval|nuke-eval)(?:&|$)/.exec(hash);
+  const auto = !!(autoM && autoM[1] === "1");
+  if(!auto && !shotM) return;
+  setTimeout(function(){
+    try{
+      if(auto) runBfAutoTest();
+      else runBfShot(shotM[1]);
+    }catch(e){
+      const msg = String((e && e.message) || e);
+      try{ document.title = "BFEVAL_TEST_ERROR=" + msg; }catch(_){}
+      try{ bfReport("BFEVAL TEST_ERROR=" + msg + " RESULT=FAIL"); }catch(_){}
+    }
+  }, 260);
+
+  function bfReport(text){
+    try{ document.title = text; }catch(e){}
+    let d = document.getElementById("bfevalautotest");
+    if(!d){ d = document.createElement("div"); d.id = "bfevalautotest"; d.style.display = "none"; document.body.appendChild(d); }
+    d.textContent = text;
+    return d;
+  }
+  function bfHideOverlay(){ const ov = el("overlay"); if(ov) ov.classList.add("hide"); }
+  function bfBlank(bd){
+    if(!bd) return;
+    for(let r=0;r<TOT;r++){ const row = bd[r]; if(!row) continue; for(let c=0;c<COLS;c++) row[c] = 0; }
+  }
+  function bfPut(bd, r, c, t, id){ if(bd && bd[r] && c >= 0 && c < COLS) bd[r][c] = { t: t || "J", id: id || 1 }; }
+  function bfRow(bd, r, txt, t, base){
+    for(let c=0;c<txt.length && c<COLS;c++){ if(txt[c] !== ".") bfPut(bd, r, c, txt[c] === "G" ? "G" : (t || "J"), (base || 900000) + r * 10 + c); }
+  }
+  function bfPaint(){ try{ draw(); drawMini(true); updateHud(); }catch(e){} }
+
+  /* ---------- #bfevalautotest=1 ---------- */
+  function runBfAutoTest(){
+    const rawTuneBefore = (function(){ try{ return localStorage.getItem(STORE_TUNE); }catch(e){ return null; } })();
+    const overlayWasHidden = el("overlay") ? el("overlay").classList.contains("hide") : true;
+    const cardWasHidden = el("bfEval") ? el("bfEval").classList.contains("hide") : true;
+    const snap = {
+      mode: tune.mode, bfCap: tune.bfCap, sound: tune.sound,
+      running: running, paused: paused, over: over,
+      board: board.map(function(r){ return r.slice(); }), cur: cur,
+      pieces: pieces, playMs: playMs, score: score, lines: lines, level: level,
+      bfp: backfirePending, pg: playerGarbagePending, bg: botGarbagePending,
+      pa: playerAtk.slice(), ba: botAtk.slice(),
+      queue: queue.slice(), queueEnd: queueEnd.slice(), holdType: holdType, canHold: canHold,
+      bfRun: bfRun, bfEv: bfEv, bfLast: bfLastEval
+    };
+    const rows = [], fails = [];
+    const chk = function(name, ok, detail){
+      rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
+      if(!ok) fails.push(name);
+    };
+    const restore = function(){
+      try{
+        if(rawTuneBefore === null) localStorage.removeItem(STORE_TUNE);
+        else localStorage.setItem(STORE_TUNE, rawTuneBefore);
+      }catch(e){}
+      tune.mode = snap.mode; tune.bfCap = snap.bfCap; tune.sound = snap.sound;
+      running = snap.running; paused = snap.paused; over = snap.over;
+      board = snap.board; cur = snap.cur;
+      pieces = snap.pieces; playMs = snap.playMs; score = snap.score; lines = snap.lines; level = snap.level;
+      backfirePending = snap.bfp; playerGarbagePending = snap.pg; botGarbagePending = snap.bg;
+      playerAtk = snap.pa; botAtk = snap.ba;
+      queue = snap.queue; queueEnd = snap.queueEnd; holdType = snap.holdType; canHold = snap.canHold;
+      bfRun = snap.bfRun; bfEv = snap.bfEv; bfLastEval = snap.bfLast;
+      try{ bfEvalHide(); }catch(e){}
+      try{ refreshModeButtons(); layout(); bfPaint(); }catch(e){}
+      try{
+        const ov = el("overlay");
+        if(ov){ if(overlayWasHidden) ov.classList.add("hide"); else { ov.classList.remove("hide"); alignOverlayToField(); } }
+      }catch(e){}
+      try{ if(!cardWasHidden && bfLastEval) bfEvalShow(bfLastEval); }catch(e){}
+    };
+    try{
+      /* ---------- 1) 模式切换 ---------- */
+      pickMode("backfire");
+      tune.sound = false;
+      chk("SOLO_MODE", soloBackfireMode());
+      chk("BODY_CLASS", document.body.classList.contains("solo-bf"));
+      const botWrapEl = el("botWrap");
+      chk("BOT_FIELD_HIDDEN", !botWrapEl || getComputedStyle(botWrapEl).display === "none");
+      const bp0 = BotField.pieces | 0;
+      running = true; paused = false; over = false;
+      tickBot(16); tickBot(16);
+      chk("BOT_NOT_TICKED", (BotField.pieces | 0) === bp0);
+      updateHud();
+      chk("HUD_MODE", el("sMode") && el("sMode").textContent === "反噬练习", el("sMode") ? el("sMode").textContent : "?");
+      chk("CAP_DEFAULT", bfCapLimit() === 14, "cap=" + bfCapLimit());
+
+      /* ---------- 2) 攻击先压进 playerAtk 待受攻击条（4 消 = 4 行攻击；0 消行吃最老一波） ---------- */
+      bfRunReset(); bfEv = bfEvBlank();
+      pieces = 0; lines = 0; level = 1; score = 0;
+      playerAtk = []; playerGarbagePending = 0; backfirePending = 0;
+      bfBlank(board); bfPut(board, 38, 0, "J", 700001);   // 非空盘面（不在满行里）：避免 Perfect Clear 附 +5
+      cur = null;
+      applyScore(4, { spin: false, mini: false }, [39]);
+      chk("ATK_TO_PENDING", atkTotal(playerAtk) === 4 && backfirePending === 0, "queue=" + atkTotal(playerAtk));
+      chk("ATK_STAT", bfRun && bfRun.atkOut === 4, "atkOut=" + (bfRun ? bfRun.atkOut : "?"));
+      chk("QUAD_STAT", bfRun && bfRun.quads === 1);
+      /* 正常对局规则：0 消行锁定 → 吃下最老一波，进入 playerGarbagePending（下一块 spawn 抬起） */
+      applyScore(0, { spin: false, mini: false }, []);
+      chk("NO_CLEAR_EATS_OLDEST", atkTotal(playerAtk) === 0 && playerGarbagePending === 4,
+        "queue=" + atkTotal(playerAtk) + " pg=" + playerGarbagePending);
+      chk("NO_CLEAR_NO_NEW_ATK", bfRun && bfRun.atkOut === 4, "atkOut=" + (bfRun ? bfRun.atkOut : "?"));
+      /* 攻击表本身：单行 0 / 双行 1 / 四行 4（与对战一致） */
+      chk("ATK_TABLE", attackLines(1, null, false, false, 0) === 0 && attackLines(2, null, false, false, 0) === 1 &&
+        attackLines(4, null, false, false, 0) === 4);
+
+      /* ---------- 3) spawn 前按 cap 抬起 playerGarbagePending ---------- */
+      bfRunReset(); bfEv = bfEvBlank();
+      pieces = 0; over = false; running = true; paused = false; cur = null;
+      playerAtk = []; playerGarbagePending = 0; backfirePending = 0;
+      bfBlank(board);
+      tune.bfCap = 14;   // 本节只测 pending 抬升
+      playerGarbagePending = 5;
+      spawn("T", false);
+      chk("RAISE_5", stackHeight(board) === 5, "h=" + stackHeight(board));
+      chk("RAISE_CONSUMED", playerGarbagePending === 0, "pg=" + playerGarbagePending);
+      chk("RAISE_EVENT", bfEv.events.some(function(e){ return e.type === "raise" && e.g === 5; }));
+      chk("RAISE_GAP_EVENT", bfEv.events.some(function(e){ return e.type === "raise" && e.hole >= 0; }));
+      /* 高 10 + pending 8 + cap 14 → 只抬 4 行到 14，剩余 4 行保留（正常对局队列语义） */
+      bfBlank(board);
+      for(let r=30;r<TOT;r++) for(let c=0;c<COLS;c++) bfPut(board, r, c, "J", 710000 + r * 10 + c);
+      playerGarbagePending = 8;
+      spawn("T", false);
+      chk("CAP_CLAMP_14", stackHeight(board) === 14, "h=" + stackHeight(board));
+      chk("CAP_REMAIN", playerGarbagePending === 4, "pg=" + playerGarbagePending);
+      /* 已经到 cap：不再抬、不降低地形，pending 保留 */
+      playerGarbagePending = 5;
+      spawn("T", false);
+      chk("CAP_NO_LOWER", stackHeight(board) === 14, "h=" + stackHeight(board));
+      chk("CAP_NO_LOWER_PENDING", playerGarbagePending === 5, "pg=" + playerGarbagePending);
+      /* 设置里的 bfCap 生效（8~20 夹紧） */
+      tune.bfCap = 8; chk("CAP_SETTING_8", bfCapLimit() === 8);
+      tune.bfCap = 25; chk("CAP_SETTING_CLAMP", bfCapLimit() === 20, "cap=" + bfCapLimit());
+      tune.bfCap = 14;
+      chk("CAP_DEFAULT_BACK", bfCapLimit() === 14);
+
+      /* ---------- 3.5) Nuke：攻击「直接」进 backfirePending（不进攻击条队列） ---------- */
+      pickMode("nuke");
+      chk("NUKE_MODE", soloNukeMode() && !soloBackfireMode());
+      chk("NUKE_BODY_CLASS", document.body.classList.contains("solo-nuke") && !document.body.classList.contains("solo-bf"));
+      updateHud();
+      chk("NUKE_HUD", el("sMode") && el("sMode").textContent === "核弹练习", el("sMode") ? el("sMode").textContent : "?");
+      bfRunReset(); bfEv = bfEvBlank();
+      pieces = 0; lines = 0; level = 1; score = 0;
+      playerAtk = []; playerGarbagePending = 0; backfirePending = 0;
+      bfBlank(board); bfPut(board, 38, 0, "J", 730001); cur = null;
+      b2b = false; combo = -1; b2bChain = 0;
+      applyScore(4, { spin: false, mini: false }, [39]);
+      chk("NUKE_DIRECT_PENDING", backfirePending === 4 && atkTotal(playerAtk) === 0,
+        "bf=" + backfirePending + " queue=" + atkTotal(playerAtk));
+      /* 0 消行在 Nuke 下不会去吃攻击条（队列正常是空的；人为塞一波验证不会被吃） */
+      playerAtk = [2];
+      applyScore(0, { spin: false, mini: false }, []);
+      chk("NUKE_NO_CLEAR_EATS_QUEUE", backfirePending === 4 && atkTotal(playerAtk) === 0 && playerGarbagePending === 2,
+        "bf=" + backfirePending + " queue=" + atkTotal(playerAtk) + " pg=" + playerGarbagePending);
+      playerAtk = []; playerGarbagePending = 0;
+      /* 攻击条仍显示直接待抬的 backfirePending（CSS display:block + 画布有像素） */
+      draw();
+      let nukeBarShown = false, nukeBarPx = 0;
+      try{
+        const bar = el("atkBar");
+        nukeBarShown = !!bar && getComputedStyle(bar).display === "block";
+        if(bar && bar.width && bar.height){
+          const d = bar.getContext("2d").getImageData(0, 0, bar.width, bar.height).data;
+          for(let i=0;i<d.length;i+=4) if(d[i+3] > 40){ nukeBarPx++; }
+        }
+      }catch(e){}
+      chk("NUKE_BAR_SHOWN", nukeBarShown && nukeBarPx > 0, "px=" + nukeBarPx);
+      /* spawn 前按 cap 抬起：高 10 + 直返 8 + cap 14 → 抬 4 行，pending 清空 */
+      bfRunReset(); bfEv = bfEvBlank();
+      bfBlank(board);
+      for(let r=30;r<TOT;r++) for(let c=0;c<COLS;c++) bfPut(board, r, c, "J", 731000 + r * 10 + c);
+      backfirePending = 8; playerGarbagePending = 0; tune.bfCap = 14; cur = null;
+      spawn("T", false);
+      chk("NUKE_RAISE_CAP", stackHeight(board) === 14 && backfirePending === 0, "h=" + stackHeight(board) + " bf=" + backfirePending);
+      chk("NUKE_RAISE_EVENT", bfEv.events.some(function(e){ return e.type === "raise" && e.g === 4; }));
+      /* Nuke 评估卡：标题 + 导出 mode=nuke */
+      bfRunReset(); bfEv = bfEvBlank();
+      bfBlank(board);
+      for(let r=30;r<TOT;r++) bfRow(board, r, "JJJJJJJJJJ", "J", 832000);
+      cur = null; pieces = 0; playMs = 0; lines = 0; level = 1; score = 0;
+      over = false; running = true; paused = false;
+      for(let i=0;i<3;i++){ bfSampleBeforeLock(); pieces++; playMs += 1200; }
+      bfBlank(board);
+      for(let r=18;r<TOT;r++) bfRow(board, r, "JJJJJJJJJJ", "J", 842000);
+      pieces = 250; playMs = 300000; lines = 80; level = 5; score = 12345;
+      spawn(null, false);
+      chk("NUKE_TOPOUT_CARD", !!el("bfEval") && !el("bfEval").classList.contains("hide"));
+      chk("NUKE_CARD_TITLE", (el("bfEval") ? el("bfEval").textContent : "").indexOf("核弹练习") >= 0);
+      const nukeData = window.__bfEval && window.__bfEval.exportData ? window.__bfEval.exportData() : null;
+      chk("NUKE_EXPORT_MODE", !!(nukeData && nukeData.mode === "nuke" && nukeData.summary && nukeData.summary.grade),
+        nukeData ? nukeData.mode : "?");
+      /* 回到 Backfire：后面的洞指标 / 评估卡检查沿用反噬模式 */
+      pickMode("backfire");
+      tune.bfCap = 14;
+      chk("BACK_TO_BACKFIRE", soloBackfireMode());
+
+      /* ---------- 4) 洞跟踪：构造已知盘面（底部垃圾 + 上方方块 + 3 个洞） ---------- */
+      /* 行 34 = J 全实；行 35 = G 全实但 (35,6) 缺口；行 36/37 = G 全实但 (36,3)/(37,3) 缺口；
+         行 38/39 = G 全实。于是 3 个洞：(35,6) cover=J（自造），(36,3)/(37,3) cover=G（垃圾）。 */
+      const mkBoard = function(spec){
+        const bd = [];
+        for(let r=0;r<TOT;r++){
+          const row = new Array(COLS).fill(0);
+          const txt = spec[r] || "";
+          for(let c=0;c<txt.length && c<COLS;c++) if(txt[c] !== ".") row[c] = { t: txt[c] === "G" ? "G" : "J", id: 800000 + r * 10 + c };
+          bd.push(row);
+        }
+        return bd;
+      };
+      const specA = {};
+      specA[34] = "JJJJJJJJJJ";
+      specA[35] = "GGGGGG.GGG";   // col6 缺口
+      specA[36] = "GGG.GGGGGG";   // col3 缺口
+      specA[37] = "GGG.GGGGGG";   // col3 缺口
+      specA[38] = "GGGGGGGGGG";
+      specA[39] = "GGGGGGGGGG";
+      const boardA = mkBoard(specA);
+      const trA = bfHoleTrackerCreate();
+      const rA1 = bfTrPush(trA, boardA, { p: 1, events: [] });
+      chk("HOLE_COUNT", rA1.holes === 3, "holes=" + rA1.holes);
+      chk("TOP_G_HOLE_POS", rA1.gRow === 36 && rA1.gCol === 3, "row=" + rA1.gRow + " col=" + rA1.gCol);
+      const kindsA = trA.episodes.map(function(e){ return e.kind; }).sort().join(",");
+      chk("HOLE_KINDS", kindsA === "bot,garbage,garbage", kindsA);
+      const gapKinds = trA.episodes.filter(function(e){ return e.kind === "garbage"; }).map(function(e){ return e.row + "," + e.col; }).sort().join(" ");
+      chk("GARBAGE_HOLE_CELLS", gapKinds === "36,3 37,3", gapKinds);
+      const botCells = trA.episodes.filter(function(e){ return e.kind === "bot"; }).map(function(e){ return e.row + "," + e.col; }).join(" ");
+      chk("BOT_HOLE_CELL", botCells === "35,6", botCells);
+      /* 同一盘面连续 3 块 → 垃圾最高洞 role episode 持续 3 块 */
+      bfTrPush(trA, boardA, { p: 2, events: [{ type: "lock" }] });
+      bfTrPush(trA, boardA, { p: 3, events: [{ type: "lock" }] });
+      bfTrFinish(trA);
+      const segA = trA.topSegs[0];
+      chk("TOP_G_DURATION_3", !!(segA && segA.duration === 3), segA ? "dur=" + segA.duration : "no-seg");
+      chk("TOP_G_SEG_CENSORED", !!(segA && segA.reason === "alive_censored"), segA ? segA.reason : "?");
+      chk("TOP_G_COMPLETED_0", trA.topSegs.filter(function(s){ return s.reason !== "alive_censored"; }).length === 0);
+
+      /* 抬升后洞身份延续：盘面整体上移 2 行 + 底部 2 行垃圾，垃圾最高洞还是同一个洞 */
+      const specB = {};
+      for(const rk in specA) specB[Number(rk) - 2] = specA[rk];
+      specB[38] = "GGGGGGGGGG"; specB[39] = "GGGGGGGGGG";
+      const boardB = mkBoard(specB);
+      const trB = bfHoleTrackerCreate();
+      bfTrPush(trB, boardA, { p: 1, events: [] });
+      bfTrPush(trB, boardB, { p: 2, events: [{ type: "raise", g: 2, hole: 9 }] });
+      chk("RAISE_IDENTITY", !!(trB.pieceTop[1] && trB.pieceTop[0].gUid === trB.pieceTop[1].gUid),
+        "uid1=" + trB.pieceTop[0].gUid + " uid2=" + trB.pieceTop[1].gUid);
+      chk("RAISE_TO_G_ROW", trB.pieceTop[1] && trB.pieceTop[1].gRow === 34 && trB.pieceTop[1].gCol === 3,
+        trB.pieceTop[1] ? (trB.pieceTop[1].gRow + "," + trB.pieceTop[1].gCol) : "?");
+      chk("RAISE_HOLE_COUNT", trB.pieceTop[1] && trB.pieceTop[1].holes === trB.pieceTop[0].holes,
+        (trB.pieceTop[1] ? trB.pieceTop[1].holes : "?") + "/" + trB.pieceTop[0].holes);
+
+      /* 自造洞 lineage：p1 洞 A 出生；p2 A 被填 + 新洞 B 出生（继承 A 的起点）；p3 B 被填 → duration=2。
+         （列 5 / 7 的 29~39 行除洞格外都填实，避免「实心格下方所有空格都算洞」的干扰） */
+      const mkL = function(fill5, fill7){
+        const bd = mkBoard({});
+        for(let r=29;r<TOT;r++){ if(fill5(r)) bfPut(bd, r, 5, "J", 810500 + r); if(fill7(r)) bfPut(bd, r, 7, "J", 811500 + r); }
+        return bd;
+      };
+      /* p1: 列 5 的 (30,5) 空 = 洞；其它全实 */
+      const L1 = mkL(function(r){ return r !== 30; }, function(){ return true; });
+      /* p2: 列 5 全实（旧洞死）+ 列 7 的 (30,7) 空 = 新洞 */
+      const L2 = mkL(function(){ return true; }, function(r){ return r !== 30; });
+      /* p3: 两列全实（新洞死） */
+      const L3 = mkL(function(){ return true; }, function(){ return true; });
+      const trL = bfHoleTrackerCreate();
+      bfTrPush(trL, L1, { p: 1, events: [] });
+      bfTrPush(trL, L2, { p: 2, events: [{ type: "lock" }] });
+      bfTrPush(trL, L3, { p: 3, events: [{ type: "lock" }] });
+      bfTrFinish(trL);
+      const uidsP1 = trL.episodes.filter(function(e){ return e.bornP === 1; }).length;
+      const uidsP2 = trL.episodes.filter(function(e){ return e.bornP === 2; }).length;
+      chk("LINEAGE_BOTH_HOLES", uidsP1 === 1 && uidsP2 === 1, "p1=" + uidsP1 + " p2=" + uidsP2);
+      chk("LINEAGE_INHERIT_1", trL.botInherit === 1, "inherit=" + trL.botInherit);
+      const linEnded = trL.botLineages.filter(function(l){ return !l.alive; });
+      chk("LINEAGE_ONE_ENDED", linEnded.length === 1, "ended=" + linEnded.length);
+      chk("LINEAGE_DURATION_2", linEnded.length === 1 && linEnded[0].duration === 2,
+        linEnded.length ? "dur=" + linEnded[0].duration : "?");
+      chk("LINEAGE_HOPS_2", linEnded.length === 1 && linEnded[0].hops === 2,
+        linEnded.length ? "hops=" + linEnded[0].hops : "?");
+
+      /* 垃圾缺口 dig 比例：抬升 2 行登记 2 个缺口，之后填掉 1 个 → 50% */
+      const trG = bfHoleTrackerCreate();
+      const g0 = mkBoard({});
+      const g1 = mkBoard({ 38: "GGGGGG.GGG", 39: "GGGGGG.GGG" });   // 同一缺口列（col6）的两行垃圾
+      bfTrPush(trG, g0, { p: 1, events: [] });
+      bfTrPush(trG, g1, { p: 2, events: [{ type: "raise", g: 2, hole: 6 }] });
+      bfPut(g1, 38, 6, "J", 820001);   // 补掉上方那一格的缺口
+      bfTrPush(trG, g1, { p: 3, events: [{ type: "lock" }] });
+      bfTrFinish(trG);
+      chk("GAP_INSERTED", trG.gapIns === 2, "ins=" + trG.gapIns);
+      chk("GAP_DUG_1", trG.gapDug === 1, "dug=" + trG.gapDug);
+      /* 旧口径只数“方块直接填缺口”；整行垃圾被消掉不算挖 → 新口径补上 cleared */
+      const trC = bfHoleTrackerCreate();
+      bfTrPush(trC, mkBoard({}), { p: 1, events: [] });
+      bfTrPush(trC, mkBoard({ 38: "GGGGGG.GGG", 39: "GGGGGG.GGG" }), { p: 2, events: [{ type: "raise", g: 2, hole: 6 }] });
+      bfTrPush(trC, mkBoard({}), { p: 3, events: [{ type: "clear", rows: [38, 39] }] });
+      bfTrFinish(trC);
+      chk("GAP_CLEARED_2", trC.gapCleared === 2 && trC.gapDug === 0, "cleared=" + trC.gapCleared + " dug=" + trC.gapDug);
+      chk("GAP_TOTAL_RATIO", trC.gapIns === 2 && (trC.gapDug + trC.gapCleared) === 2, "ins=" + trC.gapIns);
+
+      /* ---------- 5) 评估卡（真实 topout → finish()） ---------- */
+      bfRunReset(); bfEv = bfEvBlank();
+      bfBlank(board);
+      for(let r=30;r<TOT;r++) bfRow(board, r, "JJJJJJJJJJ", "J", 830000);
+      cur = null; pieces = 0; playMs = 0; lines = 0; level = 1; score = 0;
+      over = false; running = true; paused = false;
+      for(let i=0;i<3;i++){ bfSampleBeforeLock(); pieces++; playMs += 1200; }
+      /* 构造接近满的盘面：下一块没有任何生成位 → 顶出（真 topout 路径） */
+      bfBlank(board);
+      for(let r=18;r<TOT;r++) bfRow(board, r, "JJJJJJJJJJ", "J", 840000);
+      pieces = 250; playMs = 300000; lines = 80; level = 5; score = 12345;
+      spawn(null, false);
+      chk("TOPOUT_OVER", over === true);
+      const card = el("bfEval");
+      chk("CARD_SHOWN", !!card && !card.classList.contains("hide"));
+      const cardText = card ? card.textContent : "";
+      chk("CARD_TITLE", cardText.indexOf("本局评估") >= 0);
+      chk("CARD_HOLE_METRICS", cardText.indexOf("洞 / 100 块") >= 0 && cardText.indexOf("垃圾最高洞") >= 0 &&
+        cardText.indexOf("自造洞 lineage") >= 0);
+      chk("CARD_BASELINE", cardText.indexOf("AI 基线") >= 0);
+      const grade = bfLastEval && bfLastEval.rating ? bfLastEval.rating.grade : "";
+      chk("CARD_GRADE", ["S", "A", "B", "C"].indexOf(grade) >= 0, "grade=" + grade);
+      chk("CARD_TIPS", !!(bfLastEval && bfLastEval.rating.tips.length >= 1 && bfLastEval.rating.tips.length <= 2),
+        bfLastEval ? bfLastEval.rating.tips.length : "?");
+      const data = window.__bfEval && window.__bfEval.exportData ? window.__bfEval.exportData() : null;
+      let jsonOk = false;
+      try{ const txt = JSON.stringify(data); JSON.parse(txt); jsonOk = !!(data && data.summary && data.samples && data.summary.grade === grade); }catch(e){}
+      chk("EXPORT_JSON", jsonOk);
+      chk("EXPORT_SAMPLES", !!(data && Array.isArray(data.samples) && data.samples.length >= 3), data ? "n=" + data.samples.length : "?");
+      chk("EXPORT_MODE_BACKFIRE", !!(data && data.mode === "backfire"), data ? data.mode : "?");
+      /* 反噬模式下攻击越高越好（评估方向不能写反）；Nuke 仍越低越好 */
+      const atkSample = { mode: "backfire", pieces: 600, holes: { per100: 53.58 }, topGarbage: { mean: 5.7 },
+        botLineage: { mean: 3.9 }, dig: { ratio: 46.4 }, atkPer100: 65.15, quadsPer100: 5.21 };
+      const atkBfCmp = bfEvalCompare(atkSample).filter(function(x){ return x.key === "atkPer100"; })[0];
+      const atkNukeCmp = bfEvalCompare(Object.assign({}, atkSample, { mode: "nuke" })).filter(function(x){ return x.key === "atkPer100"; })[0];
+      chk("ATK_DIR_BACKFIRE_HIGHER", !!(atkBfCmp && atkBfCmp.dir === "higher" && atkBfCmp.better === true),
+        atkBfCmp ? (atkBfCmp.dir + "/" + atkBfCmp.better) : "?");
+      chk("ATK_DIR_NUKE_LOWER", !!(atkNukeCmp && atkNukeCmp.dir === "lower" && atkNukeCmp.better === false),
+        atkNukeCmp ? (atkNukeCmp.dir + "/" + atkNukeCmp.better) : "?");
+      const gradeBf = bfEvalGrade(atkSample), gradeNuke = bfEvalGrade(Object.assign({}, atkSample, { mode: "nuke" }));
+      chk("GRADE_BACKFIRE_REWARDS_ATK", gradeBf.score > gradeNuke.score, "bf=" + gradeBf.score + " nuke=" + gradeNuke.score);
+      chk("TIPS_BACKFIRE_NO_HIGH_ATK", gradeBf.tips.join("|").indexOf("攻击过高") < 0, gradeBf.tips.join("|"));
+      /* 挖除率低 / 无消行多时不能只靠高攻击顶到 S */
+      const gradeWeakDig = bfEvalGrade(Object.assign({}, atkSample, { noClear: { count: 235, pct: 59 } }));
+      chk("GRADE_CAP_LOW_DIG", gradeWeakDig.grade !== "S" && gradeWeakDig.tips.join("|").indexOf("无消行块占比过高") >= 0,
+        gradeWeakDig.grade + " tips=" + gradeWeakDig.tips.join("|"));
+      chk("CARD_ALIGN", (function(){
+        try{
+          const cr = card.getBoundingClientRect(), br = el("board").getBoundingClientRect();
+          /* 正常屏：卡与场地逐边对齐；极窄屏（场地 < 200px）：卡以场地为中心放宽，只要求顶部对齐 + 水平居中 */
+          const topOk = Math.abs(cr.top - br.top) <= 1;
+          const centered = Math.abs((cr.left + cr.width / 2) - (br.left + br.width / 2)) <= 2;
+          const exact = Math.abs(cr.left - br.left) <= 1 && Math.abs(cr.width - br.width) <= 1;
+          return topOk && (exact || (br.width < 200 && cr.width >= br.width && centered));
+        }catch(e){ return false; }
+      })());
+      /* 窄屏不横向溢出（允许纵向滚动） */
+      chk("CARD_NO_H_OVERFLOW", (function(){
+        try{
+          const r = card.getBoundingClientRect();
+          return r.left >= -1 && r.right <= window.innerWidth + 1 && card.scrollWidth <= card.clientWidth + 2;
+        }catch(e){ return false; }
+      })(), (function(){ try{ return Math.round(card.getBoundingClientRect().right) + "/" + window.innerWidth + " sw=" + card.scrollWidth + "/" + card.clientWidth; }catch(e){ return "?"; } })());
+
+      /* ---------- 6) 关闭 / 再来一局按钮 ---------- */
+      const closeBtn = el("bfEvalClose"), againBtn = el("bfEvalAgain");
+      if(closeBtn){ closeBtn.click(); }
+      chk("CLOSE_HIDES_CARD", card.classList.contains("hide"));
+      const ovAfterClose = el("overlay");
+      chk("CLOSE_BACK_TO_OVERLAY", !!(ovAfterClose && !ovAfterClose.classList.contains("hide")));
+      /* 再来一局：用 stub 替换 start，只验证接线（不真的开一局） */
+      const origStart = start;
+      let started = 0;
+      start = function(){ started++; };
+      try{
+        bfEvalShow(bfLastEval);
+        if(againBtn) againBtn.click();
+      }finally{ start = origStart; }
+      chk("AGAIN_HIDES_CARD", card.classList.contains("hide"));
+      chk("AGAIN_CALLS_START", started === 1, "started=" + started);
+
+      /* ---------- 7) 其他模式不显示评估卡 ---------- */
+      pickMode("marathon");
+      chk("NO_CARD_MARATHON", !!(card && card.classList.contains("hide")));
+      chk("BODY_CLASS_OFF", !document.body.classList.contains("solo-bf"));
+
+      /* ---------- 8) 「结算本局」按钮：无需堆到顶即可出评估卡 ---------- */
+      pickMode("backfire"); running = true; paused = false; over = false;
+      bfRunReset(); pieces = 260; lines = 120; playMs = 160000; score = 4000; level = 3;
+      updateHud();
+      const settleBtn = el("btnSettle");
+      const settleShown = !!settleBtn && settleBtn.style.display !== "none";
+      if(settleBtn) settleBtn.click();
+      chk("SETTLE_BTN_SHOWN", settleShown);
+      chk("SETTLE_FINISHES_RUN", over === true && running === false);
+      chk("SETTLE_SHOWS_CARD", !!(el("bfEval") && !el("bfEval").classList.contains("hide")));
+      chk("SETTLE_EVAL_SUMMARY", !!(bfLastEval && bfLastEval.pieces === 260));
+      pickMode("nuke"); running = true; paused = false; over = false; bfRunReset(); updateHud();
+      const settleNukeShown = !!el("btnSettle") && el("btnSettle").style.display !== "none";
+      chk("SETTLE_BTN_NUKE", settleNukeShown);
+      pickMode("marathon"); running = true; over = false; updateHud();
+      const settleMarathonHidden = !!el("btnSettle") && el("btnSettle").style.display === "none";
+      chk("SETTLE_BTN_HIDDEN_MARATHON", settleMarathonHidden);
+      try{ bfEvalHide(); }catch(e){}
+      try{ pickMode("backfire"); running = true; paused = false; over = false; }catch(e){}
+
+      /* ---------- 9) 训练压力总开关：默认关；开启后开局 2 波待受；放置后垃圾 <4 补 4 行攻击 ---------- */
+      chk("TRAIN_DEFAULTS", tune.bfStartWaves === 2 && tune.bfTrainingPressure === false,
+        "waves=" + tune.bfStartWaves + " on=" + tune.bfTrainingPressure);
+      pickMode("backfire"); tune.bfStartWaves = 2; tune.bfTrainingPressure = false; tune.bfCap = 14;
+      over = false; running = true; paused = false; reset();
+      chk("TRAIN_OFF_NO_PRESSURE", atkTotal(playerAtk) === 0 && stackHeight(board) === 0 && bfGarbageRowsOnBoard() === 0,
+        "queue=" + atkTotal(playerAtk) + " h=" + stackHeight(board));
+      tune.bfTrainingPressure = true; over = false; running = true; paused = false; reset();
+      chk("START_WAVES_8", atkTotal(playerAtk) === 8 && !!(bfRun && bfRun.startWaves === 2),
+        "queue=" + atkTotal(playerAtk) + " waves=" + (bfRun ? bfRun.startWaves : "?"));
+      chk("OPEN_NO_GARBAGE", stackHeight(board) === 0 && bfGarbageRowsOnBoard() === 0,
+        "h=" + stackHeight(board) + " G=" + bfGarbageRowsOnBoard());
+      const sampleP = bfSampleBeforeLock();
+      chk("SAMPLE_PRESSURE", !!(sampleP && sampleP.pressure === 1));
+      /* 放置后：场上垃圾行 0 < 4 → 补一波 4 行攻击（进攻击条，不算玩家攻击统计） */
+      tune.bfStartWaves = 0; bfRunReset(); running = true; over = false;
+      playerAtk = []; playerGarbagePending = 0; backfirePending = 0; bfBlank(board);
+      bfRun.pendingWaveCheck = true;
+      const lockWave = bfSoloMaybeAfterLockWave();
+      chk("AFTER_LOCK_WAVE_4", lockWave === 4 && atkTotal(playerAtk) === 4 && bfRun.afterLockWaves === 1 &&
+        bfRun.atkOut === 0, "w=" + lockWave + " q=" + atkTotal(playerAtk));
+      /* 场上已有 4 行垃圾 → 不再补 */
+      playerAtk = []; bfBlank(board);
+      for(let r=36;r<TOT;r++) bfRow(board, r, "GGGGGGGGGG", "G", 861000 + r);
+      bfRun.pendingWaveCheck = true;
+      const noWave = bfSoloMaybeAfterLockWave();
+      chk("AFTER_LOCK_SKIP_4G", noWave === 0 && atkTotal(playerAtk) === 0, "w=" + noWave + " G=" + bfGarbageRowsOnBoard());
+      /* 没有 lock 标记 → 不补 */
+      bfBlank(board); bfRun.pendingWaveCheck = false;
+      chk("AFTER_LOCK_NO_FLAG", bfSoloMaybeAfterLockWave() === 0);
+      const sampleE = bfSampleBeforeLock();
+      chk("SAMPLE_EMPTY", !!(sampleE && sampleE.pressure === 0));
+      tune.bfStartWaves = 2; tune.bfTrainingPressure = false;
+      /* 报告 */
+      const pass = fails.length === 0;
+      const txt = "BF_MODE=SOLO_BACKFIRE+SOLO_NUKE CAP=" + bfCapLimit() +
+        " CHECKS=" + rows.length + " FAILED=" + fails.length +
+        (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
+        " RESULT=" + (pass ? "PASS" : "FAIL");
+      bfReport(txt);
+      try{
+        const d = document.getElementById("bfevalautotest");
+        if(d) d.setAttribute("data-debug", JSON.stringify({ checks: rows }));
+      }catch(e){}
+      try{ console.log("BFEVAL_TEST", txt); }catch(e){}
+    } finally {
+      restore();
+    }
+  }
+
+  /* ---------- #bfevalshot=running|eval ---------- */
+  function runBfShot(mode){
+    pickMode(mode.indexOf("nuke") === 0 ? "nuke" : "backfire");
+    tune.sound = false;
+    running = false; paused = false; over = false;
+    bfRunReset();
+    bfEvalHide();
+    bfHideOverlay();
+    bfBlank(board); bfBlank(BotField.board);
+    /* 堆一座带垃圾行的场地（视觉上像真在练反噬） */
+    for(let r=32;r<TOT;r++){ bfRow(board, r, "JJJJJJJJJJ", "J", 850000); }
+    bfRow(board, 38, "GGGGGG.GGG", "G", 851000);
+    bfRow(board, 39, "GGGGGG.GGG", "G", 851100);
+    for(let r=30;r<=31;r++){ bfRow(board, r, "JJJJJJJ...", "J", 852000); }
+    /* 顶部再放几个方块 + 一个洞（展示洞指标是实时采样的） */
+    bfPut(board, 29, 0, "J", 853001); bfPut(board, 28, 0, "J", 853002);
+    bfPut(board, 28, 1, "J", 853003); bfPut(board, 29, 2, "J", 853004);
+    if(mode === "running" || mode === "nuke-running"){
+      running = true; paused = false; over = false;
+      cur = { type: "T", rot: 0, x: 4, y: BUF - 1, uid: 999001 };
+      if(mode === "nuke-running"){ backfirePending = 6; playerGarbagePending = 0; playerAtk = []; }
+      else { backfirePending = 0; playerGarbagePending = 0; playerAtk = [6]; }
+      botAtk = [];
+      pieces = 137; lines = 41; score = 8642; level = 5; playMs = 96000;
+      tune.bfCap = 14;
+      layout(); bfPaint(); try{ updateHud(); }catch(e){}
+    } else {
+      cur = null; backfirePending = 0; playerAtk = []; botAtk = [];
+      pieces = 412; lines = 96; score = 23180; level = 8; playMs = 331000;
+      layout(); bfPaint();
+      /* 假数据取用户 2026-11-30 13:29 的 Backfire 实际导出（398 块、59% 无消行、挖除率 43.8%）：
+         用于检查“高攻击但挖不动”时评估卡是否会给 A 而不是 S。 */
+      const fake = {
+        pieces: 568, durationMs: 587630, pps: 0.967,
+        lines: 427, linesPerPiece: 0.752, noClear: { count: 290, pct: 51.1 },
+        atkOut: 387, atkPerPiece: 0.681, atkPer100: 68.13,
+        quads: 40, quadsPer100: 7.04,
+        maxH: 16, cap: 14,
+        garbageRowsAdded: 223, raises: 85, raisedRows: 223,
+        dig: { inserted: 223, dug: 88, cleared: 100, evicted: 0, ratio: 39.5, totalRatio: 84.3 },
+        holes: { current: 0, avgPerSample: 4.15, episodes: 303, per100: 53.35, botEpisodes: 137 },
+        topGarbage: { mean: 5.67, p50: 5, p90: 10, max: 19, completed: 61, total: 61, censored: 0 },
+        botLineage: { mean: 0.05, p50: 2, p90: 7, max: 14, ended: 129, total: 129, inherited: 8 },
+        baseline: BF_BASE, samples: []
+      };
+      fake.mode = mode.indexOf("nuke") === 0 ? "nuke" : "backfire";
+      fake.rating = bfEvalGrade(fake);
+      fake.compare = bfEvalCompare(fake);
+      fake.diffText = bfEvalDiffText(fake.compare);
+      bfEvalShow(fake);
+    }
+    try{ document.title = "BFEVAL_SHOT=" + mode; }catch(e){}
+  }
+})();
+
+/* ==========================================================================
+   SECTION: 实验室页 Nuke / Backfire 测试项自检（#labnukeautotest=1）
+   只有 URL hash 含 labnukeautotest=1 时执行（玩家页没有 labNuke/labBackfire，直接跳过）：
+     · #labBackfire / #labNuke 存在，且两者互斥（勾一个自动取消另一个）；
+     · window.__backfire / window.__nuke 状态与复选框一致；
+     · 引擎左侧（AI-A）攻击结算：__nuke → backfirePending 直返、playerAtk 保持空；
+       __backfire → 攻击进 playerAtk（先抵消、剩余压回）、0 消行吃最老一波到 playerGarbagePending；
+       两者都不 → 原 versus 逻辑（攻击发给 botAtk）；
+     · 规划器 state.backfire 字段在 Nuke 下也为 true。
+   结果写进 document.title 与隐藏 div#labnukeautotest（RESULT=PASS/FAIL）。
+   ========================================================================== */
+(function labNukeTestHooks(){
+  let hash = "";
+  try{ hash = String(location.hash || ""); }catch(e){ return; }
+  if(!/(?:^|[#&])labnukeautotest=1/.test(hash)) return;
+  setTimeout(function(){
+    const rows = [], fails = [];
+    const chk = function(name, ok, detail){
+      rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
+      if(!ok) fails.push(name);
+    };
+    const report = function(text){
+      try{ document.title = text; }catch(e){}
+      let d = document.getElementById("labnukeautotest");
+      if(!d){ d = document.createElement("div"); d.id = "labnukeautotest"; d.style.display = "none"; document.body.appendChild(d); }
+      d.textContent = text;
+      try{ d.setAttribute("data-debug", JSON.stringify({ checks: rows })); }catch(e){}
+    };
+    const snap = {
+      nuke: window.__nuke, backfire: window.__backfire,
+      board: board.map(function(r){ return r.slice(); }),
+      playerAtk: playerAtk.slice(), pg: playerGarbagePending, bf: backfirePending,
+      score: score, lines: lines, level: level, combo: combo, b2b: b2b,
+      nkChecked: null, bfChecked: null
+    };
+    try{
+      const nkCb = document.getElementById("labNuke");
+      const bfCb = document.getElementById("labBackfire");
+      chk("LAB_NUKE_CB", !!nkCb);
+      chk("LAB_BACKFIRE_CB", !!bfCb);
+      chk("LAB_NUKE_INIT_FROM_HASH", !!(nkCb && (!!nkCb.checked === !!snap.nuke)) || !snap.nuke,
+        "checked=" + (nkCb ? nkCb.checked : "?") + " nuke=" + !!snap.nuke);
+      /* 互斥：勾 Nuke → Backfire 自动取消 */
+      if(nkCb && bfCb){
+        if(bfCb.checked){ bfCb.checked = false; bfCb.dispatchEvent(new Event("change")); }
+        nkCb.checked = true; nkCb.dispatchEvent(new Event("change"));
+        chk("LAB_MUTEX_NUKE", nkCb.checked && !bfCb.checked && !!window.__nuke && !window.__backfire,
+          "nuke=" + !!window.__nuke + " bf=" + !!window.__backfire);
+        bfCb.checked = true; bfCb.dispatchEvent(new Event("change"));
+        chk("LAB_MUTEX_BACKFIRE", bfCb.checked && !nkCb.checked && !!window.__backfire && !window.__nuke,
+          "nuke=" + !!window.__nuke + " bf=" + !!window.__backfire);
+      }
+      /* 引擎攻击结算分支（直接调用 applyScore，构造非满行盘面避免 Perfect Clear） */
+      const blank = function(){ for(let r=0;r<TOT;r++) for(let c=0;c<COLS;c++) board[r][c] = 0; };
+      const put = function(r, c, t){ board[r][c] = { t: t, id: 990001 + r * 10 + c }; };
+      const resetAtk = function(){ playerAtk = []; playerGarbagePending = 0; backfirePending = 0; b2b = false; combo = -1; b2bChain = 0; };
+      blank(); put(38, 0, "J"); cur = null;
+      window.__nuke = true; window.__backfire = false;
+      resetAtk();
+      applyScore(4, { spin: false, mini: false }, [39]);
+      chk("LAB_NUKE_DIRECT", backfirePending === 4 && atkTotal(playerAtk) === 0,
+        "bf=" + backfirePending + " queue=" + atkTotal(playerAtk));
+      window.__nuke = false; window.__backfire = true;
+      resetAtk();
+      applyScore(4, { spin: false, mini: false }, [39]);
+      chk("LAB_BACKFIRE_QUEUE", atkTotal(playerAtk) === 4 && backfirePending === 0,
+        "bf=" + backfirePending + " queue=" + atkTotal(playerAtk));
+      playerAtk = [2];
+      applyScore(2, { spin: false, mini: false }, []);   // atk=1：先抵消自己最老一波
+      chk("LAB_BACKFIRE_CANCEL", atkTotal(playerAtk) === 1 && backfirePending === 0,
+        "queue=" + atkTotal(playerAtk));
+      playerAtk = [3]; playerGarbagePending = 0;
+      applyScore(0, { spin: false, mini: false }, []);   // 0 消行：吃最老一波
+      chk("LAB_BACKFIRE_EAT", atkTotal(playerAtk) === 0 && playerGarbagePending === 3,
+        "pg=" + playerGarbagePending);
+      window.__nuke = false; window.__backfire = false;
+      resetAtk(); botAtk = [];
+      applyScore(4, { spin: false, mini: false }, [39]);
+      chk("LAB_VERSUS_ATTACK", atkTotal(playerAtk) === 0 && atkTotal(botAtk) === 4,
+        "bot=" + atkTotal(botAtk));
+      /* 规划器 state.backfire：Nuke / Backfire 都算「会吃自己垃圾」的工况 */
+      try{ if(!BotField.board || !BotField.board.length) BotField.reset(); }catch(e){}
+      window.__nuke = true; window.__backfire = false;
+      chk("LAB_PLANNER_STATE_NUKE", !!(BotField.toState() && BotField.toState().backfire === true));
+      window.__nuke = false; window.__backfire = true;
+      chk("LAB_PLANNER_STATE_BACKFIRE", !!(BotField.toState() && BotField.toState().backfire === true));
+      window.__nuke = false; window.__backfire = false;
+      chk("LAB_PLANNER_STATE_OFF", !!(BotField.toState() && BotField.toState().backfire === false));
+    } catch(e){
+      fails.push("EXCEPTION");
+      rows.push("EXCEPTION=" + String((e && e.message) || e));
+    } finally {
+      /* 恢复：盘面 / 攻击队列 / 计分 / 复选框与 flags（按测试前的 hash 状态） */
+      try{
+        board = snap.board.map(function(r){ return r.slice(); });
+        playerAtk = snap.playerAtk; playerGarbagePending = snap.pg; backfirePending = snap.bf;
+        score = snap.score; lines = snap.lines; level = snap.level; combo = snap.combo; b2b = snap.b2b;
+        const nkCb2 = document.getElementById("labNuke"), bfCb2 = document.getElementById("labBackfire");
+        window.__nuke = !!snap.nuke; window.__backfire = !!snap.backfire;
+        if(nkCb2) nkCb2.checked = !!snap.nuke;
+        if(bfCb2) bfCb2.checked = !!snap.backfire;
+        try{ refreshModeButtons(); layout(); draw(); updateHud(); }catch(e){}
+      }catch(e){}
+      const pass = fails.length === 0;
+      const txt = "LABNUKE CHECKS=" + rows.length + " FAILED=" + fails.length +
+        (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
+        " NUKE=" + (window.__nuke ? 1 : 0) + " BACKFIRE=" + (window.__backfire ? 1 : 0) +
+        " RESULT=" + (pass ? "PASS" : "FAIL");
+      report(txt);
+      try{ console.log("LABNUKE_TEST", txt); }catch(e){}
+    }
+  }, 600);
+})();
