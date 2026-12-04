@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT, makeBotSandbox } from "../../tools/sim/sandbox.mjs";
-import { makeEngineBox, Field, SharedSeq, xorshift32 } from "../../tools/sim/lib.mjs";
-import { init, newBot, pieceCells } from "../../tools/sim/cc/coldclear.js";
+import { ROOT, makeBotSandbox } from "../sandbox.mjs";
+import { makeEngineBox, Field, SharedSeq, xorshift32 } from "../lib.mjs";
+import { init, newBot, pieceCells } from "./coldclear.js";
 const wasm = fs.readFileSync("tools/sim/cc/coldclear-topk.wasm");
 await init(wasm);
 const BASE = fs.readFileSync(path.join(ROOT,"src/shared/ai-a-simple.js"),"utf8");
