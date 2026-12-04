@@ -79,9 +79,19 @@
     var cells = cellsFor(lock.type, lock.rot, lock.x, lock.y);
     var uRank = rankOf(cells);
     var bRank = (q.bot && q.bot.rank >= 0 && q.bot.rank < q.cc.length) ? q.bot.rank : 999;
-    var verdict = uRank < bRank ? "你更好" : (uRank > bRank ? "BOT 更好" : "CC 无法区分");
-    result = { userRank: uRank, botRank: bRank, verdict: verdict, cells: cells, lock: lock };
-    results.push({ idx: idx, seed: q.seed, pieces: q.pieces, userRank: uRank, botRank: bRank, verdict: verdict });
+    var verdict;
+    if(uRank === bRank) verdict = (uRank === 999) ? "双方都在候选外" : ("同档 CC #" + (uRank + 1));
+    else verdict = (uRank < bRank) ? "你更好" : "BOT 更好";
+    var botHold = !!(q.bot && q.bot.plan && q.bot.plan.indexOf("hold") >= 0);
+    result = { userRank: uRank, botRank: bRank, verdict: verdict, cells: cells, lock: lock, botHold: botHold };
+    results.push({
+      idx: idx, seed: q.seed, pieces: q.pieces,
+      userRank: uRank, botRank: bRank, verdict: verdict,
+      question: { cur: q.cur, hold: q.hold, next: q.next, canHold: q.canHold !== false },
+      user: { type: lock.type, rot: lock.rot, x: lock.x, y: lock.y, cells: cells },
+      bot: { type: q.bot.type, rot: q.bot.rot, x: q.bot.x, y: q.bot.y, cells: q.bot.cells, rank: q.bot.rank, usedHold: botHold },
+      ccTop: q.cc[0] || null,
+    });
     renderResult();
     setNextEnabled(true);
     show("user");
@@ -126,14 +136,19 @@
   }
 
   function next(){
-    if(phase === "play" && q && !lock){
-      /* 未落子直接下一题允许；避免卡住 */
+    if(idx + 1 >= Q.length){
+      phase = "done"; setStatus("已完成本轮 " + Q.length + " 题；刷新页面换一组随机题。");
+      setNextEnabled(false);
+      return;
     }
     load(idx + 1);
     try{ paused = false; window.__labInputOff = false; }catch(e){}
   }
   function exportResults(){
-    var blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), results: results }, null, 1)], {type:"application/json"});
+    var summary = { total: results.length, userBetter: results.filter(function(r){return r.verdict === "你更好";}).length,
+      botBetter: results.filter(function(r){return r.verdict === "BOT 更好";}).length,
+      same: results.filter(function(r){return r.verdict !== "你更好" && r.verdict !== "BOT 更好";}).length };
+    var blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), summary: summary, results: results }, null, 1)], {type:"application/json"});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = "cc-quiz-results-" + Date.now() + ".json";
     document.body.appendChild(a); a.click();

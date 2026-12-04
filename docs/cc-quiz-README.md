@@ -57,3 +57,15 @@ CC 实际把 NEXT 第一块当成当前块，所以候选/落点对不上当前�
 - 页面对需要 Hold 的候选会标「需先按 C 换牌」。
 
 旧的 top-K 排名报告也受同一 bug 影响，需重新跑。
+
+## 导出字段（2026-12-04 之后）
+
+导出的每题记录包含：
+
+- `question`: 当前块 / HOLD / NEXT / canHold
+- `user`: 你的落点 type/rot/x/y/cells
+- `bot`: BOT 落点、rank、是否用了 Hold
+- `ccTop`: CC top1
+- `userRank` / `botRank` / `verdict`
+
+同档会显示「同档 CC #N」，双方都不在候选外才显示「双方都在候选外」；一轮 30 题结束会停止，不再循环重复。
