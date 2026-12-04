@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CC 落点做题 · 你 vs BOT</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1020;color:#dfe6ff;font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:18px 24px 8px;border-bottom:1px solid #1d2848;background:#0e1530}
+h1{margin:0 0 4px;font-size:20px}
+.sub{color:#93a2d6;font-size:13px}
+main{display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:22px;max-width:1080px;margin:0 auto;padding:20px 24px 48px;align-items:start}
+#board{display:inline-block;background:#070b16;border:1px solid #24325c;border-radius:8px;padding:6px}
+.row{display:flex}
+.cell{width:24px;height:24px;margin:1px;border-radius:3px;background:#141c34;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#b9c7f2}
+.cell.filled{background:#26365e;color:#eef3ff}
+.cell.t-I{background:#37c7e8}.cell.t-J{background:#4f6df5}.cell.t-L{background:#f3a43b}.cell.t-O{background:#f3dc4a;color:#332b00}
+.cell.t-S{background:#48d17b}.cell.t-T{background:#b567e8}.cell.t-Z{background:#ed5d61}
+.cell.cur{background:#ffb02e;color:#231600;box-shadow:inset 0 0 0 2px #ffd98a}
+.cell.ghost{outline:2px dashed #ffd98a;outline-offset:-3px}
+.cell.user{box-shadow:inset 0 0 0 3px #ff8f1f;background:#ffb02e;color:#231600}
+.cell.bot{outline:3px solid #38d9d0;outline-offset:-3px}
+.cell.cc1{outline:2px solid #6ea8ff;outline-offset:-3px}
+.cell.topmark{border-top:2px solid #33436e}
+#side{min-width:280px}
+.card{border:1px solid #24325c;border-radius:10px;background:#111934;padding:14px;margin-bottom:14px}
+.kv{display:flex;align-items:center;gap:10px;margin:6px 0;color:#9fb0e2}
+.piece,.mini{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;background:#27365d;color:#fff;font-weight:700}
+.mini{width:22px;height:22px;margin-right:4px;font-size:12px}
+.p-I{background:#37c7e8;color:#062b33}.p-J{background:#4f6df5}.p-L{background:#f3a43b;color:#332000}.p-O{background:#f3dc4a;color:#332b00}.p-S{background:#48d17b;color:#053018}.p-T{background:#b567e8}.p-Z{background:#ed5d61}
+.controls{color:#8798c9;font-size:12px;margin:10px 0}
+.btnrow{display:flex;flex-wrap:wrap;gap:6px}
+button{border:1px solid #344a7d;border-radius:6px;background:#1b2a4e;color:#dfe6ff;padding:7px 10px;cursor:pointer}
+button:hover{background:#273a68}button.primary{background:#2b5cff;border-color:#4d78ff}button.primary:hover{background:#3d6dff}
+button:disabled{opacity:.4;cursor:default}
+#status{color:#93a2d6;font-size:13px;margin:0 0 10px}
+#reveal{margin-top:12px}
+#result{min-width:0}
+.verdict{font-size:17px;font-weight:800;padding:10px 12px;border-radius:8px;margin-bottom:8px}
+.verdict.win{background:#103a29;color:#54e69a;border:1px solid #1f6e4b}
+.verdict.lose{background:#3b171e;color:#ff8791;border:1px solid #71313b}
+.verdict.tie{background:#2b2a14;color:#ecd96a;border:1px solid #655f27}
+.rankline{color:#aebbe4;margin:5px 0}
+table.candtable{border-collapse:collapse;width:100%;font-size:12px;margin:8px 0}
+.candtable th,.candtable td{border:1px solid #2b3b63;padding:3px 5px;text-align:left;color:#b9c7ee}
+.candtable td.cells{font-family:ui-monospace,monospace;font-size:11px;color:#8fa3d9}
+details{margin-top:8px;color:#9fb0e2}
+@media(max-width:760px){main{grid-template-columns:1fr}.cell{width:20px;height:20px}}
+</style></head>
+<body>
+<header><h1>CC 落点做题 · 你 vs BOT</h1><div class="sub">随机局面 · 落子前不显示 BOT/CC · 落子后由 CC 候选排名自动判定谁更优</div></header>
+<main>
+  <section><div id="board"></div></section>
+  <section id="side">
+    <div id="status">加载中…</div>
+    <div id="sideInfo"></div>
+    <div class="card" id="reveal"><div id="result"></div><div style="margin-top:10px"><button id="nextBtn" disabled>下一题</button> <button id="downloadBtn">导出结果</button></div></div>
+  </section>
+</main>
+<script>window.QUIZ_DATA = __QUIZ_DATA__;</script>
+<script>__QUIZ_APP__</script>
+</body></html>
