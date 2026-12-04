@@ -140,72 +140,114 @@
       });
     }catch(e){ return []; }
   }
-  function playGame(seed, out, want, dbg){
+  function botPlacement(state){
+    var plan=null;
+    try{ plan=aiASimplePlan(state); }catch(e){ plan=null; }
+    if(!plan || !plan.length) plan=["hard"];
+    var board=state.board.map(function(row){ return row.slice(); });
+    var res=executePlan(board, state.cur.type, state.hold||null, state.next.slice(), plan);
+    if(!res || !res.placement || !res.placement.cells) return null;
+    return { type:res.placement.type, rot:res.placement.rot, x:res.placement.x, y:res.placement.y,
+      cells:res.placement.cells, plan:plan.slice() };
+  }
+  function applyCCMove(board, type, cells){
+    for(var i=0;i<cells.length;i++){
+      var c=cells[i][0], r=cells[i][1];
+      if(r<0||r>=40||c<0||c>=10) return -1;
+      if(r>=0&&r<40&&c>=0&&c<10) board[r][c]=type;
+    }
+    var lines=[];
+    for(var r2=0;r2<40;r2++){ var full=true; for(var c2=0;c2<10;c2++) if(!board[r2][c2]){ full=false; break; } if(full) lines.push(r2); }
+    if(lines.length){
+      var kept=board.filter(function(row,i){ return lines.indexOf(i)<0; });
+      while(kept.length<40) kept.unshift(new Array(10).fill(null));
+      board.length=0; for(var j=0;j<kept.length;j++) board.push(kept[j]);
+    }
+    return lines.length;
+  }
+  function playCCGame(seed, out, want, dbg){
     var rnd=rng32(seed ^ 0x9e3779b9), bag=makeBag(rnd);
-    var board=emptyBoard(), hold=null, queue=[], pieces=0, pending=0, nextWave=10;
+    var board=emptyBoard(), hold=null, queue=[], pieces=0;
     for(var i=0;i<8;i++) queue.push(bag());
-    while(pieces<120 && out.length<want){
+    while(pieces<160 && out.length<want){
       var curType=queue.shift(); queue.push(bag());
       var st=boardStats(board);
-      var cand = pieces>=10 && pieces<=85 && st.maxH>=4 && st.maxH<=13 && (rnd()%100)<42;
-      var q=null;
-      if(cand){
-        q={
-          seed:seed, step:out.length+1, pieces:pieces,
-          cur:spawn(curType), hold:hold, next:queue.slice(0,5), canHold:true,
-          beforeChars:boardChars(board), stats:st,
-        };
-      }
       var state={
         board:boardChars(board), cur:spawn(curType), hold:hold, next:queue.slice(),
         pieces:pieces, canHold:true, garbage:0, garbageOpp:0,
         garbageWaves:[], garbageOppWaves:[], lines:0, b2b:false, combo:0,
         quads:0, quadsOpp:0, backfire:false, vs:true,
       };
-      var plan=null;
-      try{ plan=aiASimplePlan(state); }catch(e){ plan=null; }
-      if(!plan || !plan.length) plan=["hard"];
-      var cc=null;
-      if(q){
-        try{
-          cc=window.CCTopK.query(state,24).map(function(c){
-            return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
+      var cc;
+      try{
+        cc=window.CCTopK.query(state,24).map(function(c){
+          return { piece:c.piece, rotation:c.rotation, x:c.x, y:c.y, hold:c.hold, rank:c.rank, cells:ccCells(c) };
+        });
+      }catch(e){ dbg.ccErr++; break; }
+      if(!cc || !cc.length) break;
+      /* 选第一个合法候选：无 HOLD 时跳过 hold 候选；格子必须不重叠 */
+      var top=null;
+      for(var ci=0;ci<cc.length;ci++){
+        var cand=cc[ci], tt=window.CCTopK.TYPES[cand.piece];
+        if(cand.hold && !hold) continue;
+        if(!cand.hold && tt!==curType) continue;
+        if(cand.hold && tt!==hold) continue;
+        var ov=false;
+        for(var k=0;k<cand.cells.length;k++){
+          var cc0=cand.cells[k][0], rr=cand.cells[k][1];
+          if(rr<0||rr>=40||cc0<0||cc0>=10 || board[rr][cc0]){ ov=true; break; }
+        }
+        if(ov) continue;
+        top=cand; break;
+      }
+      if(!top){ dbg.dead++; break; }
+      var topType=window.CCTopK.TYPES[top.piece];
+
+      if(pieces>=10 && pieces<=150 && st.maxH>=2 && st.maxH<=13 && (rnd()%100)<65){
+        /* 页面只展示当前局面真正可放的候选：块必须是当前块或 HOLD 块，且不与盘面重叠 */
+        var legalCc=[];
+        for(var lc=0;lc<cc.length;lc++){
+          var c2=cc[lc], t2=window.CCTopK.TYPES[c2.piece];
+          if(c2.hold && !hold) continue;
+          if(!c2.hold && t2!==curType) continue;
+          if(c2.hold && t2!==hold) continue;
+          var ov2=false;
+          for(var lk=0;lk<c2.cells.length;lk++){
+            var lx=c2.cells[lk][0], ly=c2.cells[lk][1];
+            if(ly<0||ly>=40||lx<0||lx>=10||board[ly][lx]){ov2=true;break;}
+          }
+          if(!ov2) legalCc.push(c2);
+        }
+        var bot=botPlacement(state);
+        if(bot && legalCc.length>=6){
+          var botKey=key(bot.cells), botRank=-1;
+          for(var bi=0;bi<legalCc.length;bi++) if(key(legalCc[bi].cells)===botKey){ botRank=bi; break; }
+          out.push({
+            seed:seed, step:out.length+1, pieces:pieces,
+            cur:spawn(curType), hold:hold, next:queue.slice(0,5), canHold:true,
+            beforeChars:boardChars(board), stats:st,
+            bot:Object.assign({}, bot, {rank:botRank}),
+            cc:legalCc,
           });
-        }catch(e){ cc=null; dbg.ccErr++; }
+          dbg.ok++;
+        }
       }
-      var res;
-      try{ res=executePlan(board,curType,hold,queue,plan); }catch(e){ dbg.planErr++; break; }
-      hold=res.hold;
-      if(!res.placement || !res.placement.cells || !res.placement.cells.length){ dbg.dead++; break; }
-      if(res.placement.cells.some(function(p){ return p[1]<0; })){ dbg.dead++; break; }
-      if(q && cc && cc.length>=6){
-        var botKey=key(res.placement.cells), botRank=-1;
-        for(var k=0;k<cc.length;k++) if(key(cc[k].cells)===botKey){ botRank=k; break; }
-        q.bot={ type:res.placement.type, rot:res.placement.rot, x:res.placement.x, y:res.placement.y,
-          cells:res.placement.cells, plan:plan.slice(), rank:botRank };
-        q.cc=cc;
-        out.push(q); dbg.ok++;
-      }
+      var lines=applyCCMove(board, topType, top.cells);
+      if(lines<0){ dbg.dead++; break; }
+      if(top.hold){ hold=curType; }
       pieces++;
-      if(pieces>=nextWave){ pending+=4; nextWave+=12; }
-      if(pending>0 && res.placement.lines===0){
-        addGarbage(board,pending,rnd,dbg); pending=0;
-        if(dbg.topout) break;
-      } else if(res.placement.lines>0){
-        pending=0;
-      }
       if(boardStats(board).maxH>=20) break;
     }
   }
   async function generate(seed, count){
     seed=(seed>>>0)||1;
     await window.CCTopK.init();
-    count=Math.max(1,Math.min(count||10,20));
-    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0};
+    count=Math.max(1,Math.min(count||30,40));
+    var dbg={ok:0,games:0,dead:0,ccErr:0,planErr:0,topout:0,badTop:0,holdNull:0,applyBad:0};
     var all=[];
     for(var g=0; g<8 && all.length<count; g++){
       dbg.games++;
-      playGame((seed + g*104729)>>>0, all, count, dbg);
+      playCCGame((seed + g*104729)>>>0, all, count, dbg);
     }
     if(all.length<count) all=all.slice(0,count);
     if(!all.length) throw new Error("种子生成失败 " + JSON.stringify(dbg));

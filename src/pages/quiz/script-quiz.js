@@ -56,7 +56,7 @@
     setNextEnabled(false);
     try{
       await window.CCTopK.init();
-      var qs = await window.QuizSeedGen.generate(seed, 10);
+      var qs = await window.QuizSeedGen.generate(seed, 30);
       Q = qs; seedVal = seed; idx = 0; results.length = 0;
       load(0);
       setStatus("种子 " + seed + " · 已生成 " + Q.length + " 题。落子前隐藏 BOT/CC；空格硬降。");
