@@ -177,7 +177,7 @@
     return false;
   }
   /* CC 完整打一局垃圾测试，记录第 15 块之后的局面；返回快照数组。 */
-  function runCCGarbageGame(seed, snapshots, wantPieces, dbg, events){
+  function runCCGarbageGame(seed, snapshots, wantPieces, dbg, events, moves){
     var rnd=rng32(seed ^ 0x9e3779b9), bag=makeBag(rnd);
     var board=emptyBoard(), hold=null, queue=[], pieces=0;
     for(var i=0;i<8;i++) queue.push(bag());
@@ -232,7 +232,7 @@
           for(var sfix=snapshots.length-1;sfix>=0;sfix--) if(snapshots[sfix].pieces===pieces-4){ snapForQ=snapshots[sfix]; break; }
           if(snapForQ){
             events.push({ pieces:pieces, ts:top.tspin, lines:top.lines, snapshotPieces:pieces-4,
-              type:window.CCTopK.TYPES[top.piece], cells:top.cells, snap:snapForQ });
+              type:window.CCTopK.TYPES[top.piece], cells:top.cells, snap:snapForQ, movesRef:moves });
           }
         }
       }
@@ -250,6 +250,11 @@
           if(pushGarbage(board,pending,rnd)){ dbg.topout++; break; }
           pending=0;
         }
+      }
+      if(moves){
+        moves.push({ pieces:pieces-1, type:topType, rot:top.rot, x:top.x, y:top.y,
+          holdUsed:!!top.hold, cells:top.cells, lines:lines, tspin:top.tspin,
+          boardAfter:boardChars(board) });
       }
       if(boardStats(board).maxH>=20) break;
     }
@@ -279,16 +284,20 @@
     return !!board[r][c];
   }
   function detectTSpin(boardBefore, type, rot, x, y, lines){
-    if(type!=="T" || lines<=0) return false;
+    if(type!=="T" || lines<=0) return { spin:false, mini:false };
     var cr=y+1, cc=x+1;
     var corners=[[cr-1,cc-1],[cr-1,cc+1],[cr+1,cc-1],[cr+1,cc+1]];
     var n=0; for(var i=0;i<4;i++) if(tsFilled(boardBefore,corners[i][0],corners[i][1])) n++;
-    return n>=3;
+    if(n<3) return { spin:false, mini:false };
+    var fidx = rot===0 ? [0,1] : (rot===1 ? [1,3] : (rot===2 ? [2,3] : [0,2]));
+    var frontBoth = tsFilled(boardBefore,corners[fidx[0]][0],corners[fidx[0]][1]) &&
+                    tsFilled(boardBefore,corners[fidx[1]][0],corners[fidx[1]][1]);
+    return { spin:true, mini:!frontBoth };
   }
   function simulateBot5(snap){
     var board=snap.board.map(function(row){ return row.slice(); });
     var hold=snap.hold, queue=snap.next.slice(), current=snap.cur.type;
-    var moves=[], ts=0, lines=0;
+    var moves=[], ts=0, fullTs=0, miniTs=0, lines=0;
     for(var i=0;i<5;i++){
       if(!current) break;
       var state={
@@ -302,15 +311,16 @@
       var before=board.map(function(row){ return row.slice(); });
       var res=executePlan(board,current,hold,queue,plan);
       if(!res || !res.placement) break;
-      var isTs=detectTSpin(before,res.placement.type,res.placement.rot,res.placement.x,res.placement.y,res.placement.lines||0);
-      if(isTs){ ts++; }
+      var det=detectTSpin(before,res.placement.type,res.placement.rot,res.placement.x,res.placement.y,res.placement.lines||0);
+      var isTs=det.spin, isMini=det.mini;
+      if(isTs){ ts++; if(isMini) miniTs++; else fullTs++; }
       lines += res.placement.lines||0;
       moves.push({ type:res.placement.type, rot:res.placement.rot, x:res.placement.x, y:res.placement.y,
-        cells:res.placement.cells, lines:res.placement.lines||0, tspin:isTs, plan:plan.slice() });
+        cells:res.placement.cells, lines:res.placement.lines||0, tspin:isTs, mini:isMini, plan:plan.slice() });
       hold=res.hold;
       current=queue.shift();
     }
-    return { ts:ts, lines:lines, moves:moves };
+    return { ts:ts, fullTs:fullTs, miniTs:miniTs, lines:lines, moves:moves };
   }
   async function generateTspin(seed, count){
     seed=(seed>>>0)||1;
@@ -319,12 +329,19 @@
     var dbg={ok:0,games:0,ccErr:0,dead:0,tsEvents:0,botTs:0};
     var events=[];
     for(var g=0;g<4 && events.length<count;g++){
-      var gameSnaps=[], gameEvents=[];
-      runCCGarbageGame((seed + g*104729)>>>0, gameSnaps, 200, dbg, gameEvents);
+      var gameSnaps=[], gameEvents=[], gameMoves=[];
+      runCCGarbageGame((seed + g*104729)>>>0, gameSnaps, 200, dbg, gameEvents, gameMoves);
       dbg.games++;
       for(var i=0;i<gameEvents.length;i++){
         var ev=gameEvents[i];
-        if(ev.snap) events.push(ev);
+        if(ev.snap){
+          var sol=[];
+          for(var mi=0;mi<gameMoves.length;mi++){
+            var mv=gameMoves[mi];
+            if(mv.pieces>=ev.snapshotPieces && mv.pieces<=ev.pieces) sol.push(mv);
+          }
+          if(sol.length===5){ ev.solution=sol; events.push(ev); }
+        }
       }
     }
     dbg.tsEvents=events.length;
@@ -344,7 +361,7 @@
         cur:snap.cur, hold:snap.hold, next:snap.next, canHold:true,
         beforeChars:snap.board, stats:snap.stats, garbage:snap.garbage,
         target:{ eventPiece:ev.pieces, ts:ev.ts, lines:ev.lines, type:ev.type, cells:ev.cells, snapshotPieces:ev.snapshotPieces },
-        bot5:bot5,
+        bot5:bot5, solution:ev.solution,
       });
       dbg.ok++;
     }

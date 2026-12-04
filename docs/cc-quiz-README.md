@@ -101,3 +101,13 @@ CC 实际把 NEXT 第一块当成当前块，所以候选/落点对不上当前�
 - 题目载入后自动 focus 页面。
 
 本页复用玩家页的真实引擎与样式（engine.js/player style），没有引入 AI 对打页的 BOT 补丁代码。
+
+## CC 解法回放 + Mini T-Spin 统计（2026-12-04）
+
+- 每题保存 CC 从第 P-4 块到第 P 块（T-Spin）的 5 步解法，含每步落子和该步后的盘面；
+- 结算面板显示「CC 5 步解法」按钮，点击可在真实引擎里回放任意一步；
+- T-Spin 统计拆成 **Full T-Spin / Mini T-Spin** 两项，分别计次数和行数：
+  - 用户侧由引擎 spin 的 mini 标记判定；
+  - BOT 侧按同样的前角规则检测；
+  - CC 原局目标也显示是 Mini 还是 Full；
+- 导出 summary 增加 userFullTs / userMiniTs / botFullTs / botMiniTs。

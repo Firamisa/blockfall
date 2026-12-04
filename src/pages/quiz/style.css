@@ -45,3 +45,6 @@ body.quiz-page .quiz-card{position:sticky;top:16px;}
 .quiz-busy.hide{display:none}
 .quiz-spinner{width:28px;height:28px;border:3px solid rgba(110,168,255,.25);border-top-color:#6ea8ff;border-radius:50%;animation:quizspin .8s linear infinite}
 @keyframes quizspin{to{transform:rotate(360deg)}}
+
+.quiz-solbtns{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.quiz-solbtn{padding:3px 6px;font-size:11px}

@@ -149,25 +149,34 @@
   function finalizeTspin(toppedOut){
     if(!q || phase !== "play") return;
     phase = "reveal";
-    try{ paused = true; window.__labInputOff = true; }catch(e){}
-    var userTs=0, userTsLines=0, lockList=[];
+    try{ paused = true; window.__labInputOff = true; var ov=$("overlay"); if(ov) ov.classList.add("hide"); }catch(e){}
+    var userFullTs=0, userMiniTs=0, userFullLines=0, userMiniLines=0, lockList=[];
     for(var i=0;i<locks.length;i++){
       var l=locks[i];
       var spin = !!(l.spin && l.spin.spin);
       var isTs = spin && l.type === "T";
-      if(isTs){ userTs++; userTsLines += (l.lines|0); }
-      lockList.push({ type:l.type, rot:l.rot, x:l.x, y:l.y, lines:l.lines|0, tspin:isTs, mini:!!(l.spin && l.spin.mini) });
+      var isMini = !!(l.spin && l.spin.mini);
+      if(isTs){
+        if(isMini){ userMiniTs++; userMiniLines += (l.lines|0); }
+        else { userFullTs++; userFullLines += (l.lines|0); }
+      }
+      lockList.push({ type:l.type, rot:l.rot, x:l.x, y:l.y, lines:l.lines|0, tspin:isTs, mini:isMini });
     }
-    var b4=q.bot5 || {ts:0,lines:0,moves:[]};
+    var b5=q.bot5 || {ts:0,fullTs:0,miniTs:0,lines:0,moves:[]};
+    var userTotal=userFullTs+userMiniTs;
     var verdict;
-    if(userTs > b4.ts) verdict = "你更好";
-    else if(userTs < b4.ts) verdict = "BOT 更好";
-    else if(userTs === 0) verdict = "双方都没做出 T-Spin";
-    else verdict = "同为 T-Spin x" + userTs;
+    if(userTotal > b5.ts) verdict = "你更好";
+    else if(userTotal < b5.ts) verdict = "BOT 更好";
+    else if(userTotal === 0) verdict = "双方都没做出 T-Spin";
+    else verdict = "同为 T-Spin x" + userTotal;
     if(toppedOut) verdict = "你顶出了（" + verdict + "）";
-    result = { mode:"tspin", verdict:verdict, userTs:userTs, userTsLines:userTsLines, bot5:b4, locks:lockList, target:q.target, toppedOut:!!toppedOut };
+    result = { mode:"tspin", verdict:verdict, userTs:userTotal, userFullTs:userFullTs, userMiniTs:userMiniTs,
+      userFullLines:userFullLines, userMiniLines:userMiniLines, userTsLines:userFullLines+userMiniLines,
+      bot5:b5, locks:lockList, target:q.target, solution:q.solution||[], toppedOut:!!toppedOut };
     results.push({ idx:idx, seed:q.seed, pieces:q.pieces, mode:"tspin", verdict:verdict,
-      userTs:userTs, userTsLines:userTsLines, userLocks:lockList, bot5:b4, target:q.target, toppedOut:!!toppedOut,
+      userTs:userTotal, userFullTs:userFullTs, userMiniTs:userMiniTs,
+      userFullLines:userFullLines, userMiniLines:userMiniLines,
+      userLocks:lockList, bot5:b5, target:q.target, solution:q.solution||[], toppedOut:!!toppedOut,
       question:{ cur:q.cur, hold:q.hold, next:q.next } });
     renderTspinResult();
     setNextEnabled(true);
@@ -177,47 +186,47 @@
     var r=$("quizResult"); if(!r || !result) return;
     var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
     var html = '<div class="quiz-verdict ' + cls + '">CC 判定：' + result.verdict + '</div>';
-    html += '<div class="quiz-rank">你的 T-Spin：<b>' + result.userTs + '</b> 次（共 ' + result.userTsLines + ' 行）</div>';
-    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + result.bot5.ts + '</b> 次（共 ' + (result.bot5.lines|0) + ' 行）</div>';
+    html += '<div class="quiz-rank">你的 T-Spin：<b>' + result.userFullTs + '</b> 普通 / <b>' + result.userMiniTs + '</b> Mini（' + result.userFullLines + ' + ' + result.userMiniLines + ' 行）</div>';
+    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + (result.bot5.fullTs|0) + '</b> 普通 / <b>' + (result.bot5.miniTs|0) + '</b> Mini（' + (result.bot5.lines|0) + ' 行）</div>';
     if(result.target){
-      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 T-Spin（' + result.target.lines + ' 行），本应从第 ' + result.target.snapshotPieces + ' 块开始，共 5 块。</div>';
+      var tn = result.target.ts === 1 ? "Mini T-Spin" : "T-Spin";
+      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 <b>' + tn + '</b>（' + result.target.lines + ' 行），从第 ' + result.target.snapshotPieces + ' 块开始共 5 块。</div>';
+    }
+    if(result.solution && result.solution.length){
+      html += '<div class="quiz-rank"><b>CC 5 步解法</b>（点击查看对应盘面）</div><div class="quiz-solbtns">';
+      for(var si=0;si<result.solution.length;si++){
+        var sm=result.solution[si];
+        html += '<button class="btn quiz-solbtn" data-sol="' + si + '">' + (si+1) + '. ' + sm.type + '</button>';
+      }
+      html += '</div>';
     }
     html += '<div class="quiz-locks"><b>你的 5 块：</b>';
     for(var i=0;i<result.locks.length;i++){
       var l=result.locks[i];
-      html += '<div>' + (i+1) + '. ' + l.type + ' · ' + (l.tspin ? ('T-Spin' + (l.lines ? ' ' + l.lines + '行' : '')) : '普通') + '</div>';
+      html += '<div>' + (i+1) + '. ' + l.type + ' · ' + (l.tspin ? (l.mini ? 'Mini T-Spin' : 'T-Spin') + (l.lines ? ' ' + l.lines + '行' : '') : '普通') + '</div>';
     }
     html += '</div>';
     html += '<div class="quiz-locks"><b>BOT 的 5 块：</b>';
     var moves=result.bot5.moves||[];
     for(var j=0;j<moves.length;j++){
       var m=moves[j];
-      html += '<div>' + (j+1) + '. ' + m.type + ' · ' + (m.tspin ? ('T-Spin' + (m.lines ? ' ' + m.lines + '行' : '')) : '普通') + '</div>';
+      html += '<div>' + (j+1) + '. ' + m.type + ' · ' + (m.tspin ? (m.mini ? 'Mini T-Spin' : 'T-Spin') + (m.lines ? ' ' + m.lines + '行' : '') : '普通') + '</div>';
     }
     html += '</div>';
     r.innerHTML = html;
+    var btns = r.querySelectorAll("[data-sol]");
+    for(var b=0;b<btns.length;b++) btns[b].onclick = function(){ showSolution(parseInt(this.getAttribute("data-sol"),10)); };
   }
-  function renderResult(){
-    var r=$("quizResult"); if(!r) return;
-    var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
-    var html = '<div class="quiz-verdict ' + cls + '">CC 判定：' + result.verdict + '</div>';
-    html += '<div class="quiz-rank">你的落点：' + labelRank(result.userRank, q.cc.length) + '</div>';
-    html += '<div class="quiz-rank">BOT 落点：' + labelRank(result.botRank, q.cc.length) + '</div>';
-    var top = q.cc[0];
-    if(top) html += '<div class="quiz-rank">CC top1：' + ccType(top.piece) + (top.hold ? '（需先按 C 换牌）' : '') + ' · ' + JSON.stringify(top.cells) + '</div>';
-    if(q.bot && q.bot.plan && q.bot.plan.indexOf('hold') >= 0) html += '<div class="quiz-rank">BOT 这一手用了 Hold</div>';
-    html += '<div class="quiz-actions"><button class="btn" id="quizShowUser">看我的</button><button class="btn" id="quizShowBot">看 BOT</button><button class="btn" id="quizShowCC">看 CC top1</button></div>';
-    html += '<details><summary>CC 前 8 候选</summary><div class="quiz-cands">';
-    for(var i=0;i<Math.min(8,q.cc.length);i++){
-      var c=q.cc[i];
-      html += '<div><b>#' + (i+1) + '</b> ' + ccType(c.piece) + (c.hold ? '（Hold）' : '') + ' rot' + c.rotation + ' · ' + JSON.stringify(c.cells) + '</div>';
-    }
-    html += '</div></details>';
-    r.innerHTML = html;
-    bind("quizShowUser", function(){ show("user"); });
-    bind("quizShowBot", function(){ show("bot"); });
-    bind("quizShowCC", function(){ show("cc"); });
-    setStatus("已按 CC root candidates 排名判定。");
+  function showSolution(i){
+    if(!q || !q.solution || !q.solution[i]) return;
+    var sol=q.solution[i];
+    try{
+      board = boardFromChars(sol.boardAfter);
+      cur = null; paused = true; window.__labInputOff = true;
+      var curPos = sol.cells && sol.cells.length ? sol.cells : null;
+      updateHud();
+      setStatus("CC 解法第 " + (i+1) + " 步：" + sol.type + " · " + (sol.tspin ? (sol.tspin===1?'Mini T-Spin':'T-Spin') : '普通') + " · 消" + (sol.lines|0) + "行");
+    }catch(e){}
   }
   function bind(id, fn){ var e=$(id); if(e) e.onclick = fn; }
 
@@ -239,6 +248,16 @@
     if(idx + 1 >= Q.length){
       phase = "done"; setStatus("已完成本轮 " + Q.length + " 题；刷新页面换一组随机题。");
       setNextEnabled(false);
+      var uf=0,um=0,bf=0,bm=0;
+      for(var i=0;i<results.length;i++){
+        var rr=results[i];
+        uf += rr.userFullTs|0; um += rr.userMiniTs|0;
+        if(rr.bot5){ bf += rr.bot5.fullTs|0; bm += rr.bot5.miniTs|0; }
+      }
+      var el=$("quizResult");
+      if(el) el.innerHTML = '<div class="quiz-verdict tie">完成 ' + results.length + ' 题</div>' +
+        '<div class="quiz-rank">你：Full T-Spin ' + uf + ' · Mini T-Spin ' + um + '</div>' +
+        '<div class="quiz-rank">BOT：Full T-Spin ' + bf + ' · Mini T-Spin ' + bm + '</div>';
       return;
     }
     load(idx + 1);
@@ -248,6 +267,11 @@
     var summary = { total: results.length, userBetter: results.filter(function(r){return r.verdict === "你更好";}).length,
       botBetter: results.filter(function(r){return r.verdict === "BOT 更好";}).length,
       same: results.filter(function(r){return r.verdict !== "你更好" && r.verdict !== "BOT 更好";}).length };
+    summary.userFullTs=0; summary.userMiniTs=0; summary.botFullTs=0; summary.botMiniTs=0;
+    for(var ri=0;ri<results.length;ri++){
+      summary.userFullTs += results[ri].userFullTs|0; summary.userMiniTs += results[ri].userMiniTs|0;
+      if(results[ri].bot5){ summary.botFullTs += results[ri].bot5.fullTs|0; summary.botMiniTs += results[ri].bot5.miniTs|0; }
+    }
     var blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), summary: summary, results: results }, null, 1)], {type:"application/json"});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = "cc-quiz-results-" + Date.now() + ".json";
