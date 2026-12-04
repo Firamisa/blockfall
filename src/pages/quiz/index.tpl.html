@@ -56,6 +56,7 @@
   <div class="board-wrap" id="boardWrap">
     <canvas id="atkBar" class="atkbar"></canvas>
     <canvas id="board" width="300" height="600"></canvas>
+    <div class="quiz-busy hide" id="quizBusy"><div class="quiz-spinner"></div><div id="quizBusyText">正在生成题目…</div></div>
     <div class="toast" id="toast"></div>
     <div class="allclear" id="allClear"><b>ALL</b><b>CLEAR</b></div>
     <div class="overlay" id="overlay">
@@ -107,7 +108,7 @@
       <div class="quiz-moderow">
         <label>题型
           <select id="quizMode">
-            <option value="tspin" selected>T-Spin 4 块题</option>
+            <option value="tspin" selected>T-Spin 5 块题</option>
             <option value="single">单块落点题</option>
           </select>
         </label>

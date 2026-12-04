@@ -285,11 +285,11 @@
     var n=0; for(var i=0;i<4;i++) if(tsFilled(boardBefore,corners[i][0],corners[i][1])) n++;
     return n>=3;
   }
-  function simulateBot4(snap){
+  function simulateBot5(snap){
     var board=snap.board.map(function(row){ return row.slice(); });
     var hold=snap.hold, queue=snap.next.slice(), current=snap.cur.type;
     var moves=[], ts=0, lines=0;
-    for(var i=0;i<4;i++){
+    for(var i=0;i<5;i++){
       if(!current) break;
       var state={
         board:boardChars(board), cur:spawn(current), hold:hold, next:queue.slice(),
@@ -336,15 +336,15 @@
     var out=[];
     for(var oi=0; oi<events.length && out.length<count; oi++){
       var ev=events[oi], snap=ev.snap;
-      var bot4=simulateBot4(snap);
-      if(!bot4 || bot4.moves.length<4) continue;
-      if(bot4.ts>0) dbg.botTs++;
+      var bot5=simulateBot5(snap);
+      if(!bot5 || bot5.moves.length<5) continue;
+      if(bot5.ts>0) dbg.botTs++;
       out.push({
-        seed:seed, step:out.length+1, pieces:snap.pieces, piecesToPlay:4, mode:"tspin",
+        seed:seed, step:out.length+1, pieces:snap.pieces, piecesToPlay:5, mode:"tspin",
         cur:snap.cur, hold:snap.hold, next:snap.next, canHold:true,
         beforeChars:snap.board, stats:snap.stats, garbage:snap.garbage,
         target:{ eventPiece:ev.pieces, ts:ev.ts, lines:ev.lines, type:ev.type, cells:ev.cells, snapshotPieces:ev.snapshotPieces },
-        bot4:bot4,
+        bot5:bot5,
       });
       dbg.ok++;
     }

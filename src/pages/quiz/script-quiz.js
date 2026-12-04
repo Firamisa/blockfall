@@ -37,6 +37,11 @@
     return 999;
   }
   function setStatus(t){ var s=$("quizStatus"); if(s) s.textContent = t; }
+  function setBusy(on, text){
+    var b=$("quizBusy"), t=$("quizBusyText");
+    if(b){ if(on) b.classList.remove("hide"); else b.classList.add("hide"); }
+    if(t && text) t.textContent = text;
+  }
   function setSeedInput(v){ var e=$("quizSeed"); if(e) e.value = String(v); }
   function readSeedInput(){
     var e=$("quizSeed");
@@ -46,7 +51,7 @@
   }
   function setProgress(){
     var p=$("quizProgress");
-    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + seedVal + " · 第 " + q.pieces + " 块" + ((q.piecesToPlay || 1) > 1 ? " · T-Spin 4块" : "");
+    if(p && q) p.textContent = "第 " + (idx + 1) + " / " + Q.length + " 题 · seed " + seedVal + " · 第 " + q.pieces + " 块" + ((q.piecesToPlay || 1) > 1 ? " · T-Spin 5块" : "");
   }
   async function generateQuestions(seed){
     seed = seed >>> 0 || 1;
@@ -54,6 +59,7 @@
     generating = true;
     setSeedInput(seed);
     setStatus("正在用种子 " + seed + " 生成题目…");
+    setBusy(true, (mode === "tspin" ? "正在生成 T-Spin 题，约需 10 秒…" : "正在生成题目，请稍候…"));
     setNextEnabled(false);
     try{
       await window.CCTopK.init();
@@ -62,13 +68,14 @@
       var qs = await window.QuizSeedGen.generate(seed, want, mode);
       Q = qs; seedVal = seed; idx = 0; results.length = 0;
       load(0);
-      setStatus("种子 " + seed + " · 已生成 " + Q.length + " 题（" + (mode === "tspin" ? "T-Spin 4 块" : "单块") + "）" + (Q.length < want ? "，本种子实际可用的 T-Spin 事件不足 " + want + " 题" : "") + "。落子前隐藏 BOT/CC；空格硬降。");
+      setStatus("种子 " + seed + " · 已生成 " + Q.length + " 题（" + (mode === "tspin" ? "T-Spin 5 块" : "单块") + "）" + (Q.length < want ? "，本种子实际可用的 T-Spin 事件不足 " + want + " 题" : "") + "。落子前隐藏 BOT/CC；空格硬降。");
     }catch(e){
       Q = FIXED.slice(); seedVal = seed; idx = 0;
       load(0);
       setStatus("种子生成失败，临时使用内置题库：" + (e && e.message || e));
     }finally{
       generating = false;
+      setBusy(false);
     }
   }
     function setNextEnabled(v){ var b=$("quizNext"); if(b) b.disabled = !v; }
@@ -77,10 +84,11 @@
   function load(i){
     if(!Q.length){ setStatus("题库为空"); return; }
     idx = ((i % Q.length) + Q.length) % Q.length;
+    setBusy(false);
     q = Q[idx]; phase = "play"; lock = null; result = null; locks = [];
-    piecesToPlay = q.piecesToPlay || ((q.mode === "tspin") ? 4 : 1);
+    piecesToPlay = q.piecesToPlay || ((q.mode === "tspin") ? 5 : 1);
     clearResult(); setNextEnabled(false); setProgress();
-    setStatus((piecesToPlay > 1 ? "T-Spin 4 块题：还需放 " + piecesToPlay + " 块，目标做出 T-Spin。" : "单块题：落子后按 CC 排名判定。") + " ←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。" + (q.garbage ? "（当前待受垃圾 " + q.garbage + " 行）" : ""));
+    setStatus((piecesToPlay > 1 ? "T-Spin 5 块题：还需放 " + piecesToPlay + " 块，目标做出 T-Spin。" : "单块题：落子后按 CC 排名判定。") + " ←→ 移动 · ↓ 软降 · Z/X 旋转 · 空格 硬降 · C 暂存。" + (q.garbage ? "（当前待受垃圾 " + q.garbage + " 行）" : ""));
     try{
       tune.mode = "practice";                 /* 0G：给思考时间，不自动下落 */
       running = true; paused = false; over = false;
@@ -107,12 +115,13 @@
       };
       var ov = $("overlay"); if(ov) ov.classList.add("hide");
       try{ updateHud(); }catch(e){}
+      try{ window.focus(); }catch(e){}
     }catch(e){ setStatus("装载题目失败：" + (e && e.message || e)); }
   }
 
   function finalize(){
     if(!q || phase !== "play") return;
-    if((q.piecesToPlay || 1) > 1 || q.mode === "tspin"){ finalizeTspin(); return; }
+    if((q.piecesToPlay || 1) > 1 || q.mode === "tspin"){ finalizeTspin(false); return; }
     if(!lock) return;
     phase = "reveal";
     try{ paused = true; window.__labInputOff = true; }catch(e){}
@@ -137,7 +146,7 @@
     show("user");
   }
 
-  function finalizeTspin(){
+  function finalizeTspin(toppedOut){
     if(!q || phase !== "play") return;
     phase = "reveal";
     try{ paused = true; window.__labInputOff = true; }catch(e){}
@@ -149,15 +158,16 @@
       if(isTs){ userTs++; userTsLines += (l.lines|0); }
       lockList.push({ type:l.type, rot:l.rot, x:l.x, y:l.y, lines:l.lines|0, tspin:isTs, mini:!!(l.spin && l.spin.mini) });
     }
-    var b4=q.bot4 || {ts:0,lines:0,moves:[]};
+    var b4=q.bot5 || {ts:0,lines:0,moves:[]};
     var verdict;
     if(userTs > b4.ts) verdict = "你更好";
     else if(userTs < b4.ts) verdict = "BOT 更好";
     else if(userTs === 0) verdict = "双方都没做出 T-Spin";
     else verdict = "同为 T-Spin x" + userTs;
-    result = { mode:"tspin", verdict:verdict, userTs:userTs, userTsLines:userTsLines, bot4:b4, locks:lockList, target:q.target };
+    if(toppedOut) verdict = "你顶出了（" + verdict + "）";
+    result = { mode:"tspin", verdict:verdict, userTs:userTs, userTsLines:userTsLines, bot5:b4, locks:lockList, target:q.target, toppedOut:!!toppedOut };
     results.push({ idx:idx, seed:q.seed, pieces:q.pieces, mode:"tspin", verdict:verdict,
-      userTs:userTs, userTsLines:userTsLines, userLocks:lockList, bot4:b4, target:q.target,
+      userTs:userTs, userTsLines:userTsLines, userLocks:lockList, bot5:b4, target:q.target, toppedOut:!!toppedOut,
       question:{ cur:q.cur, hold:q.hold, next:q.next } });
     renderTspinResult();
     setNextEnabled(true);
@@ -168,18 +178,18 @@
     var cls = result.verdict === "你更好" ? "win" : (result.verdict === "BOT 更好" ? "lose" : "tie");
     var html = '<div class="quiz-verdict ' + cls + '">CC 判定：' + result.verdict + '</div>';
     html += '<div class="quiz-rank">你的 T-Spin：<b>' + result.userTs + '</b> 次（共 ' + result.userTsLines + ' 行）</div>';
-    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + result.bot4.ts + '</b> 次（共 ' + (result.bot4.lines|0) + ' 行）</div>';
+    html += '<div class="quiz-rank">BOT 的 T-Spin：<b>' + result.bot5.ts + '</b> 次（共 ' + (result.bot5.lines|0) + ' 行）</div>';
     if(result.target){
-      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 T-Spin（' + result.target.lines + ' 行），本应从第 ' + result.target.snapshotPieces + ' 块开始做。</div>';
+      html += '<div class="quiz-rank">CC 原局：第 ' + result.target.eventPiece + ' 块打出 T-Spin（' + result.target.lines + ' 行），本应从第 ' + result.target.snapshotPieces + ' 块开始，共 5 块。</div>';
     }
-    html += '<div class="quiz-locks"><b>你的 4 块：</b>';
+    html += '<div class="quiz-locks"><b>你的 5 块：</b>';
     for(var i=0;i<result.locks.length;i++){
       var l=result.locks[i];
       html += '<div>' + (i+1) + '. ' + l.type + ' · ' + (l.tspin ? ('T-Spin' + (l.lines ? ' ' + l.lines + '行' : '')) : '普通') + '</div>';
     }
     html += '</div>';
-    html += '<div class="quiz-locks"><b>BOT 的 4 块：</b>';
-    var moves=result.bot4.moves||[];
+    html += '<div class="quiz-locks"><b>BOT 的 5 块：</b>';
+    var moves=result.bot5.moves||[];
     for(var j=0;j<moves.length;j++){
       var m=moves[j];
       html += '<div>' + (j+1) + '. ' + m.type + ' · ' + (m.tspin ? ('T-Spin' + (m.lines ? ' ' + m.lines + '行' : '')) : '普通') + '</div>';
@@ -244,6 +254,26 @@
     document.body.appendChild(a); a.click();
     setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 0);
   }
+  function finalizeSingleTopout(){
+    if(!q || phase !== "play") return;
+    phase = "reveal";
+    try{ paused = true; window.__labInputOff = true; var ov=$("overlay"); if(ov) ov.classList.add("hide"); }catch(e){}
+    result = { userRank:999, botRank:(q.bot && q.bot.rank>=0)?q.bot.rank:999, verdict:"你顶出了", cells:[], lock:null, toppedOut:true };
+    results.push({ idx:idx, seed:q.seed, pieces:q.pieces, mode:"single", verdict:"你顶出了", toppedOut:true,
+      question:{ cur:q.cur, hold:q.hold, next:q.next } });
+    renderResult();
+    setNextEnabled(true);
+    setStatus("你顶出了：点下一题继续。");
+  }
+  var overWatch = setInterval(function(){
+    try{
+      if(phase !== "play" || !q) return;
+      if(typeof over !== "undefined" && over){
+        if((q.piecesToPlay || 1) > 1 || q.mode === "tspin") finalizeTspin(true);
+        else finalizeSingleTopout();
+      }
+    }catch(e){}
+  }, 300);
   bind("quizNext", next);
   bind("quizExport", exportResults);
   bind("quizGen", function(){
@@ -279,6 +309,7 @@
         return;
       }
       seedVal = readSeedInput(); setSeedInput(seedVal);
+      var ov0=$("overlay"); if(ov0) ov0.classList.add("hide");
       generateQuestions(seedVal);
     }catch(e){ setTimeout(boot, 50); }
   }
