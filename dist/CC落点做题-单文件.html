@@ -3457,6 +3457,7 @@ let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
 let shakeTargetX = 0, shakeTargetY = 0;
 const SHAKE_K_HOLD = 0.032, SHAKE_DAMP_HOLD = 0.358;   // 按下：柔和
 const SHAKE_K_RELEASE = 0.145, SHAKE_DAMP_RELEASE = 0.762; // 松开：更强、更快
+const SHAKE_MAX = 32;
 function shakeImpulse(dx, dy, mag){
   shakeX += dx * mag; shakeY += dy * mag;
   shakeVX += dx * mag * 0.35; shakeVY += dy * mag * 0.35;
