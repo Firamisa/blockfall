@@ -36,9 +36,6 @@
 try{ if(window.__battleBotThinkMs == null) window.__battleBotThinkMs = 40; }catch(e){}
 var ccOppEnabled = true;
 var zeroOppEnabled = false;
-var botFreeRun = false;
-var zeroLastMs = 0, zeroLastPath = "";
-try{ botFreeRun = localStorage.getItem('lab.botFreeRun') === '1'; }catch(e){}
 var oppStored = null;
 try{ oppStored = localStorage.getItem("lab.botOpp"); }catch(e){}
 if(oppStored === "builtin") ccOppEnabled = false;
@@ -89,21 +86,7 @@ function ccStatusText(){
 }
 function updateCcState(){ ccSetText(el("botCcState"), ccStatusText()); }
 /* #botName 只维护「默认文案」：导入 BOT 时由导入逻辑写名字（优先级更高） */
-function botLiveStats(){
-  try{
-    var live = document.getElementById("botLive");
-    if(!live) return;
-    if(!versusMode() || !BotField){ live.textContent = "BOT：未在人机对战"; return; }
-    var holes=0, maxH=0;
-    for(var c=0;c<10;c++){ var seen=false; for(var r=0;r<40;r++){ if(BotField.board[r][c]){ if(!seen){seen=true; maxH=Math.max(maxH,40-r);} } else if(seen) holes++; } }
-    var lead=(BotField.pieces|0)-(pieces|0);
-    var wait=(!botFreeRun && lead>=2) ? "等待玩家（领先2块）" : "运行中";
-    var lastMs="—";
-    try{ if(zeroOppEnabled && zeroLastMs) lastMs=zeroLastMs+"ms"; else { var a=BotField.planMs||[]; if(a.length) lastMs=Math.round(a[a.length-1])+"ms"; } }catch(e){}
-    live.innerHTML = "<b>"+botDefaultName()+"</b>\n块 "+(BotField.pieces|0)+" · 高 "+maxH+" · 洞 "+holes+" · 规划 "+lastMs+"\n"+wait+(zeroOppEnabled && zeroLastPath ? "\n"+zeroLastPath.slice(0,60) : "");
-  }catch(e){}
-}
-setInterval(botLiveStats,300);
+
 function syncBotName(){
   var nameEl = el("botName");
   if(!nameEl) return;
@@ -243,7 +226,7 @@ function tickBot(dt){
   if(BotField.dead){ finishVersus(true); return; } // BOT 顶出：玩家获胜，本局结束
   if(BotField.clearing || BotField.spawnWait !== null) return;   // 动画/出块窗口内不发动作
   // 对手领先 2 块时暂停出块
-  if(!botFreeRun && BotField.pieces - pieces >= 2) return;
+  if(BotField.pieces - pieces >= 2) return;
   vsBotTickAt -= dt;
   if(vsBotTickAt > 0) return;
   vsBotTickAt = 30; // 每个动作约 30ms，相当于按键节奏（比玩家手速略快一点）
@@ -258,10 +241,7 @@ function tickBot(dt){
   /* DeepSeek-Zero（学习版）：完整动作空间 + 策略网络，在主线程同步规划 */
   if(!vsBotImpl && !ccOppEnabled && zeroOppEnabled && typeof DeepSeekZeroPlan === "function"){
     if(!vsBotPlan || !vsBotPlan.length){
-      var __zt0 = performance.now();
       try{ vsBotPlan = DeepSeekZeroPlan(BotField.toState()) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
-      zeroLastMs = Math.round(performance.now() - __zt0);
-      zeroLastPath = (vsBotPlan || []).join("→");
     }
     act = vsBotPlan.shift() || "hard";
     applyBotAction(act);
@@ -534,8 +514,6 @@ function initOppUi(){
       try{ start(); }catch(e){}
     });
   }
-  var fr=el("botFreeRun");
-  if(fr){ fr.checked=botFreeRun; fr.addEventListener("change",function(){ botFreeRun=!!fr.checked; try{ localStorage.setItem("lab.botFreeRun", botFreeRun?"1":"0"); }catch(e){} }); }
   /* CC 适配器自动禁用（wasm 出错 / 连续规划异常）时把选择器与状态同步回内置。
      ⚠ 只有「适配器自己禁用」才算失败：刚 start() 时 reset() 也会触发一次回调，那时
      CC 可能还没初始化（例如导入 BOT 正在用 / 预热被跳过），不能当成失败回退。 */
