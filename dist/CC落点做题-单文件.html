@@ -2705,8 +2705,12 @@ function snapFieldWraps(){
 /* 每帧写 wrap 的 transform：只用于屏幕震动（玩家侧）。没有震动时清空 transform，
    避免 wrap 变成合成层导致 canvas 被重采样（吸附偏移已用 position:relative 实现）。 */
 function applyFieldTransform(sx, sy){
-  const v = (Math.abs(sx) < 1e-4 && Math.abs(sy) < 1e-4)
-    ? "" : ("translate3d(" + sx.toFixed(3) + "px," + sy.toFixed(3) + "px,0)");
+  /* 振动偏移也吸附到整数设备像素：layout 已由 snapFieldWraps 对齐，这里取整后
+     1:1 采样，避免小数 translate3d 在 dpr=1.25 时把画面重采样成灰边。 */
+  const ax = Math.round(sx * dpr) / dpr;
+  const ay = Math.round(sy * dpr) / dpr;
+  const v = (Math.abs(ax) < 1e-4 && Math.abs(ay) < 1e-4)
+    ? "" : ("translate3d(" + ax + "px," + ay + "px,0)");
   if(boardWrapEl && boardWrapEl.style.transform !== v) boardWrapEl.style.transform = v;
   const bw = el("botWrap");
   if(bw && bw.style.transform) bw.style.transform = "";
@@ -3451,7 +3455,7 @@ function drawMini(force){
 /* SECTION: fx & toast */
 let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
 let shakeTargetX = 0, shakeTargetY = 0;
-const SHAKE_K = 0.026, SHAKE_DAMP = 0.34, SHAKE_MAX = 28;
+const SHAKE_K = 0.058, SHAKE_DAMP = 0.49, SHAKE_MAX = 32;
 function shakeImpulse(dx, dy, mag){
   shakeX += dx * mag; shakeY += dy * mag;
   shakeVX += dx * mag * 0.35; shakeVY += dy * mag * 0.35;
@@ -3471,9 +3475,9 @@ function updateShake(dt){
      这样 DAS 重复触发和软降重复推进不会反复叠加冲量。 */
   let tx = 0, ty = 0;
   if(tune.fxMove){
-    if(held.L.down && !held.R.down) tx = -0.9;
-    else if(held.R.down && !held.L.down) tx = 0.9;
-    if(held.soft) ty = 0.9;
+    if(held.L.down && !held.R.down) tx = -1.6;
+    else if(held.R.down && !held.L.down) tx = 1.6;
+    if(held.soft) ty = 1.3;
   }
   shakeTargetX = tx; shakeTargetY = ty;
   if(!shakeX && !shakeY && !shakeVX && !shakeVY && !tx && !ty) return;
