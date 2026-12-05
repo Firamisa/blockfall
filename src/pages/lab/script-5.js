@@ -129,7 +129,7 @@
     var winGene = winA ? genes.A : genes.B;
     var winEff = Math.max(eA, eB);
     learn.games++;
-    learn.last = (winA ? "AI-A" : "AI-B") + " 效率更高（" + eA.toFixed(2) + " vs " + eB.toFixed(2) + "）";
+    learn.last = (winA ? "DeepSeek-Quad" : "AI-B") + " 效率更高（" + eA.toFixed(2) + " vs " + eB.toFixed(2) + "）";
     if(!learn.bestGene || winEff > learn.bestEff){
       learn.bestGene = {};
       for(var k in BOT_GENE_DEFAULT) learn.bestGene[k] = winGene[k];
@@ -886,7 +886,7 @@
   finishVersus = function(playerWon){
     origFinish(playerWon);
     var t = document.getElementById("ovTitle");
-    if(t) t.textContent = playerWon ? "AI-A 胜" : (ccOppEffective() ? "Cold Clear 胜" : "基准 胜");
+    if(t) t.textContent = playerWon ? "DeepSeek-Quad 胜" : (ccOppEffective() ? "Cold Clear 胜" : "基准 胜");
     endMatch(playerWon);
   };
 
@@ -899,7 +899,7 @@
       var tag = document.createElement("div");
       tag.className = "bot-tag";
       tag.id = "labTagA";
-      tag.textContent = "AI-A";
+      tag.textContent = "DeepSeek-Quad";
       wrap.appendChild(tag);
     }
     var botTag = document.querySelector("#botWrap .bot-tag");
@@ -911,22 +911,22 @@
       card.className = "card lab-side-card";
       card.id = "labCard";
       card.innerHTML =
-        '<h3>对战 BOT · 设置</h3>' +
+        '<h3>DeepSeek-Quad · 设置</h3>' +
         '<table class="lab-tbl">' +
-          '<tr><th></th><th>AI-A</th><th>基准</th></tr>' +
+          '<tr><th></th><th>DeepSeek-Quad</th><th>基准</th></tr>' +
           '<tr><td>攻/块</td><td id="labAEff">0.00</td><td id="labBEff">0.00</td></tr>' +
           '<tr><td>落块</td><td id="labAPcs">0</td><td id="labBPcs">0</td></tr>' +
         '</table>' +
-        '<div class="lab-step lab-note">对战 BOT（一井四消，src/shared/ai-a-simple.js）；勾选「单人」改用经典 6-3 堆叠。</div>' +
-        '<div class="lab-step lab-imp-row"><label title="对战 BOT 遇到被埋洞/高堆时，先跑挖掘 beam 搜索；这个预算越大，允许挖的层数越深（确定性展开数，不用墙钟）">挖掘思考 <input type="number" id="labBattleThinkMs" min="0" max="500" step="10" style="width:64px;background:#111614;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 4px"> ms</label></div>' +
+        '<div class="lab-step lab-note">DeepSeek-Quad（一井四消，src/shared/ai-a-simple.js）；勾选「单人」改用经典 6-3 堆叠。</div>' +
+        '<div class="lab-step lab-imp-row"><label title="DeepSeek-Quad 遇到被埋洞/高堆时，先跑挖掘 beam 搜索；这个预算越大，允许挖的层数越深（确定性展开数，不用墙钟）">挖掘思考 <input type="number" id="labBattleThinkMs" min="0" max="500" step="10" style="width:64px;background:#111614;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 4px"> ms</label></div>' +
         '<div class="lab-step lab-imp-row">' +
           '<label><input type="checkbox" id="labAsync" checked> 异步规划</label>' +
           '<span id="labAsyncState">—</span>' +
         '</div>' +
-        '<details class="lab-adv"><summary>导入 / 导出 AI-A</summary>' +
+        '<details class="lab-adv"><summary>导入 / 导出 DeepSeek-Quad</summary>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label class="lab-imp"><input type="file" id="labBotFileA" accept=".js,text/javascript">导入 AI-A</label>' +
-            '<span id="labBotNameA">AI-A</span>' +
+            '<label class="lab-imp"><input type="file" id="labBotFileA" accept=".js,text/javascript">导入 DeepSeek-Quad</label>' +
+            '<span id="labBotNameA">DeepSeek-Quad</span>' +
             '<button type="button" id="labBotResetA">还原</button>' +
             '<button type="button" id="labBotExpA">导出</button>' +
           '</div>' +
@@ -937,7 +937,7 @@
             '<button type="button" id="labStepBtn">放一块</button>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label title="单人练习：使用经典规划器的 6-3 堆叠（井在第 6 列），不是对战 BOT"><input type="checkbox" id="labSolo"> 单人（6-3 堆叠）</label>' +
+            '<label title="单人练习：使用经典规划器的 6-3 堆叠（井在第 6 列），不是 DeepSeek-Quad"><input type="checkbox" id="labSolo"> 单人（6-3 堆叠）</label>' +
             '<label><input type="checkbox" id="labSameSeq"> 同序列</label>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
@@ -960,7 +960,7 @@
             '<span id="labQuizState">—</span>' +
           '</div>' +
           '<div class="lab-note" id="labQuizPanel"></div>' +
-          '<div class="lab-note" id="labNote">AI-A 调优 · 基准（玩家页 BOT）</div>' +
+          '<div class="lab-note" id="labNote">DeepSeek-Quad · 基准（玩家页 BOT）</div>' +
         '</details>' +
         '<details class="lab-adv" id="labAtkFold"><summary>攻击实验面板</summary></details>';
       var stat = el_("sMode") ? el_("sMode").closest(".card") : null;
@@ -974,7 +974,7 @@
       cardB.innerHTML =
         '<h3>对手 · 设置</h3>' +
         '<div class="lab-step">' +
-          '<label>对手 AI <select id="labOppSel"><option value="base">对战 BOT（镜像）</option><option value="cc">Cold Clear</option></select></label>' +
+          '<label>对手 AI <select id="labOppSel"><option value="base">DeepSeek-Quad（镜像）</option><option value="cc">Cold Clear</option></select></label>' +
         '</div>' +
         '<div class="lab-step"><span id="labCcState">—</span></div>' +
         '<details class="lab-adv"><summary>导入 / 导出 基准</summary>' +
@@ -1565,7 +1565,7 @@
        BOT 区原文（botRegionSource）连同驱动一起打包，玩家页/实验室页都能导入。
        仓库里的标准导出文件由 tools/gen-bots.mjs 生成，两者模板一致。 */
     function labBotSourceText(kind){
-      var nm = (kind === "A") ? "AI-A（经典规划器导出）" : "基准（经典规划器导出）";
+      var nm = (kind === "A") ? "DeepSeek-Quad（经典规划器导出）" : "基准（经典规划器导出）";
       var adv = (kind === "A");
       var src = "";
       try{ src = botRegionSource(); }catch(e){ src = ""; }
@@ -1592,7 +1592,7 @@
         "    for(var i=0;i<NEED.length;i++){\n" +
         "      try{ if(typeof eval(NEED[i]) === \"undefined\") miss.push(NEED[i]); }catch(e){ miss.push(NEED[i]); }\n" +
         "    }\n" +
-        "    if(miss.length) throw new Error(\"导出的 AI-A 缺少引擎依赖: \" + miss.join(\", \"));\n" +
+        "    if(miss.length) throw new Error(\"导出的 DeepSeek-Quad 缺少引擎依赖: \" + miss.join(\", \"));\n" +
         "  })();\n" +
         "  var BOT_GENE_VER = " + Number(geneVer) + ";\n" +
         "  var BOT_GENE_DEFAULT = " + JSON.stringify(gene) + ";\n" +
@@ -1671,12 +1671,12 @@
         if(fileIn) fileIn.value = "";
       };
       if(expBtn) expBtn.onclick = function(){
-        labDownload(labBotSourceText(kind), kind === "A" ? "AI-A-BOT.js" : "基准-BOT.js");
+        labDownload(labBotSourceText(kind), kind === "A" ? "DeepSeek-Quad-BOT.js" : "基准-BOT.js");
       };
     }
     wireImport("labBotFileA", "labBotNameA", "labBotResetA", "labBotExpA", function(b){
       importedBotA = b; plan = []; previewA = null;
-    }, "AI-A", "A");
+    }, "DeepSeek-Quad", "A");
     wireImport("labBotFile", "labBotName", "labBotReset", "labBotExp", function(b){
       importedBot = b; vsBotPlan = []; previewB = null;
     }, "基准", "B");
@@ -1829,7 +1829,7 @@
     var note = el_("labNote");
     if(note){
       var goalLabel = ({ well: "建井", dig: "挖掘", stack: "进攻/整理" })[goalA] || goalA;
-      note.textContent = "AI-A 目标: " + goalLabel + " · 井列 " +
+      note.textContent = "DeepSeek-Quad 目标: " + goalLabel + " · 井列 " +
         (wellA >= 0 ? wellA : "—") + " / 基准 井列 " + (wellB >= 0 ? wellB : "—");
       if(window.__garbageTrain) note.textContent += " · 垃圾训练 波" + trainWaves + "（下一波第 " + trainNextAt + " 块）";
       setT("labTrainState", window.__garbageTrain ? ("垃圾训练 波" + trainWaves + " · 下一波 " + trainNextAt + " 块") : "—");

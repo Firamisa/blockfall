@@ -361,6 +361,11 @@ body.solo-bf #boardWrap,body.solo-nuke #boardWrap{padding-left:14px}
   .bf-eval-actions .btn{font-size:10px;padding:4px 4px}
 }
 
+/* 下拉选项在深色主题下保持高对比度：避免系统灰白字看不清 */
+select{color-scheme:dark}
+select option{background-color:#111634;color:#f2f5ff}
+select option:checked{background-color:#2b4c8c;color:#ffffff}
+
 /* CC 落点做题独立页：复用 player 样式，只保留单板 + 做题侧栏 */
 body.quiz-page .bot-side,
 body.quiz-page .bot-wrap,
@@ -370,7 +375,6 @@ body.quiz-page #botWrap{display:none !important;}
 body.quiz-page .topbar #btnStart,
 body.quiz-page .topbar #btnPause,
 body.quiz-page .topbar .chips{display:none !important;}
-body.quiz-page #overlay{display:none !important;}
 body.quiz-page .stat-card,
 body.quiz-page .clear-card{display:none !important;}
 body.quiz-page main.stage{grid-template-columns:auto minmax(300px,auto) minmax(230px,280px);justify-content:center;align-items:start;gap:18px;}
@@ -394,3 +398,30 @@ body.quiz-page .quiz-card{position:sticky;top:16px;}
   body.quiz-page .quiz-side{grid-column:2;width:auto;max-width:none;}
   body.quiz-page .quiz-card{position:static;}
 }
+
+.quiz-seedrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0;color:#9fb0e2;font-size:12px}
+.quiz-seedrow label{display:flex;align-items:center;gap:4px;white-space:nowrap;flex:0 0 auto}
+.quiz-seedrow input{width:116px;background:#111634;color:#dfe6ff;border:1px solid #344a7d;border-radius:6px;padding:5px 7px;font:inherit}
+.quiz-seedrow button{white-space:nowrap;padding:5px 8px}
+
+.quiz-moderow{display:flex;align-items:center;gap:6px;margin:4px 0;color:#9fb0e2;font-size:12px}
+.quiz-moderow select{background:#111634;color:#dfe6ff;border:1px solid #344a7d;border-radius:6px;padding:5px 7px;font:inherit}
+.quiz-locks{font-size:12px;color:#b9c7ee;margin:6px 0;line-height:1.6}
+.quiz-locks div{white-space:nowrap}
+
+.quiz-busy{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(7,11,22,.92);color:#dfe6ff;font-size:14px;border-radius:8px}
+.quiz-busy.hide{display:none}
+.quiz-spinner{width:28px;height:28px;border:3px solid rgba(110,168,255,.25);border-top-color:#6ea8ff;border-radius:50%;animation:quizspin .8s linear infinite}
+@keyframes quizspin{to{transform:rotate(360deg)}}
+
+.quiz-solbtns{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.quiz-solbtn{padding:3px 6px;font-size:11px}
+
+body.quiz-page .quiz-side .quiz-card{max-height:calc(100vh - 32px);overflow-y:auto;overscroll-behavior:contain}
+.quiz-result{max-height:none}
+.quiz-result details{margin-top:6px}
+
+/* 下拉选项在深色主题下保持高对比度：避免系统灰白字看不清 */
+select{color-scheme:dark}
+select option{background-color:#111634;color:#f2f5ff}
+select option:checked{background-color:#2b4c8c;color:#ffffff}

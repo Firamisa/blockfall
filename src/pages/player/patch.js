@@ -49,7 +49,7 @@ var ccPieceMode = 0;          // 0 = CC 接管；1 = 本块已回退内置
 var ccPieceQueue = [];        // 本块回退时的内置动作队列（块变化时清空）
 var ccPieceFallbacks = 0;     // 本局累计「本块回退内置」次数（状态栏 / 报告用）
 
-function botDefaultName(){ return ccOppEnabled ? "Cold Clear（默认）" : "对战 BOT"; }
+function botDefaultName(){ return ccOppEnabled ? "Cold Clear（默认）" : "DeepSeek-Quad"; }
 function ccSetText(node, txt){
   if(!node || node.textContent === txt) return;
   node.textContent = txt;

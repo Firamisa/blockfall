@@ -207,7 +207,7 @@ let vsBotImpl = null;
 /* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
    没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
 const DEFAULT_BOT = {
-  name: "对战 BOT",
+  name: "DeepSeek-Quad",
   next: function(state){
     if(!state.cur) return null;
     if(!vsBotPlan.length){

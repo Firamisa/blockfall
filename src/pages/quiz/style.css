@@ -52,3 +52,8 @@ body.quiz-page .quiz-card{position:sticky;top:16px;}
 body.quiz-page .quiz-side .quiz-card{max-height:calc(100vh - 32px);overflow-y:auto;overscroll-behavior:contain}
 .quiz-result{max-height:none}
 .quiz-result details{margin-top:6px}
+
+/* 下拉选项在深色主题下保持高对比度：避免系统灰白字看不清 */
+select{color-scheme:dark}
+select option{background-color:#111634;color:#f2f5ff}
+select option:checked{background-color:#2b4c8c;color:#ffffff}

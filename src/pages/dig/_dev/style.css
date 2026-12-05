@@ -437,3 +437,8 @@ body.dig-page .topbar{gap:10px}
   .dig-kv-row{font-size:10px}
   .dig-tbl{font-size:9px}
 }
+
+/* 下拉选项在深色主题下保持高对比度：避免系统灰白字看不清 */
+select{color-scheme:dark}
+select option{background-color:#111634;color:#f2f5ff}
+select option:checked{background-color:#2b4c8c;color:#ffffff}

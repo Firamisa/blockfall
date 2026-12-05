@@ -360,3 +360,8 @@ body.solo-bf #boardWrap,body.solo-nuke #boardWrap{padding-left:14px}
   .bf-cmp{font-size:9px}
   .bf-eval-actions .btn{font-size:10px;padding:4px 4px}
 }
+
+/* 下拉选项在深色主题下保持高对比度：避免系统灰白字看不清 */
+select{color-scheme:dark}
+select option{background-color:#111634;color:#f2f5ff}
+select option:checked{background-color:#2b4c8c;color:#ffffff}

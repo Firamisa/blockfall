@@ -235,9 +235,9 @@ window.ATKEXP = (function(){
         (cfg[t.k] > 0 ? " checked" : "") + '><span>' + t.name + '</span></label>';
     }
     card.innerHTML =
-      '<h3>AI-A 调优 vs 基准 <span class="atk-badge" id="atkBadge">A 调 / 基准</span></h3>' +
+      '<h3>DeepSeek-Quad 调优 vs 基准 <span class="atk-badge" id="atkBadge">A 调 / 基准</span></h3>' +
       '<table class="lab-tbl">' +
-        '<tr><th></th><th>AI-A 调</th><th>基准</th></tr>' +
+        '<tr><th></th><th>DeepSeek-Quad 调</th><th>基准</th></tr>' +
         '<tr><td>攻/块</td><td id="atkCtrlEff">—</td><td id="atkExpEff">—</td></tr>' +
         '<tr><td>送达/块</td><td id="atkCtrlSent">—</td><td id="atkExpSent">—</td></tr>' +
         '<tr><td>旋消</td><td id="atkCtrlSpin">0</td><td id="atkExpSpin">0</td></tr>' +
@@ -246,9 +246,9 @@ window.ATKEXP = (function(){
         '<tr><td>连击 / B2B</td><td id="atkCtrlCombo">0 / 0</td><td id="atkExpCombo">0 / 0</td></tr>' +
         '<tr><td>局 / 胜</td><td id="atkCtrlGames">0</td><td id="atkExpGames">0</td></tr>' +
       '</table>' +
-      '<div class="atk-note" id="atkNote">AI-A 调优 · 基准（玩家页 BOT，无附加方案）</div>' +
+      '<div class="atk-note" id="atkNote">DeepSeek-Quad · 基准（玩家页 BOT，无附加方案）</div>' +
       '<details class="atk-doc"><summary>两边的打法</summary>' +
-        '<b>AI-A（调优）</b>：调优基因（每局 ±30% 扰动）+ 实验室新增的 I 井/T 槽权重。' +
+        '<b>DeepSeek-Quad（调优）</b>：调优基因（每局 ±30% 扰动）+ 实验室新增的 I 井/T 槽权重。' +
         'TSD 4 攻 / 2 行、TST 6 攻 / 3 行，攻击效率是四消（4 攻 / 4 行）的两倍；' +
         '有 TSD 及以上的现成路线就先打，四消留到没有 T 槽时。<br>' +
         '<b>平墙</b>：堆井期其余 9 列差 ≤2 最好，3~4 行只轻微扣分（I 一次能补 4 行），' +
@@ -337,7 +337,7 @@ window.ATKEXP = (function(){
     var d = (total.exp.pieces > 0 && total.ctrl.pieces > 0)
       ? (total.exp.atk / total.exp.pieces - total.ctrl.atk / total.ctrl.pieces) : 0;
     note.textContent =
-      "AI-A：地形 + 攻击调优 · 基准：玩家页 BOT\n" +
+      "DeepSeek-Quad：地形 + 攻击调优 · 基准：玩家页 BOT\n" +
       "累计差（B-A） " + (d >= 0 ? "+" : "") + f2(d) + " 攻/块\n" +
       "基准 吃垃圾 " + total.exp.taken + " 行 · 勾选方案下一手生效";
   }

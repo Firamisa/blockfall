@@ -273,3 +273,8 @@ table.score td b{color:var(--accent);font-variant-numeric:tabular-nums}
 .lab-quiz-meta{color:#9fb0e2;font-size:12px;margin:4px 0}
 .lab-quiz-meta button{margin:2px 4px 2px 0}
 .lab-quiz-cands{font-size:11px;color:#8fa3d9;line-height:1.5}
+
+/* 下拉选项在深色主题下保持高对比度：避免系统灰白字看不清 */
+select{color-scheme:dark}
+select option{background-color:#111634;color:#f2f5ff}
+select option:checked{background-color:#2b4c8c;color:#ffffff}
