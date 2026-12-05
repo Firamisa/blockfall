@@ -374,6 +374,11 @@ select option:checked{background-color:#2b4c8c;color:#ffffff}
 
 .bot-live{font-size:11px;line-height:1.45;color:#dbe7ff;background:#0d1430;border:1px solid #25345f;border-radius:7px;padding:5px 7px;margin:4px 0;white-space:pre-wrap}
 .bot-live b{color:#7fe3ff}
+
+body.versus #botImpCard{max-width:min(190px,22vw);overflow:hidden}
+body.versus #botImpCard .bot-imp-name{overflow-wrap:anywhere}
+#botOppSel{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.bot-live{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -498,7 +503,7 @@ select option:checked{background-color:#2b4c8c;color:#ffffff}
         <button type="button" id="botReset">还原</button>
       </div>
       <div class="bot-imp-name" id="botName">DeepSeek-Quad</div>
-      <div class="bot-imp-row"><span>对手 AI</span><select id="botOppSel"><option value="cc">Cold Clear（默认）</option><option value="builtin">DeepSeek-Quad（内置）</option><option value="zero">DeepSeek-Zero（学习版）</option></select><span id="botCcState"></span></div>
+      <div class="bot-imp-row"><span>对手 AI</span><select id="botOppSel"><option value="cc">Cold Clear</option><option value="builtin">DeepSeek-Quad</option><option value="zero">DeepSeek-Zero</option></select><span id="botCcState"></span></div>
       <div class="bot-imp-name" id="botAsync">规划：—</div>
       <div class="bot-live" id="botLive">BOT：—</div>
       <label class="bot-imp-row" style="cursor:pointer"><input type="checkbox" id="botFreeRun"><span>BOT 自由行动（观战，不等待玩家）</span></label>
