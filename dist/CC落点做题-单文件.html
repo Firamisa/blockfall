@@ -3455,7 +3455,8 @@ function drawMini(force){
 /* SECTION: fx & toast */
 let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
 let shakeTargetX = 0, shakeTargetY = 0;
-const SHAKE_K = 0.058, SHAKE_DAMP = 0.49, SHAKE_MAX = 32;
+const SHAKE_K_HOLD = 0.032, SHAKE_DAMP_HOLD = 0.358;   // 按下：柔和
+const SHAKE_K_RELEASE = 0.145, SHAKE_DAMP_RELEASE = 0.762; // 松开：更强、更快
 function shakeImpulse(dx, dy, mag){
   shakeX += dx * mag; shakeY += dy * mag;
   shakeVX += dx * mag * 0.35; shakeVY += dy * mag * 0.35;
@@ -3482,8 +3483,11 @@ function updateShake(dt){
   shakeTargetX = tx; shakeTargetY = ty;
   if(!shakeX && !shakeY && !shakeVX && !shakeVY && !tx && !ty) return;
   const f = Math.min(2, dt / 16.667);
-  shakeVX += ((shakeTargetX - shakeX) * SHAKE_K - shakeVX * SHAKE_DAMP) * f;
-  shakeVY += ((shakeTargetY - shakeY) * SHAKE_K - shakeVY * SHAKE_DAMP) * f;
+  const returning = !shakeTargetX && !shakeTargetY;
+  const k = returning ? SHAKE_K_RELEASE : SHAKE_K_HOLD;
+  const c = returning ? SHAKE_DAMP_RELEASE : SHAKE_DAMP_HOLD;
+  shakeVX += ((shakeTargetX - shakeX) * k - shakeVX * c) * f;
+  shakeVY += ((shakeTargetY - shakeY) * k - shakeVY * c) * f;
   shakeX += shakeVX * f; shakeY += shakeVY * f;
   if(Math.abs(shakeX - shakeTargetX) < 0.03 && Math.abs(shakeY - shakeTargetY) < 0.03 &&
      Math.abs(shakeVX) < 0.03 && Math.abs(shakeVY) < 0.03 && !shakeTargetX && !shakeTargetY){
