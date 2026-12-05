@@ -576,7 +576,7 @@ function playerTakeGarbage(lines){
   }
   if(topout){ finish(); return hole; }
   bgmAccent("garbage", { lines: lines });   // 配乐：低频闷响提示“被抬了”
-  if(tune.fx) shake(2 + lines);
+  if(tune.fxGarbage) shakeGarbage(lines);
   beep(150, .05, "square", .02);
   return hole;
 }
@@ -3091,7 +3091,8 @@ function syncTuneUI(){
   }
   const swDynEl = el("swBgmDynamic");
   if(swDynEl) swDynEl.classList.toggle("on", tune.bgmDynamic !== false);
-  el("swFx").classList.toggle("on", !!tune.fx);
+  el("swFxMove").classList.toggle("on", tune.fxMove !== false);
+  el("swFxGarbage").classList.toggle("on", tune.fxGarbage !== false);
   const swBfTr = el("swBfTraining");
   if(swBfTr) swBfTr.classList.toggle("on", !!tune.bfTrainingPressure);
   el("inPreRot").value = preModeOf("rot");
@@ -3130,7 +3131,7 @@ function syncTuneUI(){
     b.addEventListener("click", toggle);
     b.addEventListener("keydown", function(e){ if(e.code === "Space" || e.code === "Enter"){ e.preventDefault(); toggle(); } });
   };
-  sw("swGhost","ghost",600); sw("swSound","sound",760); sw("swFx","fx",500);
+  sw("swGhost","ghost",600); sw("swSound","sound",760); sw("swFxMove","fxMove",500); sw("swFxGarbage","fxGarbage",500);
   /* 背景音乐三件套（只有玩家页有）：开关 / 独立音量 / 局势联动。
      改了立刻生效，不需要重开一局。 */
   const bgmSwitch = function(id, key, onFreq){
@@ -4044,7 +4045,7 @@ window.addEventListener("resize", layout);
         const pw = document.getElementById("boardWrap"), bw = document.getElementById("botWrap");
         const pt = pw ? getComputedStyle(pw).transform : "?";
         const bt = bw ? getComputedStyle(bw).transform : "?";
-        const shakeOff = !(typeof shakeMag === "number" && shakeMag > 0.12);
+        const shakeOff = !(Math.abs(shakeX) > 0.12 || Math.abs(shakeY) > 0.12);
         chk("NO_COMPOSITE_TRANSFORM", shakeOff && (pt === "none" || pt === "") && (bt === "none" || bt === ""),
           "playerTransform=" + pt + " botTransform=" + bt);
         /* 吸附用 position:relative 的 left/top 实现：wrap 的内联值必须等于 FIELD_SNAP（没偏移时为空） */

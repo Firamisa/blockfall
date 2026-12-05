@@ -250,8 +250,12 @@
           <div class="switch" id="swSound" role="switch" tabindex="0"></div>
         </div>
         <div class="field">
-          <label>屏幕震动 / 消除闪白<i>视觉反馈开关</i></label>
-          <div class="switch" id="swFx" role="switch" tabindex="0"></div>
+          <label>移动/软降/硬降/消行<i>向相同方向振动并缓慢回弹</i></label>
+          <div class="switch" id="swFxMove" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>受到垃圾行<i>垃圾行抬起时振动</i></label>
+          <div class="switch" id="swFxGarbage" role="switch" tabindex="0"></div>
         </div>
       </div>
       <p class="hint">等级每消 10 行提升 1 级，下落间隔按 <b>0.8 − 0.007 × (等级 − 1)</b> 的幂次曲线递减（现代节奏标准），19 级起封顶 20G（0.83ms/格，速度与刷新率无关）。软降按每格 1 分、硬降按每格 2 分计入得分。出块间隔越短节奏越紧凑；预输入是点击型的：窗口内按一下就会锁存，方块出现时结算一次，松手不取消。</p>

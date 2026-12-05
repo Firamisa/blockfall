@@ -99,7 +99,7 @@ const ACTIONS = [
   ["undo","撤销","练习模式：撤回上一次落块（Ctrl+Z）"],
   ["redo","重做","练习模式：恢复被撤销的落块（Ctrl+Y）"]
 ];
-const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
+const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, fxMove:true, fxGarbage:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
 
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
@@ -189,6 +189,10 @@ let tune = loadJSON(STORE_TUNE, DEFAULT_TUNE);
 /* 旧存档迁移：皮肤的默认值改成了「描边」。
    只有“老存档”（还没写过 skinVersion 的那份）才迁移，用户之后自己选的皮肤照常保存、不再被覆盖。 */
 const rawTune = (function(){ try{ return JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); }catch(e){ return null; } })();
+if(rawTune){
+  if(rawTune.fxMove === undefined) tune.fxMove = rawTune.fx !== false;
+  if(rawTune.fxGarbage === undefined) tune.fxGarbage = rawTune.fx !== false;
+}
 /* 音效一次性修复：早期版本/测试页面可能把 fx 写成 false 存在本地，
    这里只在「从未写过 soundVersion」时把它恢复成开，之后用户自己关掉不会再被覆盖。 */
 if(rawTune && rawTune.soundVersion !== 1){
@@ -866,6 +870,10 @@ function tryMove(dx, dy){
     }
     if(dx !== 0) moveSfx("h");
     else if(dy > 0 && held.soft) moveSfx("v");
+    if(tune.fxMove){
+      if(dx !== 0) shakeImpulse(dx, 0, 0.8);
+      else if(dy > 0 && held.soft) shakeImpulse(0, 1, 0.8);
+    }
     return true;
   }
   return false;
@@ -1262,11 +1270,12 @@ function lockPiece(){
   ilog("LOCK", cur.type + " x" + cur.x + " y" + cur.y + " r" + cur.rot + " 消" + full.length +
     (spin.spin ? (spin.mini ? " mini" : " T-Spin") : "") + (viaHardDrop ? " 硬降" : "") + "  " + inHeldText());
   inLogX = null;
+  if(viaHardDrop && tune.fxMove) shakeImpulse(0, 1, 2.6);
   if(viaHardDrop) sfxHardDrop();
   else if(!full.length && !spin.spin) sfxLock();
   cur = null;
   if(full.length){
-    if(tune.fx) shake(full.length >= 4 ? 7 : 3);
+    if(tune.fxMove) shakeImpulse(0, 1, full.length >= 4 ? 7 : 3);
   } else {
     combo = -1;
   }
@@ -1449,7 +1458,7 @@ function reset(){
   try{ window.__resetN = (window.__resetN || 0) + 1; }catch(e){}
   if(versusMode()){ vsBotPlan = []; playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
   else if(soloBackfireMode() || soloNukeMode()){ playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0; window.__bfPush = 0; window.__bfApplied = 0; }
-  playMs = 0; pieces = 0; hudLevel = 0; shakeMag = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
+  playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false; forceLock = false; forcedFall = false;
   clearInputState();
   clearing = null; spawnWait = null; cur = null; curSpawn = null; over = false; paused = false; pausedByModal = false;
@@ -1581,7 +1590,7 @@ function loop(ts){
   updateHeldClock();
   if(dt > 40) ilog("!!STALL", "本帧 dt=" + dt.toFixed(0) + "ms（主线程被卡；横移按真实按住时长算，不受影响）");
   inLogFrameTick();
-  if(shakeMag > 0) shakeMag = Math.max(0, shakeMag - dt * 0.045); // 屏幕震动衰减
+  updateShake(dt);
   if(versusMode() && running && !paused && !over) tickBot(dt);
   if(!running || paused || over){ draw(); drawMini(); return; }
   if(forceLock){
@@ -2243,12 +2252,7 @@ function draw(){
   /* 屏幕震动：只位移玩家场地容器（含遮罩、飘字、overlay canvas）。
      设备像素吸附不在这里做（用 position:relative 的亚像素偏移，见 snapFieldWraps）：
      translate3d 会生成合成层，dpr=1.25 时按 0.5 设备像素重采样 → 画布反而变糊。 */
-  let shX = 0, shY = 0;
-  if(shakeMag > 0.12){
-    shX = (Math.random() * 2 - 1) * shakeMag;
-    shY = (Math.random() * 2 - 1) * shakeMag * 0.7;
-  }
-  applyFieldTransform(shX, shY);
+  applyFieldTransform(shakeX, shakeY);
   const W = cvBoard.width, H = cvBoard.height;
   ctxB.clearRect(0,0,W,H);
   ctxB.fillStyle = "#080b18"; ctxB.fillRect(0,0,W,H);
@@ -2625,8 +2629,32 @@ function drawMini(force){
 }
 
 /* SECTION: fx & toast */
-let shakeMag = 0;
-function shake(m){ shakeMag = Math.max(shakeMag, m); }
+let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
+const SHAKE_K = 0.026, SHAKE_DAMP = 0.15, SHAKE_MAX = 28;
+function shakeImpulse(dx, dy, mag){
+  shakeX += dx * mag; shakeY += dy * mag;
+  shakeVX += dx * mag * 0.35; shakeVY += dy * mag * 0.35;
+  shakeX = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeX));
+  shakeY = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeY));
+}
+function shakeGarbage(lines){
+  const m = 2 + (lines | 0);
+  shakeX += (Math.random() * 2 - 1) * m * 0.55;
+  shakeY += m;
+  shakeVY += m * 0.35;
+  shakeX = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeX));
+  shakeY = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeY));
+}
+function updateShake(dt){
+  if(!shakeX && !shakeY && !shakeVX && !shakeVY) return;
+  const f = Math.min(2, dt / 16.667);
+  shakeVX += (-shakeX * SHAKE_K - shakeVX * SHAKE_DAMP) * f;
+  shakeVY += (-shakeY * SHAKE_K - shakeVY * SHAKE_DAMP) * f;
+  shakeX += shakeVX * f; shakeY += shakeVY * f;
+  if(Math.abs(shakeX) < 0.03 && Math.abs(shakeY) < 0.03 && Math.abs(shakeVX) < 0.03 && Math.abs(shakeVY) < 0.03){
+    shakeX = shakeY = shakeVX = shakeVY = 0;
+  }
+}
 const toastEl = document.getElementById("toast");
 function toast(text, big){
   const d = document.createElement("div");
