@@ -2208,7 +2208,7 @@ function reset(){
   try{ window.__resetN = (window.__resetN || 0) + 1; }catch(e){}
   if(versusMode()){ vsBotPlan = []; playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
   else if(soloBackfireMode() || soloNukeMode()){ playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0; window.__bfPush = 0; window.__bfApplied = 0; }
-  playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; shakeTargetX = 0; shakeTargetY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
+  playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; shakeTargetX = 0; shakeTargetY = 0; garbageJitterMag = 0; garbageJitterX = 0; garbageJitterY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false; forceLock = false; forcedFall = false;
   clearInputState();
   clearing = null; spawnWait = null; cur = null; curSpawn = null; edgeBumpSide = null; over = false; paused = false; pausedByModal = false;
@@ -3006,7 +3006,7 @@ function draw(){
   /* 屏幕震动：只位移玩家场地容器（含遮罩、飘字、overlay canvas）。
      设备像素吸附不在这里做（用 position:relative 的亚像素偏移，见 snapFieldWraps）：
      translate3d 会生成合成层，dpr=1.25 时按 0.5 设备像素重采样 → 画布反而变糊。 */
-  applyFieldTransform(shakeX, shakeY);
+  applyFieldTransform(shakeX + garbageJitterX, shakeY + garbageJitterY);
   const W = cvBoard.width, H = cvBoard.height;
   ctxB.clearRect(0,0,W,H);
   ctxB.fillStyle = "#080b18"; ctxB.fillRect(0,0,W,H);
@@ -3386,6 +3386,7 @@ function drawMini(force){
 let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
 let shakeTargetX = 0, shakeTargetY = 0;
 let edgeBumpSide = null;
+let garbageJitterMag = 0, garbageJitterX = 0, garbageJitterY = 0;
 const SHAKE_K_HOLD = 0.18, SHAKE_DAMP_HOLD = 0.849;   // 按下：快速到位
 const SHAKE_K_RELEASE = 0.36, SHAKE_DAMP_RELEASE = 1.2; // 松开：更强、更快
 const SHAKE_MAX = 32;
@@ -3396,13 +3397,18 @@ function shakeImpulse(dx, dy, mag){
   shakeY = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeY));
 }
 function shakeGarbage(lines){
-  const m = 2 + (lines | 0);
-  /* 垃圾抬起只做纯垂直振动：避免随机横向位移让当前块看起来像被挪走。 */
-  shakeY += m;
-  shakeVY += m * 0.35;
-  shakeY = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeY));
+  if(!tune.fxGarbage) return;
+  /* 垃圾行用独立随机抖动包络（旧版手感）：逐帧随机 X/Y，短时间衰减。 */
+  garbageJitterMag = Math.max(garbageJitterMag, 2 + (lines | 0));
 }
 function updateShake(dt){
+  if(garbageJitterMag > 0.01){
+    garbageJitterX = (Math.random() * 2 - 1) * garbageJitterMag;
+    garbageJitterY = (Math.random() * 2 - 1) * garbageJitterMag * 0.7;
+    garbageJitterMag = Math.max(0, garbageJitterMag - dt * 0.045);
+  } else {
+    garbageJitterMag = 0; garbageJitterX = 0; garbageJitterY = 0;
+  }
   /* 按住方向 / 软降时保持一个稳定目标偏移；松开后目标归零，弹簧只回弹一次。
      这样 DAS 重复触发和软降重复推进不会反复叠加冲量。 */
   let tx = 0, ty = 0;
