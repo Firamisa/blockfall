@@ -881,7 +881,11 @@ function tryMove(dx, dy){
     for(const [c] of occupied(cur.type, cur.rot, cur.x, cur.y)){
       if((dx < 0 && c + dx < 0) || (dx > 0 && c + dx >= COLS)){ edge = true; break; }
     }
-    if(edge) edgeBumpSide = side;
+    if(edge && edgeBumpSide !== side){
+      edgeBumpSide = side;
+      shakeX = dx * 1.6;
+      shakeVX = 0;
+    }
   }
   return false;
 }
@@ -2643,8 +2647,8 @@ function drawMini(force){
 let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
 let shakeTargetX = 0, shakeTargetY = 0;
 let edgeBumpSide = null;
-const SHAKE_K_HOLD = 0.032, SHAKE_DAMP_HOLD = 0.358;   // 按下：柔和
-const SHAKE_K_RELEASE = 0.145, SHAKE_DAMP_RELEASE = 0.762; // 松开：更强、更快
+const SHAKE_K_HOLD = 0.18, SHAKE_DAMP_HOLD = 0.849;   // 按下：快速到位
+const SHAKE_K_RELEASE = 0.36, SHAKE_DAMP_RELEASE = 1.2; // 松开：更强、更快
 const SHAKE_MAX = 32;
 function shakeImpulse(dx, dy, mag){
   shakeX += dx * mag; shakeY += dy * mag;
