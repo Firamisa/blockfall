@@ -3230,10 +3230,9 @@ function shakeImpulse(dx, dy, mag){
 }
 function shakeGarbage(lines){
   const m = 2 + (lines | 0);
-  shakeX += (Math.random() * 2 - 1) * m * 0.55;
+  /* 垃圾抬起只做纯垂直振动：避免随机横向位移让当前块看起来像被挪走。 */
   shakeY += m;
   shakeVY += m * 0.35;
-  shakeX = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeX));
   shakeY = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeY));
 }
 function updateShake(dt){
