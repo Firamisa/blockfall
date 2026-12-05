@@ -1671,10 +1671,6 @@ function tryMove(dx, dy){
     }
     if(dx !== 0) moveSfx("h");
     else if(dy > 0 && held.soft) moveSfx("v");
-    if(tune.fxMove){
-      if(dx !== 0) shakeImpulse(dx, 0, 0.8);
-      else if(dy > 0 && held.soft) shakeImpulse(0, 1, 0.8);
-    }
     return true;
   }
   return false;
@@ -2259,7 +2255,7 @@ function reset(){
   try{ window.__resetN = (window.__resetN || 0) + 1; }catch(e){}
   if(versusMode()){ vsBotPlan = []; playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
   else if(soloBackfireMode() || soloNukeMode()){ playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0; window.__bfPush = 0; window.__bfApplied = 0; }
-  playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
+  playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; shakeTargetX = 0; shakeTargetY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false; forceLock = false; forcedFall = false;
   clearInputState();
   clearing = null; spawnWait = null; cur = null; curSpawn = null; over = false; paused = false; pausedByModal = false;
@@ -3431,7 +3427,8 @@ function drawMini(force){
 
 /* SECTION: fx & toast */
 let shakeX = 0, shakeY = 0, shakeVX = 0, shakeVY = 0;
-const SHAKE_K = 0.026, SHAKE_DAMP = 0.15, SHAKE_MAX = 28;
+let shakeTargetX = 0, shakeTargetY = 0;
+const SHAKE_K = 0.026, SHAKE_DAMP = 0.34, SHAKE_MAX = 28;
 function shakeImpulse(dx, dy, mag){
   shakeX += dx * mag; shakeY += dy * mag;
   shakeVX += dx * mag * 0.35; shakeVY += dy * mag * 0.35;
@@ -3447,12 +3444,22 @@ function shakeGarbage(lines){
   shakeY = Math.max(-SHAKE_MAX, Math.min(SHAKE_MAX, shakeY));
 }
 function updateShake(dt){
-  if(!shakeX && !shakeY && !shakeVX && !shakeVY) return;
+  /* 按住方向 / 软降时保持一个稳定目标偏移；松开后目标归零，弹簧只回弹一次。
+     这样 DAS 重复触发和软降重复推进不会反复叠加冲量。 */
+  let tx = 0, ty = 0;
+  if(tune.fxMove){
+    if(held.L.down && !held.R.down) tx = -0.9;
+    else if(held.R.down && !held.L.down) tx = 0.9;
+    if(held.soft) ty = 0.9;
+  }
+  shakeTargetX = tx; shakeTargetY = ty;
+  if(!shakeX && !shakeY && !shakeVX && !shakeVY && !tx && !ty) return;
   const f = Math.min(2, dt / 16.667);
-  shakeVX += (-shakeX * SHAKE_K - shakeVX * SHAKE_DAMP) * f;
-  shakeVY += (-shakeY * SHAKE_K - shakeVY * SHAKE_DAMP) * f;
+  shakeVX += ((shakeTargetX - shakeX) * SHAKE_K - shakeVX * SHAKE_DAMP) * f;
+  shakeVY += ((shakeTargetY - shakeY) * SHAKE_K - shakeVY * SHAKE_DAMP) * f;
   shakeX += shakeVX * f; shakeY += shakeVY * f;
-  if(Math.abs(shakeX) < 0.03 && Math.abs(shakeY) < 0.03 && Math.abs(shakeVX) < 0.03 && Math.abs(shakeVY) < 0.03){
+  if(Math.abs(shakeX - shakeTargetX) < 0.03 && Math.abs(shakeY - shakeTargetY) < 0.03 &&
+     Math.abs(shakeVX) < 0.03 && Math.abs(shakeVY) < 0.03 && !shakeTargetX && !shakeTargetY){
     shakeX = shakeY = shakeVX = shakeVY = 0;
   }
 }
