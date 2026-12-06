@@ -78,7 +78,10 @@ function kickTable(type){
 const DEFAULT_KEYS = {
   left:"ArrowLeft", right:"ArrowRight", cw:"ArrowUp", ccw:"KeyZ", flip:"KeyA",
   soft:"ArrowDown", hard:"Space", hold:"KeyC", pause:"KeyP", restart:"KeyR",
-  undo:"Ctrl+KeyZ", redo:"Ctrl+KeyY"
+  undo:"Ctrl+KeyZ", redo:"Ctrl+KeyY",
+  /* 「下一题」：只有挖掘挑战页把它加进设置面板（dig.js 会往 ACTIONS 里补一行），
+     其它页面按键没有绑定动作；默认 N。 */
+  nextPuzzle:"KeyN"
 };
 const KEY_LABELS = {
   ArrowLeft:"←", ArrowRight:"→", ArrowUp:"↑", ArrowDown:"↓", Space:"空格",
@@ -104,6 +107,12 @@ const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, reset
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
 function practiceMode(){ return tune.mode === "practice"; }
+/* 【挖掘挑战页 additive 钩子】实时试做展开右侧 BOT 场地时，引擎模式会临时切到 versus（双场地排版），
+   但玩家自己这一侧必须继续按「练习模式」规则玩（无限 HOLD、撤销等）。
+   这个标志只由挖掘挑战页在实时试做期间设置，其它页面恒为 false/未定义。 */
+function playerPracticeLike(){
+  return practiceMode() || (typeof window !== "undefined" && !!window.__digPlayerPractice);
+}
 function versusMode(){ return tune.mode === "versus"; }
 function soloBackfireMode(){ return tune.mode === "backfire"; }
 /* 核弹练习：攻击「直接」变成自己的待抬垃圾（不进攻击条的正常抵消 / 吃下队列） */
@@ -742,7 +751,10 @@ function spawn(type, fromHold, preRot){
     return;
   }
   // 人机对战：自己比对手多放了 2 块就先暂停出块，等对手追上
-  if(versusMode() && !type && (pieces - BotField.pieces) >= 2){
+  /* 【挖掘挑战页 additive 钩子】BOT 实时试做：右场地是独立演示，不参与「领先 2 块」节流，
+     否则玩家不在操作时 BOT 放两块就停住。 */
+  if(versusMode() && !type && (pieces - BotField.pieces) >= 2 &&
+     !(typeof window !== "undefined" && window.__digBotLive)){
     spawnWait = 0;
     return;
   }
@@ -799,7 +811,7 @@ function spawn(type, fromHold, preRot){
   curState = SHAPES[t][spot.rot];
   grounded = false; lockAcc = 0; lockResets = 0; lockFloorRow = pieceLowestRow(); gravityAcc = held.soft ? fallInterval() : 0;
   forcedFall = false;
-  canHold = practiceMode() ? true : (fromHold ? false : true); // 练习模式：暂存不限次数
+  canHold = playerPracticeLike() ? true : (fromHold ? false : true); // 练习模式/挖掘试做：暂存不限次数
   lastAction = "spawn"; lastKick = spot.kick;
   ilog("SPAWN", t + " x" + spot.x + " y" + spot.y + " r" + spot.rot + (fromHold ? " (暂存换出)" : "") + "  " + inHeldText());
   inLogX = null;
@@ -813,11 +825,11 @@ function spawn(type, fromHold, preRot){
 }
 function doHold(){
   // 练习模式不限制暂存次数（canHold 一直为 true），马拉松模式每块只有一次
-  if(!cur || !running || paused || over || clearing || (!canHold && !practiceMode()) || forceLock || forcedFall) return;
+  if(!cur || !running || paused || over || clearing || (!canHold && !playerPracticeLike()) || forceLock || forcedFall) return;
   const prev = holdType;
   holdType = cur.type;
   spawn(prev == null ? null : prev, true);
-  canHold = practiceMode() ? true : false;
+  canHold = playerPracticeLike() ? true : false;
   /* 与右侧 BOT 的 Hold 音效保持一致（520Hz / 0.06s / 0.02） */
   beep(520, .06, "triangle", .02);
 }
@@ -835,7 +847,7 @@ function resolvePreInput(){
     holdType = incoming;
     ensureQueue();
     spawn(prev == null ? null : prev, true, dir);
-    canHold = practiceMode() ? true : false; // 与普通暂存一致：换出的块不可再次暂存，防双连换（练习模式不限）
+    canHold = playerPracticeLike() ? true : false; // 与普通暂存一致：换出的块不可再次暂存（练习/挖掘试做不限）
     beep(240, .03, "triangle", .012);
     return;
   }
@@ -1103,7 +1115,7 @@ function clearUndo(){
   redoStack.length = 0;
 }
 function undoMove(){
-  if(!practiceMode()){ toast("撤销只在练习模式可用"); return; }
+  if(!playerPracticeLike()){ toast("撤销只在练习模式可用"); return; }
   if(!running || paused || over) return;
   if(!undoStack.length){ toast("没有可撤销的落块"); return; }
   redoStack.push(snapState());
@@ -1131,7 +1143,7 @@ try{
 }catch(e){}
 
 function redoMove(){
-  if(!practiceMode()) return;
+  if(!playerPracticeLike()) return;
   if(!running || paused || over) return;
   if(!redoStack.length){ toast("没有可重做的落块"); return; }
   undoStack.push(snapState());
@@ -1253,7 +1265,7 @@ function lockPiece(){
     for(const p of csA2){ const c = p[0], r = p[1]; if(r >= 0 && r < TOT && c >= 0 && c < COLS){ if(board[r][c]) ovA++; const nr = r + 1; if(nr >= TOT || (nr >= 0 && board[nr][c])) canFallA = false; } }
     if(ovA || canFallA){ (window.__botLockLog = window.__botLockLog || []).push({ side:"A", type:cur.type, rot:cur.rot, x:cur.x, y:cur.y, overlap:ovA, float: canFallA ? 1 : 0, oob:0, rows:[] }); }
   }catch(e){}
-  if(practiceMode() || window.__labCorrectionOn) pushUndoSnapshot(); // 练习/实验室纠错：落块前先存快照
+  if(playerPracticeLike() || window.__labCorrectionOn) pushUndoSnapshot(); // 练习/挖掘试做/实验室纠错：落块前先存快照
   const viaHardDrop = hardDropLock; hardDropLock = false;
   const spin = detectSpin();
   for(const p of occupied(cur.type, cur.rot, cur.x, cur.y)){
@@ -1277,6 +1289,11 @@ function lockPiece(){
   capturePreOnLock(); // 按键先于窗口发生：此刻仍按住的旋转 / 暂存键武装为预输入
   applyScore(full.length, spin, full);
   pieces++;
+  /* 【挖掘挑战页 additive 钩子】玩家每放下一块：BOT 实时试做的「单步跟随」用它来触发下一步
+     （只有挖掘页会挂这个回调；其它页面不挂，行为不变）。 */
+  if(typeof window !== "undefined" && typeof window.__digOnPlayerLock === "function"){
+    try{ window.__digOnPlayerLock(pieces); }catch(e){}
+  }
   // 硬降锁定只播硬降音；自然落底锁定只播锁定音。两者互斥，不叠在一起
   ilog("LOCK", cur.type + " x" + cur.x + " y" + cur.y + " r" + cur.rot + " 消" + full.length +
     (spin.spin ? (spin.mini ? " mini" : " T-Spin") : "") + (viaHardDrop ? " 硬降" : "") + "  " + inHeldText());
@@ -1525,7 +1542,7 @@ function finish(){
   over = true; running = false; cur = null;
   clearInputState();
   // 本地记录与最高分只统计马拉松模式；练习 / 反噬练习模式不计入
-  const ranked = !practiceMode() && !soloBackfireMode() && !soloNukeMode();
+  const ranked = !playerPracticeLike() && !soloBackfireMode() && !soloNukeMode();
   const record = ranked && score > best;
   if(record){ best = score; try{ localStorage.setItem(STORE_BEST, String(best)); }catch(e){} }
   const pps = playMs > 0 ? pieces / (playMs / 1000) : 0;
@@ -1602,7 +1619,9 @@ function loop(ts){
   if(dt > 40) ilog("!!STALL", "本帧 dt=" + dt.toFixed(0) + "ms（主线程被卡；横移按真实按住时长算，不受影响）");
   inLogFrameTick();
   updateShake(dt);
-  if(versusMode() && running && !paused && !over) tickBot(dt);
+  /* 【挖掘挑战页 additive 钩子】BOT 实时试做：玩家结算/暂停后仍要让右侧 BOT 继续演示 */
+  const digBotLive = versusMode() && typeof window !== "undefined" && window.__digBotLive && !window.__digBotDone;
+  if(versusMode() && ((running && !paused && !over) || digBotLive)) tickBot(dt);
   if(!running || paused || over){ draw(); drawMini(); return; }
   if(forceLock){
     forceLock = false;
@@ -3509,6 +3528,17 @@ const BotField = (function(){
     F.ensureQueue(); F.spawn();
   };
   F.ensureQueue = function(){
+    /* 【挖掘挑战页 additive 钩子】BOT 实时试做：右场地重放题面解法，队列必须与左侧题面完全相同。
+       其它页面 window.__digBotQueue 不存在 → 完全走原逻辑。 */
+    if(typeof window !== "undefined" && window.__digBotQueue){
+      const dq = window.__digBotQueue;
+      while(F.queue.length < 6 && dq.idx < dq.list.length){
+        F.queue.push(dq.list[dq.idx++]);
+        F.queueEnd.push(dq.idx % 7 === 0);
+      }
+      if(dq.idx >= dq.list.length && F.queue.length === 0) dq.exhausted = true;
+      return;
+    }
     while(F.queue.length < 6){
       if(labSameSeq){
         const t = seqNext("B");
@@ -4030,7 +4060,7 @@ function botWarmClient(c){
 }
 let vsBotPlan = [];
 let vsBotImpl = null;
-/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
+/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/deepseek-quad.js，一井四消），
    没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
 const DEFAULT_BOT = {
   name: "DeepSeek-Quad",
@@ -4224,20 +4254,44 @@ function exportBotDiag(){
 try{ window.exportBotDiag = exportBotDiag; window.botDiagText = botDiagText; }catch(e){}
 let vsDeadWait = 0;
 function tickBot(dt){
-  if(!versusMode() || !running || paused || over) return;
+  if(!versusMode()) return;
+  /* 【挖掘挑战页 additive 钩子】BOT 实时试做：
+     · 玩家结算 / 暂停后 BOT 仍可继续演示（不跟 running/paused/over 走）；
+     · 不做「领先 2 块暂停」节流，BOT 按自己的节拍播放解法；
+     · BOT 顶出不算玩家胜利，交给页面回调标记「试做未解开」； */
+  const digLive = !!(typeof window !== "undefined" && window.__digBotLive);
+  if(digLive){
+    if(window.__digBotPaused || window.__digBotDone){ BotField.update(dt); return; }
+  } else if(!running || paused || over) return;
   BotField.update(dt);                 // 消行动画 / 塌陷 / 出块间隔（右侧也要有节奏）
-  if(BotField.dead){ finishVersus(true); return; } // BOT 顶出：玩家获胜，本局结束
+  if(BotField.dead){
+    if(digLive){
+      try{ if(typeof window.__digBotOnDead === "function") window.__digBotOnDead(); }catch(e){}
+      return;
+    }
+    finishVersus(true); return; // BOT 顶出：玩家获胜，本局结束
+  }
   // 对手领先 2 块时暂停出块
-  if(BotField.pieces - pieces >= 2) return;
+  if(!digLive && BotField.pieces - pieces >= 2) return;
   vsBotTickAt -= dt;
   if(vsBotTickAt > 0) return;
-  vsBotTickAt = VS_BOT_TICK_MS; // 每个动作一个节拍（实验室页 15ms，玩家页 30ms）
   let act = null;
   try{
     const bot = vsBotImpl || DEFAULT_BOT;
     act = bot.next(BotField.toState());
   }catch(e){ act = null; }
   applyBotAction(act);
+  /* 每个动作一个节拍（实验室页 15ms，玩家页 30ms）。
+     【挖掘挑战页 additive 钩子】实时试做可用 window.__digBotTickFor(act) 指定「本页专用」的动作间隔
+     （例如：除软降 30ms 外其它操作 60ms）；其它页面不设置这个钩子 → 仍然走 VS_BOT_TICK_MS。 */
+  let tickMs = VS_BOT_TICK_MS;
+  if(digLive && typeof window.__digBotTickFor === "function"){
+    try{
+      const t = window.__digBotTickFor(act);
+      if(typeof t === "number" && t >= 1) tickMs = t;
+    }catch(e){}
+  }
+  vsBotTickAt = tickMs;
 }
 /* 画 BOT 场地：与玩家场地同一套皮肤与配色 */
 function drawBotBoard(){
@@ -4363,6 +4417,9 @@ function cancelAtk(q, atk){
 }
 /* 消行时调用：own 是自己的攻击条，other 是对手的 */
 function resolveAttack(own, other, atk){
+  /* 【挖掘挑战页 additive 钩子】BOT 实时试做关闭攻击：两侧消行都不产生/不接收垃圾，
+     BOT 的解法才能按题面原样重放（题面本身没有垃圾波参与）。 */
+  if(typeof window !== "undefined" && window.__digNoAttack) return;
   const left = cancelAtk(own, atk);
   if(left > 0) other.push(left); // 一波新的攻击压到对手最上方
   try{

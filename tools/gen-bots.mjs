@@ -6,7 +6,7 @@
    现在统一由本工具从单一真源生成：
 
      bots/AI-A-经典BOT.js   旧规划器（src/shared/bot/ 模块拼接）完整导出，含引擎依赖检查与状态驱动
-     bots/AI-A-简单BOT.js   新简单攻击型 BOT（src/shared/ai-a-simple.js）完整导出
+     bots/DeepSeek-Quad.js   内置对战 BOT（src/shared/deepseek-quad.js）完整导出
      bots/基准BOT.js        手写示例/模板（不生成）
 
    用法：
@@ -28,7 +28,7 @@ const geneVerMatch = /const BOT_GENE_VER = (\d+);/.exec(ENG);
 if (!geneMatch || !geneVerMatch) throw new Error("engine.js 里找不到 BOT_GENE_DEFAULT / BOT_GENE_VER");
 const GENE_DEFAULT = geneMatch[1];
 const GENE_VER = geneVerMatch[1];
-const simpleSrc = fs.readFileSync(path.join(ROOT, "src/shared/ai-a-simple.js"), "utf8");
+const simpleSrc = fs.readFileSync(path.join(ROOT, "src/shared/deepseek-quad.js"), "utf8");
 
 const sha = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex").slice(0, 12);
 
@@ -110,15 +110,18 @@ ${body}
 `;
 }
 
-/* ---------- 简单攻击型 BOT 完整导出 ---------- */
-function simpleExport() {
+/* ---------- 简单攻击型 BOT 完整导出（opt 可换标题/注册名，导出多份） ---------- */
+function simpleExport(opt) {
+  opt = opt || {};
+  var title = opt.title || "AI-A 简单攻击型 BOT（一井四消）";
+  var botName = opt.botName || "AI-A（简单一井四消）";
+  var logTag = opt.logTag || "AI-A 简单";
   return `/* ============================================================
-   AI-A 简单攻击型 BOT（一井四消）· 完整导出
+   ${title} · 完整导出
    ------------------------------------------------------------
-   由 tools/gen-bots.mjs 自动生成，请勿手改（改 src/shared/ai-a-simple.js 后重新生成）。
+   由 tools/gen-bots.mjs 自动生成，请勿手改（改 src/shared/deepseek-quad.js 后重新生成）。
    内容：简单规划器原文 + 引擎依赖检查 + MatchBot 包装。
-   策略：留一口 1 列宽、4 行深的井，I 竖放四消；其余列铺平。三个模式自动切换：
-         ATTACK / DIG（有被埋的洞或堆太高）/ PANIC（maxH>=17 只考虑消行）。
+   策略：留一口 1 列宽、4 行深的井，I 竖放四消；其余列铺平；ATTACK / DIG 两个模式自动切换。
    依赖：TOT / COLS / BUF / SPAWN_UP / SHAPES / occupied / kickTable / attackLines / sfxComboAttack
    ============================================================ */
 (function(){
@@ -129,7 +132,7 @@ function simpleExport() {
     for(var i=0;i<NEED.length;i++){
       try{ if(typeof eval(NEED[i]) === "undefined") miss.push(NEED[i]); }catch(e){ miss.push(NEED[i]); }
     }
-    if(miss.length) throw new Error("导出的 AI-A 简单 BOT 缺少引擎依赖: " + miss.join(", "));
+    if(miss.length) throw new Error("导出的简单 BOT 缺少引擎依赖: " + miss.join(", "));
   })();
 
 /* ======================== 简单规划器源码 ======================== */
@@ -141,12 +144,12 @@ ${simpleSrc}
   if(typeof fn !== "function") throw new Error("简单规划器源码没有导出 aiASimplePlan");
   var plan = [];
   MatchBot.install({
-    name: "AI-A（简单一井四消）",
+    name: ${JSON.stringify(botName)},
     next: function(state){
       if(!state || !state.cur) return null;
       if(!plan.length){
         try{ plan = fn(state) || ["hard"]; }
-        catch(e){ try{ console.warn("[AI-A 简单] 规划异常，硬降兜底", e); }catch(_){} plan = ["hard"]; }
+        catch(e){ try{ console.warn("[" + logTag + "] 规划异常，硬降兜底", e); }catch(_){} plan = ["hard"]; }
       }
       return plan.shift() || null;
     }
@@ -157,7 +160,7 @@ ${simpleSrc}
 
 const OUT = [
   { file: "AI-A-经典BOT.js", text: classicExport(), note: "经典规划器完整导出" },
-  { file: "AI-A-简单BOT.js", text: simpleExport(), note: "简单一井四消 BOT 导出" },
+  { file: "DeepSeek-Quad.js", text: simpleExport({ title: "DeepSeek-Quad（内置对战 BOT）", botName: "DeepSeek-Quad（内置对战 BOT）", logTag: "DeepSeek-Quad" }), note: "内置对战 BOT（DeepSeek-Quad）导出" },
 ];
 
 let bad = 0;

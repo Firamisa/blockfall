@@ -10,7 +10,7 @@
     "../../shared/bgm.js",
     "../../shared/quiz/cc-topk-wasm-data.js",
     "../../shared/quiz/cc-topk-browser.js",
-    "../../shared/ai-a-simple.js",
+    "../../shared/deepseek-quad.js",
     "seed-gen.js",
     "../../shared/quiz/quiz-data.js",
     "script-quiz.js"

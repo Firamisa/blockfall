@@ -204,7 +204,7 @@ function botWarmClient(c){
 }
 let vsBotPlan = [];
 let vsBotImpl = null;
-/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/ai-a-simple.js，一井四消），
+/* 内置对手 = 「对战 BOT」：优先用简单攻击规划器（src/shared/deepseek-quad.js，一井四消），
    没有加载它时回退经典规划器（旧路径，保留给单人 6-3 / Nuke / 挖掘兜底）。 */
 const DEFAULT_BOT = {
   name: "DeepSeek-Quad",
@@ -398,20 +398,44 @@ function exportBotDiag(){
 try{ window.exportBotDiag = exportBotDiag; window.botDiagText = botDiagText; }catch(e){}
 let vsDeadWait = 0;
 function tickBot(dt){
-  if(!versusMode() || !running || paused || over) return;
+  if(!versusMode()) return;
+  /* 【挖掘挑战页 additive 钩子】BOT 实时试做：
+     · 玩家结算 / 暂停后 BOT 仍可继续演示（不跟 running/paused/over 走）；
+     · 不做「领先 2 块暂停」节流，BOT 按自己的节拍播放解法；
+     · BOT 顶出不算玩家胜利，交给页面回调标记「试做未解开」； */
+  const digLive = !!(typeof window !== "undefined" && window.__digBotLive);
+  if(digLive){
+    if(window.__digBotPaused || window.__digBotDone){ BotField.update(dt); return; }
+  } else if(!running || paused || over) return;
   BotField.update(dt);                 // 消行动画 / 塌陷 / 出块间隔（右侧也要有节奏）
-  if(BotField.dead){ finishVersus(true); return; } // BOT 顶出：玩家获胜，本局结束
+  if(BotField.dead){
+    if(digLive){
+      try{ if(typeof window.__digBotOnDead === "function") window.__digBotOnDead(); }catch(e){}
+      return;
+    }
+    finishVersus(true); return; // BOT 顶出：玩家获胜，本局结束
+  }
   // 对手领先 2 块时暂停出块
-  if(BotField.pieces - pieces >= 2) return;
+  if(!digLive && BotField.pieces - pieces >= 2) return;
   vsBotTickAt -= dt;
   if(vsBotTickAt > 0) return;
-  vsBotTickAt = VS_BOT_TICK_MS; // 每个动作一个节拍（实验室页 15ms，玩家页 30ms）
   let act = null;
   try{
     const bot = vsBotImpl || DEFAULT_BOT;
     act = bot.next(BotField.toState());
   }catch(e){ act = null; }
   applyBotAction(act);
+  /* 每个动作一个节拍（实验室页 15ms，玩家页 30ms）。
+     【挖掘挑战页 additive 钩子】实时试做可用 window.__digBotTickFor(act) 指定「本页专用」的动作间隔
+     （例如：除软降 30ms 外其它操作 60ms）；其它页面不设置这个钩子 → 仍然走 VS_BOT_TICK_MS。 */
+  let tickMs = VS_BOT_TICK_MS;
+  if(digLive && typeof window.__digBotTickFor === "function"){
+    try{
+      const t = window.__digBotTickFor(act);
+      if(typeof t === "number" && t >= 1) tickMs = t;
+    }catch(e){}
+  }
+  vsBotTickAt = tickMs;
 }
 /* 画 BOT 场地：与玩家场地同一套皮肤与配色 */
 function drawBotBoard(){
@@ -537,6 +561,9 @@ function cancelAtk(q, atk){
 }
 /* 消行时调用：own 是自己的攻击条，other 是对手的 */
 function resolveAttack(own, other, atk){
+  /* 【挖掘挑战页 additive 钩子】BOT 实时试做关闭攻击：两侧消行都不产生/不接收垃圾，
+     BOT 的解法才能按题面原样重放（题面本身没有垃圾波参与）。 */
+  if(typeof window !== "undefined" && window.__digNoAttack) return;
   const left = cancelAtk(own, atk);
   if(left > 0) other.push(left); // 一波新的攻击压到对手最上方
   try{

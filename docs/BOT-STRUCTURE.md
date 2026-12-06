@@ -1,4 +1,6 @@
-# BOT 结构与维护指南
+# BOT 结构
+
+> DeepSeek-Quad 的现状总结（策略/权重/实测/局限）见 [DEEPSEEK-QUAD.md](DEEPSEEK-QUAD.md)。与维护指南
 
 > 2026-12-02 重整。本文是 BOT 代码的「地图」：改之前先看这里，别再从 6000 行里翻。
 > 所有数字以当前源码为准；改完请同步更新本页。
@@ -8,8 +10,8 @@
 - **经典规划器**：`src/shared/bot/` 下 16 个模块，按 `manifest.json` 顺序拼接成一段源码，
   构建时注入页面 `/*#BOT-BEGIN*/…/*#BOT-END*/`，由 Web Worker 整段 eval（也可主线程同步跑）。
   入口 `botPlanActions(state) → 动作数组`。
-- **简单 BOT**：`src/shared/ai-a-simple.js`（“一井四消”，约 500 行、零全局开关），
-  实验室页 AI-A 默认用它；入口 `aiASimplePlan(state)`。
+- **对战 BOT / DeepSeek-Quad**：`src/shared/deepseek-quad.js`（“一井四消” + 堆叠 beam），
+  玩家页「对战 BOT」与实验室 AI-A 默认用它；入口 `aiASimplePlan(state)`（历史 API 名）。
 - **可导入 BOT 文件**：`bots/*.js`，由 `tools/gen-bots.mjs` 从上面两个真源生成，
   用 `MatchBot.install({name, next})` 注册，可导入实验室/玩家页。
 
@@ -25,13 +27,13 @@ sfxComboAttack/stackHeight/versusMode/atkTotal/vsStats`），改引擎几何/攻
 
 | 种类 | 用在哪 | 实现 | 搜索 |
 |---|---|---|---|
-| **对战 BOT** | 玩家页对手「对战 BOT」、实验室 AI-A（对局）、实验室右侧「对战 BOT（镜像）」 | `src/shared/ai-a-simple.js`（一井四消） | BFS 枚举所有可达**软降/横移/旋转落点**（含屋檐下 tuck）；2 层 beam8/expand24 |
+| **对战 BOT** | 玩家页对手「对战 BOT」、实验室 AI-A（对局）、实验室右侧「对战 BOT（镜像）」 | `src/shared/deepseek-quad.js`（一井四消） | 根层 BFS 枚举所有可达**软降/横移/旋转落点**（含 tuck）；堆叠 beam（STACK_DEPTH=4 / STACK_BEAM=8 / 每个节点硬降枚举）；DIG 时 7 块挖掘 beam |
 | **单人（6-3 堆叠）BOT** | 实验室「单人（6-3 堆叠）」勾选时 | 经典规划器 `botPlanActions` 通用路径（井列优先级 6-3 最前，历史基线 83/96） | 经典深搜：候选评估 + `botSequencePlan`（4 手）+ deep plan；sync / Worker |
 | **挖掘 BOT** | 挖掘挑战页「让 BOT 试做 / 深度评估」 | `src/pages/dig/dig.js` 专用 beam search | 按「最少用块数」搜索（beam 220，**硬降+旋转踢墙/180° 落点模型**，确定性展开预算 maxExpands，失败回退反噬预设并标注） |
 | **Nuke（模式）** | 实验室实验/调试里的 Nuke 勾选（攻击直返自己） | 对战 BOT 在 Nuke 盘面下打；反噬评分保留在经典规划器里（Nuke/挖掘兜底内部使用） | 同对战 BOT |
 | **Cold Clear** | 玩家页/实验室对手选项 | 外部 wasm 引擎（MPL-2.0） | 引擎自带搜索 |
 
-### 2.2 对战 BOT（唯一对战策略，`ai-a-simple.js`）
+### 2.2 对战 BOT（唯一对战策略，`deepseek-quad.js`）
 
 - **一井四消**：留 1 列宽、4 行深空井，I 竖放四消（4 攻 + B2B 1 行）；垃圾波缺口列天然当井；
 - **两个模式自动切换**：ATTACK（维护井/铺底 4 行攒四消）、DIG（有被埋洞/高堆 → 填洞消行降压）；
@@ -42,13 +44,25 @@ sfxComboAttack/stackHeight/versusMode/atkTotal/vsStats`），改引擎几何/攻
 - **HOLD-I 两步前瞻**：当前 I 存 HOLD 时，除 immediate 分外还检查「换出来的块落点 → 下一块换回 I 能否立即四消」，能则加固定奖励（避免只选 immediate 最平的一手，见 `tests/hold-i-quad.test.mjs` 的截图局面）；
 - **T-Spin 策略**：TSD/TST 优先；TSS/Mini 不直接排除，但「新造洞/增加覆盖/占井列」的 TSS 重罚 400，干净的 TSS 照常可用；
 - **评估**：攻击、洞/覆盖、四消进度、B2B 保护、待受垃圾消行奖励、HOLD 存 I；
-  对局洞罚 W_HOLE=48（2026-12-03 离线调参，见 `docs/bot-opt-20261203.md`）；
+  当前默认（2026-12-06）：`W_HOLE=20`、`W_COVER=2`（**cover 口径 = 每列最上方洞埋深，截断 6**，
+  `COVER_TOPMOST=1`；旧口径「每个洞埋深求和」可设 0 回退）、`W_DEAD_H=30`、`W_HIGH_RISK=200`、
+  `W_OCC_WELL=1000`、`W_HOLD_I_QUAD=50`、`W_GARBAGE_CANCEL=1`（按消行攻击奖励）、`W_DIG_COST=0`。
+  地形补充项（实测无收益，默认关）：`W_COVER_SQ`（每列封埋深度封顶 6 的平方和）、`W_BURN`（带洞行数）、
+  `W_GAP_SEAL`（新增封堵垃圾缺口罚分）；调研与 A/B 见 `docs/STATUS.md` 2026-12-06「地形评估专项」。
+- **顶出安全（2026-12-05，默认生效）**：候选不再按「全局 `maxH >= MAX_H`」硬过滤（以前抬到 19~21 后会把
+  所有候选过滤空 → `fallbackPlan()=["hard"]` 盲落，用户看到的高地形「降智」）；`MAX_H` 只做 `scoreBoard` 软惩罚。
+  每个候选都会模拟「这一手 0 消行 → 吃下最老一波垃圾 → 下一块出块前抬起」后标准生成位还能不能放下下一块
+  （`canSpawnAfterLift` / `spawnSafetyPenalty`；BOT 侧没有 Clutch），会顶出的落点重罚 `SPAWN_SAFE_PENALTY`。
+  离线数据：std 300 块上限存活 214.0→231.5（+8.2%），heavy 86.4→88.4（+2.3%），攻击/100 约 -1%；
+  根因与 A/B 见 `_debug/bot-opt/lead-a-report.md`、`lead-b-report.md`。
 - 不再有单人分支（单人走下面的 6-3），也不再分「简单 BOT / 综合 BOT / 经典对战 / 纯净模式」入口；
-- **挖掘救援（2026-12-03）**：DIG 模式下若普通 2 层评估「卡死」（高堆且消不到行、也减不了洞），
-  会跑和挖掘挑战同款的 beam 搜索找「当前块」的挖洞动作（仅当有垃圾/盘面有 G 时；无垃圾压力不启用，避免越挖越高）。预算由页面「挖掘思考 ms」控制，
-  越大 → depthCap/beam/展开数越大（确定性折算，不用墙钟）：thinkMs 20/40/…/400 → 深度上限 1/2/…/8。
-  0 = 关闭。实测：默认 40ms 在卡死局面启用，vs CC 综合分基本持平（攻击/块略降、存活持平、规划 p50 +~24ms）；
-  放开成「正常局面也硬挖」会明显掉强度，所以只在卡死局面救急。
+- **垃圾压力安全兜底（2026-12-05）**：有垃圾待受时改走旧 `beamSearch`（`STACK_OLD_FALLBACK=1`）。
+  堆叠 beam 在无压力时更会堆四消，但早期吃 4 行垃圾后容易把形状带坏；旧 beam 在种子 7/8 这种局能先把四消垫好。
+  p50 从 ~36ms 升到 ~60ms（只在有垃圾时），250 块上限评分反而更高。可用 MIN/MAX/BIG_H 三个实验门控做细分。
+- **挖掘救援（2026-12-05 改为无时间预算）**：DIG 模式下若评估「卡死」（高堆且消不到行、也减不了洞），
+  会跑和挖掘挑战同款的 beam 搜索找「当前块」的挖洞动作（仅当有垃圾/盘面有 G 时；无垃圾压力不启用，避免越挖越高）。
+  搜索边界 = 页面上可见的信息：当前块 + HOLD + 5 NEXT（最多 7 块），用完或挖通为止；**不再有「挖掘思考 ms」预算**，
+  同局面完全确定。beam 宽度固定 8（DIG_BEAM）。实验室页的「挖掘思考」输入已删除。
 
 ### 2.3 单人（6-3 堆叠）BOT（经典规划器）
 
@@ -178,7 +192,7 @@ node tools/audit-bot.mjs --refs=BOT_XXX  # 看某开关全部出现位置
 ## 七、导出 / 导入（BOT 文件）
 
 ```bash
-node tools/gen-bots.mjs          # 生成 bots/AI-A-经典BOT.js、bots/AI-A-简单BOT.js
+node tools/gen-bots.mjs          # 生成 bots/AI-A-经典BOT.js、bots/DeepSeek-Quad.js
 node tools/gen-bots.mjs --check  # CI/测试：校验 bots/ 是否与源码一致
 ```
 

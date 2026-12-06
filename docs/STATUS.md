@@ -2125,3 +2125,353 @@ j-2 洞龄奖励 / m-1 洞质量奖励 / m-2 洞龄优先 / m-3 无攻击洞处�
   - **弱化 CC（minNodes=200）辅助验证**：当前 BOT 对弱 CC **3 胜 4 负 1 平**（击杀 CC 3 次）；emerg 3胜5负、hold 1胜6负1平，可作为后续「胜率 60%+」的直观目标；emerg 在弱 CC 上 1 胜 4 负，同样不翻案。
   - **结论：本轮不改生产默认值**（新口径下基线仍是已测最好；emerg 是高压专用收益）。下一步第一优先：**T-Spin 攻击密度**（当前 spinPer100≈0.2~0.5，几乎不搭 T-Slot；目标 std atkOut/100 52→60+）。
   - 回归：`node tools/gen-bots.mjs` 重新生成、`node tests/run.mjs` fast/standard 全绿；默认行为不变（golden 未变）；新增代码（`W_SINGLE_CLEAR/W_SINGLE_SAFE_H/W_GARBAGE_ATK/W_EMERG_MIN_EFFH` 等）全部默认关闭。
+
+- 2026-12-05 · **对战 BOT（DeepSeek-Quad，`src/shared/ai-a-simple.js`）：高地形「降智」根因修复 + 顶出安全校验**
+  - 用户反馈：① 干净落点很少时容易突然堆得很高；② 地形很高时 BOT「降智」，不会用最少块数挖开洞、降低高度，且可能触发顶出判定。
+    离线两路深挖（确定性垃圾训练 std/heavy、seeds1-8、thinkMs=40）：
+    * **「突然堆高」94% 来自垃圾波抬升**（单块 +4~8 行），不是自己落子（自己落子最大 +3）。12/12 死亡链在死前 6 块内都有一手「0 消行 + 有垃圾待受」，且 `maxH + 最老波 ∈ [18,22]`；`maxH<=11` 时吃波 159 次 0 死。
+    * **直接死因是 MAX_H 死区**：抬到 maxH 19~21 后 `candidates()` 的 `if (st.maxH >= MAX_H) continue` 把**所有**候选过滤空 → `rootsOf()` 空 → `fallbackPlan()=["hard"]` 在生成位盲落 1~3 块（12 死中 10 死）。这就是用户看到的「高地形降智」——不是不会挖，是根本没有候选了。
+    * **高地形挖洞**：64 个高地形局面（maxH≥13 且有洞/覆盖）里 53.1% 的首手既不降洞也不降高度；参考「最少块数挖洞」搜索（`_debug/bot-opt/lead-b-ref-dig.mjs`，k=1..6、含深层 HOLD、建模垃圾抬升）显示 k 分布 8/7/11/4/4/5、k>2 占 61.5%——而玩家页 thinkMs=40 的 `digSearchPlan` 只有 2 层，看不到这些计划（单纯加大 thinkMs 到 400 首手只变 3/64，瓶颈在触发/接受口径，见 `lead-b-report.md`）。
+  - **生产改动（默认生效）**：
+    1) `candidates()` 去掉候选级 `st.maxH >= MAX_H` 硬过滤；`MAX_H` 只保留为 `scoreBoard` 里的软惩罚。高地形时不再因为「全局最高列」把全部落点过滤空。
+    2) 新增顶出安全校验 `canSpawnAfterLift()` / `spawnSafetyPenalty()`：每个候选模拟「这一手 0 消行 → 吃下最老一波垃圾 → 下一块出块前抬起」之后标准生成位还能不能放下下一块（BOT 侧没有 Clutch，这就是真实顶出路径），会顶出的落点 `SPAWN_SAFE_PENALTY` 重罚。rootsOf/hold 分支/beam 各层都把下一块类型传进 ctx（`ctx.nextType`）。
+  - A/B（`runTraining` 确定性垃圾训练，thinkMs=40，seeds1-8，300 块上限）：**std 存活 214.0 → 231.5 块（+8.2%）**、atkOut/100 52.57→52.21（-0.7%）；**heavy 存活 86.4 → 88.4 块（+2.3%）**、atkOut/100 48.91→48.23（-1.4%）。普通 fast/standard golden 未变（差异只在高堆/垃圾待受时触发）。
+  - **「高地形盲落」实测对比**（同一批确定性对局，统计「规划时 maxH≥16」的决策）：改动前 144 次高地形规划里 **16 次返回 `fallbackPlan()=["hard"]`**（不横移/不旋转的盲落）；改动后 186 次高地形规划 **0 次 fallback** —— 每次都会给出真实可达落点。
+  - 试过并否决（数据都在 `_debug/bot-opt/lead-ab-*.jsonl` / `lead-var-*.js`）：
+    * 垃圾「有效高度」罚分（`maxH+wave`，F1 软/硬）、按攻击口径奖励 `W_GARBAGE_ATK=160`、低堆主动吃波、紧急放松井列（`W_OCC_WELL_EMERGENCY=700`，含 `W_EMERG_MIN_EFFH` 门控）——全部标准/压力至少一边变差；
+    * `MAX_H` 完全关闭（连软罚分也去掉）、`W_RISE_HEIGHT=220`、`EFF_H_GARBAGE=1` 组合——持平或更差；
+    * **多块「最少块数挖洞」危机 override（crisisDigPlan，含 HOLD/垃圾抬升/顶出）**：在 64 个高地形局面上首手 14 好 0 差（`lead-b-report.md §7`），但整局存活明显变差（std 216→159）；再把触发收窄到「maxH≥14 且普通首选无消行」仍 heavy +7.6% / std -18%，已回退；保留实现思路在 `_debug/bot-opt/lead-b-*`，下一轮按「2~5 块计划 + 末端指标接受 + 只在真正卡死时接管」重做。
+  - 附带：`tools/gen-bots.mjs` 现在也从同一份源码导出 `bots/DeepSeek-Quad.js`（与 `AI-A-简单BOT.js` 同源同行为，只是注册名不同）；`bots/` 已重新生成。
+  - 回归：`node tests/run.mjs` fast / `--standard` 全绿；三页 `node tools/build.mjs --share` 重新构建；浏览器冒烟见 full 套件。
+  - 报告/数据：`_debug/bot-opt/lead-a-report.md`（堆叠/死亡链量化，350 行）、`lead-b-report.md`（高地形降智 + 参考最少块数挖洞 + crisis A/B，330 行）；采样/参考搜索工具 `lead-a-*.mjs` / `lead-b-dig-bench.mjs`。
+
+## 2026-12-05 · DeepSeek-Quad：挖掘取消时间预算 + 堆叠 beam + 文件改名
+
+- **改名**：`src/shared/ai-a-simple.js` → `src/shared/deepseek-quad.js`；构建 manifest / 测试 / 工具 / BOT 导出全部同步。
+  函数名 `aiASimplePlan` 等保留（页面/引擎/导入接口依赖，暂不改）。
+- **挖掘救援不再有思考时间/展开预算**：信息边界 = 当前块 + HOLD + 5 NEXT（最多 7 块），
+  beam 固定 8，队列耗尽或 `holes===0` 就停；不再读 `state.thinkMs` / `window.__battleBotThinkMs`。
+  实验室页去掉「挖掘思考 ms」输入与 localStorage；测试改为「thinkMs 0/40/400 结果一致 + 同局面可复现」。
+- **堆叠 beam（默认开启）**：照挖掘 beam 的骨架，根层用 candidates（可执行软降/HOLD/T-Spin 计划），
+  深层枚举所有 rot/x 硬降落点；每层按「累计攻击 + 落完局面 scoreBoard」排序保留 `STACK_BEAM=8` 条，
+  最多看 `STACK_DEPTH=4` 块。原 `beamSearch` 保留在 `STACK_BEAM_ON=0` 下便于回滚。
+  - 单人不发垃圾 3 seeds × 150 块：旧路径 23 单消 / 20 四消 → 新 beam **2 单消 / 34 四消**（0 死亡），
+    即用户要的「堆叠为主，不再散消」。
+  - vs CC minNodes=2000：seeds1-8 250 块上限平均存活 **136.3**（旧基线 131.8）；seeds1-6 同门对打
+    （beam vs 旧 beam）**4 胜 2 负**；规划 p50 ~36ms（旧 ~150-200ms）。无兜底时 seed7/8 仍早期崩（60/21 块）。
+- **垃圾压力安全兜底（默认开启，`STACK_OLD_FALLBACK=1`）**：有垃圾待受时改用旧 `beamSearch`。
+  25 项 seeds1-8 / 250 块上限复测：平均存活 **149.0**（无兜底 beam 136.3 / 旧基线 131.8），
+  **1 胜 1 平**（seed8 首次击杀 CC）；p50 60.5ms。代价：seed2/3/5 比无兜底版短（170/151/82 vs 250/214/87），
+  但 seed4/6/7/8 明显更长（243/250/130/97 vs 147/216/60/21）。实验门控 `STACK_OLD_FALLBACK_MIN/MAX/BIG_H`
+  已留好（默认 0=任何垃圾都兜底），用于后续细分「小波/大波/低堆大波」策略。
+  - 新增实验开关（默认关）：`RECOVER_ON`（无空列低堆时选最低列当目标井）、
+    `DIG_TRIGGER_HOLES`（洞≥N 提前转挖掘）、`DIG_ACCEPT_EQUAL`（挖不通也接受不增洞的挖掘计划）、
+    `STACK_HEIGHT_W` / `STACK_ATK_W`（beam 评分权重）。A/B 数据在 `_debug/bot-opt/bench-*.jsonl`。
+- **验证**：`node tests/run.mjs` fast 10 套件全绿（13.1s，simple golden 已按新默认更新）；
+  `tools/build.mjs` 四页 0 错；`tools/gen-bots.mjs` 已重新生成 `bots/DeepSeek-Quad.js`（旧的 `bots/AI-A-简单BOT.js` 已移除）。
+- 页面需刷新（开发版外链 `src/shared/deepseek-quad.js`；旧构建页曾引用已删除的 `ai-a-simple.js`，已重建）。
+
+## 2026-12-06 · 随机种子单人固定垃圾稳定性（结论：尚未稳定，不改默认）
+
+- 测试工具：`_debug/bot-opt/bench-training-random.mjs`（`runTraining` 单人垃圾训练）。
+  口径：`garbSeed=20261205` 固定垃圾缺口流，piece seed 由 `seedBase` 生成（默认 `987654321`），
+  30 个随机种子；默认增长波（第10块后每12块一波，4行起每6波+1封顶6行）与固定4行波两种。
+- 基线（30 随机种子 / 150 块）：**70% 存活**；200 块 **40%**；固定4行波 300 块约 **60%**。
+  Cold Clear 同口径：150/300 块 **100% 存活**（终局洞数 ~4）。
+- 尝试过的结构性方向（全部默认关闭，未改变生产行为）：
+  - 垃圾缺口打开/封堵块奖励（`W_GAP_OPEN` / `REPAIR_ON`）：更差（20%~47%）；
+  - 消垃圾行/填垃圾洞奖励（`W_GARBAGE_CLEAR` / `W_GARBAGE_FILL`）：无改善；
+  - 早期垃圾触发挖掘（`DIG_GARBAGE_TRIGGER`）：56.7%；
+  - 可达 tuck 的 recovery planner（`RECOVERY_ON`，根/深层都用 candidates）：40%；
+  - 加深/加宽 beam、高度惩罚、攻击口径奖励等：都在噪声内或更差。
+- 最佳组合仍只是短窗口好看：`EFF_H_GARBAGE=1 + DIG_RESCUE_V2=1 + DIG_BEAM=16` 在筛选集 150 块 90%，
+  换 30 个新种子后降到 70%；`W_HOLE=200` 的 76.7% 在相邻权重下回到 70%（种子噪声）。
+- 失败模式：垃圾抬升后缺口列被上层旧堆封死；7 块硬降挖掘够不到封洞，洞数累积后顶死。
+  结论：需要真正更强的 downstack 恢复（或 CC 级评估/搜索），继续调权重没有出路。
+- 回归：`node tests/run.mjs` fast 10 套件全绿；`bots/DeepSeek-Quad.js` 重新生成；未改默认、未提交。
+
+## 2026-12-06 · scoreBoard 权重按用户方向调整（随机垃圾稳定性未提升）
+
+按用户方向改了 `src/shared/deepseek-quad.js` 的 scoreBoard：
+- 降权重：`W_HOLE 48→20`、`W_DEAD_H 55→30`、`W_HIGH_RISK 420→200`、
+  `W_OCC_WELL 2600→1000`、`W_OCC_WELL_EMERGENCY 2600→1000`；
+- 升权重：`W_COVER 2→4`（洞被埋深度；6/12 在随机垃圾测试里更差，所以取 4）；
+- 「有垃圾待受时消行奖励」从「消行数×W_GARBAGE_LINE」改为「抵消攻击 min(atk, 待受)×W_GARBAGE_LINE」
+  （新增 `W_GARBAGE_CANCEL=1`，0 可回旧口径）；
+- 为不丢 hold-I 四消，`W_HOLD_I_QUAD 10→50`（cover 权重上调后，hold-I 回归测试曾从 x8 掉到 x3）。
+
+随机固定垃圾复测（30 新种子，`garbSeed=20261205`）：
+- 150 块：旧权重 63.3% → 新权重 **60.0%**；200 块：**46.7%**；
+- 分项隔离：单独降井列罚分最好（70%），单独提高 cover 最差（46.7%）；组合回落到 60% 左右。
+- 结论：这组 scoreBoard 改动按用户方向落地了，但**没有改善随机垃圾稳定性**（差异在种子噪声附近）；
+  页面/对局观感是否更好需要用户实机看。hold-I 回归、tests/run.mjs fast 全绿。
+
+## 2026-12-06 · 修正「抵消攻击」+ 挖洞难度特征（默认关闭）
+
+- **修正垃圾奖励口径**：有垃圾待受时，W_GARBAGE_CANCEL=1 现在直接用「消行产生的攻击数 atk」
+  （不再 min(atk, 待受)，也不再用消行数）。单消攻击 0 → 不再因「消了一行」拿奖励；
+  四消/B2B/消垃圾行的攻击越高奖励越高。W_GARBAGE_CANCEL=0 可回旧口径。
+- **cover 回归简单权重**：W_COVER 回 2（用户指出埋深地形复杂，简单表达式不够）；
+  为保留 hold-I 四消，W_HOLD_I_QUAD=50（20 块截图局面仍选 T rot3 x8 → I 四消）。
+- **新增挖洞难度特征（实验，默认 W_DIG_COST=0）**：
+  digDifficulty(board,next,depth,beam) 用硬降 beam 估算「再放几块能把 holes 挖到 0」，
+  在 rootsOf 里对前 DIG_COST_TOP 个根候选算「相对当前盘面的增加量」，明显变难才罚。
+  实测（20 新种子/150 块）：绝对惩罚 0~5% 存活（严重误导）；相对惩罚 45%~55%，
+  仍低于不加特征的 65%，所以**不启用**。日志在 _debug/bot-opt/bench-training-random.mjs 的 variants。
+- 当前默认：W_HOLE=20, W_COVER=2, W_DEAD_H=30, W_HIGH_RISK=200, W_OCC_WELL=1000,
+  W_OCC_WELL_EMERGENCY=1000, W_HOLD_I_QUAD=50, W_GARBAGE_CANCEL=1, W_DIG_COST=0。
+- 回归：hold-I 通过、simple golden 更新、bots/DeepSeek-Quad.js 重新生成、fast 10 套件全绿。
+
+## 2026-12-06 · 地形评估专项：联网调研 + 把 scoreBoard 套到 CC 盘面做诊断（默认未改）
+
+用户方向：地形考虑太少；参考游戏/AI 技巧，或把 scoreBoard 套到 CC 的垃圾局盘面上看缺什么。
+
+### 1) 调研（完整版 `_debug/bot-opt/terrain-research.md`）
+
+- **Cold Clear** `bot/src/evaluation/standard.rs`：地形项多带平方权重；关键项 cavity/overhang 分离、
+  covered_cells（每列最上方洞之上的实心格数，**封顶 6 再平方**）、top_half=(maxH-10)+、top_quarter=(maxH-15)+、
+  jeopardy、well_depth/well_column、clear1–4、b2b_clear、combo_garbage；搜索是 MCTS（未知 next 按 7-bag 期望，死亡 -1000）。
+- **StackRabbit** `src/backend/eval.cpp`：surface(base-7)、avgHeight 超 scareHeight 平方、
+  hole=numTrueHoles+0.6×partial、**guaranteedBurns（带洞行/被堵井列行 = 必须消的行数）**、
+  **unableToBurn（缺口列高差 d 罚 d²、中间列比两侧低 ≥3 直接 +100）**、coveredWell、tetrisReady；
+  DIG 模式把 burnCoef -9→-1、holeWeight 0→-7；用 300×6 playout 采样兜底。
+- **MisaMino**：洞 -50/格、高度差 -5/格、高度平方项、noattclear -30（消行但零攻击）。
+- 人类 downstacking（HardDrop 指南）：先消「能消的行」；必须盖洞时**平铺过洞**比躲洞好；
+  洞分散用 consecutive downstacking；井放「最难被其他块填满」的列（6-3 的 col7）。
+- 结论：业界强 AI = 可达性/可消行（burn）**梯度** + 封洞深度（截断+平方）+ 2~6 ply 采样搜索；
+  单纯加线性罚分不够。
+
+### 2) 诊断工具（本轮新增）
+
+- `_debug/bot-opt/probe-terrain.mjs`：固定垃圾环境同时跑本 BOT 与 CC，每 3 块把「决策时刻盘面」
+  套用**真实 scoreBoard**（向 vm 注入 `window.__dbgEvalBoard` 调 `scoreBoard/ctxFromStats/digDifficulty`，
+  不改生产代码），并独立统计 holes/cover/maxHoleDepth/cavity/overhang/rowT/colT/giBlocked/giOpen/
+  iQuad/7 种块可消行性/dig 难度；`--json` 可存原始 samples。
+- `_debug/bot-opt/probe-cc-choices.mjs`：逐块记录 CC 实际落点（`F.lastLock`），用本 BOT 的
+  `rootsOf(state)`（含 HOLD 分支）给全部根候选排序，看 CC 的选择排第几、与第一名差在哪些地形项。
+- `_debug/bot-opt/bench-training-random.mjs` 第 8 个参数 `garbArg`：`fixed | rand | 数字`，
+  用于「同一批 piece seed + 随机垃圾缺口流」的泛化验证；本轮新增 terrain/dig/beam 系列 variants。
+
+### 3) 实测数据
+
+**（a）CC vs 本 BOT 的地形分布**（6 seeds/150 块，`terrain-sample.json`；CC 5/6 存活、本 BOT 4/6）：
+
+| 指标 | 本BOT稳定(qStable) | 本BOT死前15块 | CC 全程 |
+|---|---|---|---|
+| holes | 2.86 | 10.20 | 1.73 |
+| cover | 12.1 | 71.5 | 7.4 |
+| 洞最大埋深 | 2.37 | 9.50 | 1.94 |
+| giBlocked（垃圾缺口被封格数） | 11.7 | 68.4 | 6.9 |
+| giOpen（未封缺口数） | 1.22 | 0.50 | 1.61 |
+| maxH | 8.84 | 19.6 | 8.07 |
+| iQuad（空列四消准备度） | 1.57 | 0 | 2.54 |
+| dig（再放几块能挖到 0 洞） | 0.73 | 2.64 | 0.57 |
+
+按「距死亡块数」分桶（本 BOT）：scoreBoard 总分只在**死前 30 块内**才崩（tp 中位 -784 → -20k → -144k）；
+giBlocked 12→27→57→96、最大埋深 2.4→5.4→8.6→11.7、maxH 8.9→14.5→19.3→20.3。
+即 scoreBoard 对「正在走向死亡」几乎没有早预警，真正的先导指标是「垃圾缺口被旧堆封死 + 高堆」。
+
+**（b）把 CC 的落点放进本 BOT scoreBoard 排序**（4 seeds/150 块，545 个决策，`cc-choices.json`）：
+CC 落点排第 1：50.0%；前 3：59.2%；前 5：68.4%；前 10：78.1%；>10：21.9%。
+排名 >5 时，本 BOT 的第一名比 CC 的选择**多消行/多攻击/多清垃圾行**、但 holes/cover/maxH/giBlocked 略差 ——
+说明本 BOT 的静态评分是「短视贪心」，CC 用更长视野换生存空间。
+
+**（c）死亡链实例**（seed 2366813641，本 BOT 死@107）：p82 时盘面 maxH=11、只有 2 个空列，
+恰好来了 5 行垃圾待受；所有落点都 0 消行（吃波），缺口列 8/10 概率落在有块的列 → 抬升后 5 个洞被埋 10+ 格，
+此后 20 块无法恢复。**不是评估看不到洞，而是「吃波时机的期望损失」没有被建模/没有可消行可换**。
+
+**（d）静态地形项 A/B（12 seeds 筛选 + 30 seeds 复测，随机种子单人固定垃圾）**
+
+| 方案 | 12 seeds(20261206) | 30 seeds 随机垃圾(07) | 30 seeds 随机垃圾(08) | 30 seeds 固定垃圾(07/08) |
+|---|---|---|---|---|
+| 基线 new | 58.3% | 63.3% | 66.7% | 76.7% / 63.3% |
+| 封埋深度平方和 csq5/10/20 | 33/33/17% | — | — | — |
+| 带洞行罚分 burn50/150/400 | 42/67/58% | 40% | — | 46.7% |
+| 新增封缺口罚分 seal100/300 | 50/42% | — | — | — |
+| 吃波期望洞 W_RISE_HOLE 100/220/400/600/1000 | 58/67/67% | 70/53/50/63% | — | 53/73/67/70% |
+| DIG_RESCUE_V2=1 (`d2`) | — | 73.3% | 66.7% | 70% / — |
+| EFF_H_GARBAGE+DIG_RESCUE_V2 (`effh_d2`) | — | 76.7% | 70.0% | — / 63.3% |
+| 叠加 csq/burn/seal 的组合 | 25~50% | — | — | — |
+
+结论：**照搬 CC 的静态特征（封洞深度平方、带洞行、封缺口罚分）全部让随机垃圾存活变差**，
+本 BOT 的 fill/quad 评分与这些罚分互相打架；`W_RISE_HOLE` 12 seeds 好看、30 seeds 泛化后不稳（非单调）。
+唯一方向性为正的是**搜索侧**结构开关 `DIG_RESCUE_V2=1`（放宽挖掘触发+按末端洞数接受），
+随机垃圾 60 seeds：65.0% → 70.0%（d2）/73.3%（effh_d2），固定垃圾差异在噪声内 —— **尚未改默认**。
+
+### 4) 下一步（按性价比）
+
+1. 单独开 `DIG_RESCUE_V2=1` 在「vs CC / 200~300 块」口径复测，若不再掉再考虑默认（当前证据在噪声边缘）；
+2. 把「带洞行/被堵缺口」用于**挖掘触发与接受判据**（SR guaranteedBurns 思路），而不是直接进根评分；
+3. 危险段高度改 `top_half=(maxH-10)+` 的分段罚（需 A/B，避免重蹈 `W_HEIGHT_ALWAYS` 覆辙）；
+4. 根治「7 块硬降挖不开」需要 2~4 ply 采样搜索，或把深层也换成含 tuck 的 reachSet（成本高）。
+
+### 5) 本轮代码状态
+
+- `src/shared/deepseek-quad.js` 新增（**默认关**，便于 A/B）：`W_COVER_SQ`（每列最上方洞埋深封顶 6 的平方和）、
+  `W_BURN`（带洞行数）、`W_GAP_SEAL`（新增封堵垃圾缺口格罚分）；`boardStats` 增 `coverSq/holeRows`。
+  默认值未改，生产行为与上一版一致；`bots/DeepSeek-Quad.js` 已重新生成；`node tests/run.mjs` fast 10 套件全绿；未提交。
+- 数据/日志：`_debug/bot-opt/terrain-sample.json`、`cc-choices.json`、`cc-choice-rank.log`、`terrain-research.md`。
+
+- 2026-12-06 · **挖掘挑战页：BOT「试做」改为右侧场地实时操作 + 设置新增「下一题」键**
+  - 用户要求：`挖掘挑战.html` 的「让 BOT 试做」不要再用弹窗回放，改成**BOT 找到解法后，在右侧场地上把它要执行的操作实时做出来**；可使用右侧场地（攻击关闭）；并在设置里加入「下一题」对应的按键。
+  - 实现（`src/pages/dig/dig.js` / `index.tpl.html` / `style.css`）：
+    * 点「让 BOT 实时试做（右侧场地 · 关闭攻击）」→ 仍在后台同步算完同一套「最少块数」解法（Backfire 回退不变），**算完后**才切到双场地布局，把右场地 BotField 摆成题面初始盘面，脚本化 BOT 用题面固定序列逐动作重放记录（左右/旋转/软降/硬降，HOLD 按记录 holdUsed 还原；每块落点用与引擎 `BotField.rotate` 同顺序的踢墙 BFS 求可达路径，tuck 落点走软降可达；不可达时按 kick 模型兜底选少洞落点）。
+    * 右侧场地 = 引擎人机对战排版（`body.versus`，BOT 场地 / BOT HOLD / BOT NEXT 真渲染），消行动画 / 出块间隔 / ALL CLEAR 都走引擎真实流程；上方实时徽标 + 操作卡片实时面板显示「状态 · 进度 · 剩余洞」，可**暂停/继续、单步、重播、关闭**（关闭后自动恢复单场地布局）。
+    * **布局和玩家页一致**：视觉顺序 = 左栏（HOLD/题目）→ 玩家场地 → 玩家 NEXT → BOT HOLD → BOT 场地 → BOT NEXT（CSS flex `order`；DOM 里 BOT 节点仍在玩家 NEXT 后，引擎按 4 个 `.col.side` 统一算宽度）。试做开始时「挑战操作」卡片自动移到 BOT NEXT **下方**，关闭后回到玩家 NEXT 下方；861~1179 窄屏按玩家页做法把 BOT 侧栏变成右下角浮层（只显示操作卡）。**操作区高度受屏幕限制**：`#rightCol`/`#botSide` 列内滚动，卡片超出时卡内滚动，不会把操作区顶出屏幕；顺带精简了说明文字（长注释/目标说明改短）。
+    * **动作间隔（仅本页）**：除「软降」保持 30ms 外，其余操作（左/右/顺逆时针/暂存/硬降）统一 60ms/动作。实现：引擎 `tickBot` 新增 additive 钩子 `window.__digBotTickFor(act)`（仅挖掘页实时试做期间设置，关闭时清空并还原 `VS_BOT_TICK_MS`），其它页面仍走各自节拍。出块/消行等待沿用同一套 `tune.spawnWait/clearWait`。
+    * **单步 = 一次放一块（以硬降结束）**：点击自动暂停，块内操作**按上述间隔逐个播放**（不再瞬间放完；软降 30ms、其它 60ms），到 `hard` 硬降落地为止；**播放结束后点「单步」会从题面初始盘面重新开始并放一块**，点「重播」则从头连续播放（都不重新搜索）。
+    * **单步跟随**：点过「单步」后进入跟随模式（实时面板显示「单步跟随：玩家每放一块 → BOT 放一块」）；之后玩家每落一块，BOT 自动放一块（块内操作仍按 60/30ms 间隔逐个播放），直到播放结束（最后一块放完会自动补一拍标记完成/未解开）。播放结束后手动点「单步」会从题面重新开始并放一块；点「继续」转回自动连续播放会取消跟随。实现：引擎 `lockPiece` 新增 additive 钩子 `window.__digOnPlayerLock`（仅挖掘页挂载，其它页面行为不变）。
+    * **实时试做时玩家侧仍是练习规则（无限 HOLD/撤销）**：展开右场地会把引擎模式临时切到 `versus`（双场地排版），但玩家不能因此变成「一块只能 hold 一次」。引擎新增 additive `playerPracticeLike()`（练习模式 + `window.__digPlayerPractice`），HOLD/spawn/undo/redo/落块快照/记录 ranked 判定都改用它；挖掘页实时试做期间置位、关闭还原。CDP 实测：live 中连按两次 C 可来回换牌且 `canHold` 始终 true。
+    * **求解器「看未来块」审计 + 公平视野搜索**：旧 `digBotSolveSync` 把整条 50 块固定序列交给 beam search（深度 20 会读 `queue[qi+…]`），实际用到了 Next 窗口以外的块；Backfire 回退路径 `botPreviewNextPlace` 只看「当前 + Hold + 5 Next」，本来就公平。实测 seed `847530520`：整条序列可见时 7 块（2.1s），只用 7 块视野时 beam 400/1200/2000 都只能 **8 块** → 之前的 7 块解确实依赖未来块信息。
+      现已改为默认 **公平视野在线重规划** `digBotSolveFairSync`：每一步只把「当前块 + Hold + 5 个 Next（≤7 块）」交给视野内 beam 搜索（新增 `startHold`/`bestEffort` 选项），视野内能解就整段执行，否则只走计划第一步、视野右移后重新规划；单次试做 beam=400/timeLimit 9s（seed 847530520 约 2.9s → 8 块，策略显示「挖掘搜索（7块视野）」），批量评估 fast 路径 beam=120/1.5s（10 题实测共 3.36s）。整条序列求解器保留为调试/对照（`__digTest.runSolveSync`）。若确实要展示 7 块解，需要另加「参考模式：允许看整条序列」（即作弊）开关。
+      其它 seed 公平结果：14→4、100000→6、100019→7、12345→5、100009→9。
+    * **理论最少块数（全序列参考）**：把原来那条「整条序列」求解器正式定位成理论参考，不再叫作弊解。`计算理论块数` 按钮分两段算：① 落点只允许**硬降**（kick 模型）→ `理论最少（只硬降）`；② 允许**软降/踢墙**（full 模型）→ `理论最少（含软降）`（full 包含 hard 落点，结果取 min(soft,hard)）。seed 847530520：硬降 **7 块**（2.0s）、含软降 **7 块**（6.3s，beam 2000 深搜仍 7），而实际 7 块视野 BOT 是 **8 块** → 页面直接显示「公平 BOT 离理论极限差 1 块」。12 个 bench seed 抽样两者相同（当前生成器下软降没有降低最少块数）。计算在后台分两段跑、左栏/操作卡实时显示「硬降结果 → 软降计算中…」，每道题只算一次（换题重置）。
+    * **理论解也用同一套实时操作演示**：理论值算完后出现 `演示理论解（N 块 · 只硬降/含软降）` 按钮（优先用含软降解，若它不多于硬降解），点击复用 BOT 实时试做的右侧场地与全部控制（暂停/单步/重播/关闭、60ms/软降 30ms 间隔、单步跟随），HUD/徽标显示「理论解演示 / 理论解」；窄屏回退弹窗回放。
+    * **操作区按钮文字不再溢出（单人布局）**：按钮全部精简为短标签（`BOT 实时试做` / `计算理论块数` / `演示理论解（N 块）` / `深度评估` / `评估本地题` / `导出记录` / `回放解法`…），并给 `.dig-actions-card .btn` 加 `white-space:normal;overflow-wrap:anywhere;line-height:1.3`。CDP 实测 1280×900 单人布局：所有可见按钮 `scrollWidth == clientWidth`、无横向页面滚动（`pageScrollW == pageClientW`）。
+    * **攻击关闭**：`window.__digNoAttack` 让 `resolveAttack` 直接丢弃两侧攻击（题面重放不被垃圾波干扰）；BOT 顶出/播放结束只标记「试做未解开」，不会结算玩家本局；BOT 不参与「领先 2 块」节流，玩家先打了几块再开试做也不丢进度（CDP 实测 pieces/盘面不变）。
+    * 窄屏（<861px）放不下两块场地 → 自动回退为原来的弹窗回放；`#digshot=botlive` 截图入口可停在播放中。
+    * 设置里新增「下一题」：ACTIONS 只在挖掘页追加一行（默认 `N`，可改键、与其它键冲突自动互换），顶栏「换题」按钮 title 显示当前键位；捕获阶段拦截，换一道随机新题。
+  - 引擎 additive 钩子（`src/shared/engine.js`，全部只在挖掘页标志打开时生效，其它页面行为不变）：
+    `window.__digBotLive / __digBotPaused / __digBotDone / __digBotQueue / __digNoAttack / __digBotOnDead`；
+    `tickBot` 在实时试做下不跟玩家 running/暂停/over 走、不节流、顶出交给页面回调；`loop` 允许玩家结算后继续驱动 BOT；
+    `BotField.ensureQueue` 支持题面固定序列；胜利判定/其它钩子未改。`DEFAULT_KEYS` 新增 `nextPuzzle:"KeyN"`。
+  - 验证：`#digautotest=1` 自检 **93/93 PASS**（实时试做全套 + 求解器公平性回归 `SOLVER_FAIR_VISION`/`SOLVER_FAIR_847530520`(≤8)/`SOLVER_FULL_KNOWLEDGE_7`(对照=7) + 理论最少块数 `THEORY_HARD_SOFT`(soft≤hard)/`THEORY_UI`/`THEORY_LABEL`/`THEORY_RECORDS`/`THEORY_PLAY_UI`/`THEORY_PLAY_LIVE`(理论解进右侧场地演示、标题「理论解演示」)）；CDP 实测单步动作间隔 ~62~69ms（软降口径另算）、自动播放 ~60ms/动作；跟随实测：手动单步后 BOT=1 块，玩家连落 3 块 → BOT 依次 2/3/4 块并在最后一块放完自动结束（done=true）；UI 实测 seed 847530520 点 BOT 试做 ~2.9s 得到「挖掘搜索（7块视野）」8 块/8 条记录；点理论按钮 8.4s 得到「只硬降 7 块 / 含软降 7 块」，点「演示理论解（7 块 · 含软降）」进入右侧场地实时演示（7 条记录）；1280 单人布局按钮无溢出；
+    CDP 真浏览器截图：1920/1280 双场地（`_debug/dig-live/dig-live-fit-1920.png`、`dig-live-fit-1280.png`）、单步跟随面板（`dig-live-follow-1280.png`）、seed 847530520 公平视野 8 块（`dig-live-fair-847530520.png`）、理论最少块数（`dig-live-theory-847530520.png`）、理论解实时演示（`dig-live-theory-play2-847530520.png`）、单人布局精简按钮（`dig-live-single-actions-1280b.png`）、1000px 浮动操作卡（`dig-live-layout-1000b.png`）、单步动画中（`dig-live-step-mid2-1280.png`）、关闭后恢复单场地（`dig-live-layout-closed-1280.png`）、800 窄屏（`dig-live-layout-800.png`）、设置里「下一题=N」行；
+    `node tests/run.mjs` fast 全绿；`node tests/browser-smoke.mjs` 与 `--standard` 的失败经排查是**并行会话遗留的过期断言/golden**（实验室页 `labBattleThinkMs` 输入框 12-05 改版已删、`simple-standard.json` 仍是 12-04 旧快照而 `deepseek-quad.js` 12-06 15:41 已改），与本次挖掘页改动无关；实验室/玩家页用 CDP 手测加载对局正常、0 异常。
+  - 产物：根目录 `挖掘挑战.html` 与 `dist/挖掘挑战-单文件.html` 已重新构建；截图/探针在 `_debug/dig-live/`。
+
+## 2026-12-06 · cover 口径修正：每列最上方洞埋深（默认生效，随机垃圾 68%→82%）
+
+用户指正：cover 值为什么这么高？不应该优先考虑挖开更上方的洞吗。
+
+### 根因：旧 cover 对同列每个洞重复计数同一摞实心格
+
+- 旧 `cover` = 对**每个洞**累加「该洞上方这一列的实心格数」。同一列有 k 个洞时，
+  上方那摞实心格被重复算 k 次；深埋多行垃圾时 cover 会按「洞数×堆高」膨胀。
+- 死亡局实测（seed 2366813641 死@107，终局只有 2 列有洞却 cover=212）：
+  - col3：5 个洞、每个埋深 16 → 贡献 80；
+  - col4：11 个洞、埋深 [7,10,10,10,10,10,15,15,15,15,15] → 贡献 132；
+  - 换成「每列最上方洞埋深(封顶6)」：col3=6、col4=6 → coverTop=12（旧 cover 的 1/18）。
+- 中间态：p84 5 洞×埋深12 → 旧 cover 60 / coverTop 6；p96 10 洞 → 旧 115 / 新 12。
+- 对照：存活局同一指标也能到旧 cover=63（seed 669298714 p36）——数值大不等于危险，
+  旧 cover 主要反映「同一列堆了几层垃圾」，而不是「还要清几行才能碰到最近的洞」。
+- 更细的地形序列（同一批 seed，每 3 块）：
+  - 死亡局 p84 起：minDepth（最浅洞埋深）12→8→8→8→4→4→6，**深度≤2 的浅洞始终为 0**；
+  - 存活局反复出现 minDepth 1~4、浅洞 2~6 个（p42/45/87/108/114/117）——有「上方的洞」可先挖。
+  即「先挖上方洞」在盘面上是有明确信号的，旧 cover 的求和口径把这个信号淹没了。
+
+### 正确口径（CC `covered_cells` 同款）
+
+- 每列只取「最上方那个洞」的埋深（= 还要清掉几行这一列才开始可填），截断 6；
+- 旧口径与 holes 重复计费，且被「已经发生的事」主导；新口径只回答「离可挖还差多少」。
+
+### 实测（随机 piece seed + 单人固定垃圾波次，150 块）
+
+| 方案 | 20261209 20 seeds rand/fixed | 20261210 24 seeds rand/fixed |
+|---|---|---|
+| 旧 cover（默认） | 65% / 60% | 70.8% / 66.7% |
+| cover 改每列最上方洞（W_COVER=2） | **80% / 90%** | **83.3% / 83.3%** |
+| 完全去掉 cover（W_COVER=0） | — | 87.5% / 79.2% |
+| 顶层埋深权重 1 / 3 | — | 75/87.5 / 83.3/54.2 |
+| 旧 cover + 附加 top 项 2 / 4（ctop2/4） | 65/55、65/50 | — |
+| 挖掘目标用 top 埋深（digtop6/12） | 70/55、65/60 | — |
+
+汇总 44 seeds/口径：随机垃圾 **68.2% → 81.8%**；固定垃圾 **63.6% → 86.4%**。
+「完全去 cover」与「topmost cover」在噪声内接近；保留 topmost 版本作为更合理的小罚分
+（也符合用户「只看最上方洞」的方向），旧口径可通过 `COVER_TOPMOST=0` 回退。
+
+### 改动
+
+- `boardStats()` 新增 `coverTop`（每列最上方洞埋深，截断 `COVER_SQ_CAP=6`）与 `coverAll`（旧口径）；
+  `cover` 按 `COVER_TOPMOST` 取值，**默认 1**（= coverTop）。
+- scoreBoard / digStateScore / recoveryQuality 都走同一 `stats.cover`，因此「先挖最上面的洞」
+  也进入挖掘搜索目标（dig 的 `cover*2` 现在 = top 埋深×2）。
+- 新增实验项（默认关）：`W_COVER_TOP`（附加 top 项）、`DIG_COVER_TOP`（挖掘目标换 top 口径）；
+  `W_COVER_SQ`/`W_BURN`/`W_GAP_SEAL` 仍默认关。
+- 回归：`node tests/run.mjs` fast 10 套件全绿；`bots/DeepSeek-Quad.js` 重新生成。
+- vs CC 回归（6 seeds×200 块上限，CC minNodes=2000）：旧 cover **6/6 全死**（平均 111 块）；
+  新 cover **2/6 撑到 200 块上限**、平均 165.5 块（仍 0 胜，攻击仍低于 CC：atkSent 48.8 vs 87.2）。
+  明细 `_debug/bot-opt/bench-cover-top.jsonl`。
+
+## 2026-12-06 · 「不同列的洞也要优先看最上方的」专项（结论：静态/候选奖励口径无效，维持现状）
+
+用户补充：不同列的洞也要优先看最上方的。先后试了三种实现，**全部默认关、不改生产行为**。
+
+### 1) `W_MIN_HOLE`：把「全盘最浅洞埋深」当罚分（越深越罚）
+
+- 反向激励：填掉最容易的那个洞之后，全盘最浅洞会变成下一列更深的洞 → 罚分反而上升，
+  BOT 为了保分干脆不填浅洞，改去堆高。
+- 实测（seedBase 20261211，20 seeds，rand/fixed，基线 **75% / 70%**）：
+  - mind40：15% / 30%；mind80：20% / 30%；mind160：25% / 20%；mind80+digmin16：15% / 25%。
+  - 终局特征：finalHoles 13~15、avgMaxH 20（明显「堆高不填洞」）。
+
+### 2) `DIG_MIN_HOLE`：只在挖掘目标里加「最浅洞埋深」项
+
+- 权重 8 / 16 的结果与基线完全相同（70/75 vs 75/70；同一批失败种子一模一样）——
+  挖掘搜索很少被这一项改变排序，等于没生效。
+
+### 3) `W_FILL_SHALLOW` / `W_FILL_DEEP`：候选级奖励「这一手填掉了浅洞」
+
+- 直接奖励「填上方洞」，绕开 1) 的反向激励：候选落下时统计被填的洞格在落子前的埋深，
+  埋深 <= `FILL_SHALLOW_DEPTH`（默认 2）记浅洞、其余记深洞，分别给奖励。
+- 实测（seedBase 20261212，20 seeds，rand/fixed，基线 **100% / 65%**，这批随机种子偏简单）：
+  - fs200：50% / 70%；fs400：45% / 70%；fs800：50% / 60%；fs400+deep100：50% / 75%；
+    fs400（只把埋深 1 算浅洞）：75% / 70%。
+  - 代价清楚可见：linesPerPiece 0.618 → 0.57~0.58、quadsPer100 7.0 → 6.7~6.8、avgMaxH 16.9 → 18.7，
+    即「优先填上方洞」挤掉了四消/攻击节奏，随机垃圾批次反而更容易死。
+
+### 结论
+
+- 上一节「每列只算最上方洞埋深」的 cover 口径（已默认生效）是这轮唯一稳健收益：
+  44 seeds/口径 随机垃圾 68.2%→81.8%、固定垃圾 63.6%→86.4%。
+- 「跨列最上方的洞」作为**状态罚分或候选奖励**都不成立：状态罚分有反向激励，
+  候选奖励会牺牲四消节奏；两者在随机种子批次上都显著变差。
+- 要让它真正生效只能走结构（未做）：
+  1. 只在卡死局面把「最浅洞埋深」当挖掘搜索的目标/接受判据（旧 crisis dig 整局更差，需重做）；
+  2. 2~4 ply 搜索，让「先挖上方洞」体现为序列收益，而不是单步分数。
+- 开关已留：`W_MIN_HOLE`、`DIG_MIN_HOLE`、`W_FILL_SHALLOW`、`W_FILL_DEEP`、`FILL_SHALLOW_DEPTH`，默认全 0。
+- 回归：`node tests/run.mjs` fast 10 套件全绿；`bots/DeepSeek-Quad.js` 已重新生成；未提交。
+
+## 2026-12-06 · DeepSeek-Quad 描述文件 + DeepSeek-Zero 训练迭代（含体积事故修复）
+
+### A) DeepSeek-Quad 现状总结
+
+- 新增 [docs/DEEPSEEK-QUAD.md]，汇总：一井四消策略、ATTACK/DIG、可达落点 BFS + HOLD 分支、
+  堆叠 beam（depth4/beam8）、垃圾待受旧 beam 兜底、7 块无预算挖掘救援、scoreBoard 当前权重
+  （含 cover 每列最上方洞口径）、实测水平（44 seeds 随机/固定垃圾 81.8%/86.4%）、已知局限与开关清单；
+  README / BOT-STRUCTURE 已加链接。
+
+### B) DeepSeek-Zero：训练管线重做 + 两个关键 bug
+
+1. **训练/推理激活不一致（严重 bug）**：历史训练脚本用 ReLU，部署的 `deepseek-zero.js` 的 mlp 用 tanh。
+   同一份 `policy-teacher-geo` 权重在 teacher 数据上复测：ReLU top1 **94.8%**、tanh **35.8%**——
+   旧版 Zero 一直在用错误激活推理。已改 ReLU，并加回归测试防再犯。
+2. **体积失控（用户当场指出「学习版 BOT 比游戏本体都大」）**：旧权重以浮点 JSON 内嵌，
+   单文件 3.3MB，且页面 patch.js/script-5.js 各内联一份、我又把整份写进了 `bots/DeepSeek-Zero.js`。
+   修复：权重改 **int8 每行量化 + base64**（加载时解码成普通数组，vm 沙箱无 atob/Uint8Array），
+   `export-zero.mjs` 统一生成模块并同步页面；`bots/DeepSeek-Zero.js` 改成 1KB 的 MatchBot 适配器（复用页面内置 plan）。
+   体积变化：模块 3272→**249KB**；patch.js 3306→**283KB**；script-5.js 3371→**348KB**；
+   bots/DeepSeek-Zero.js 3273→**1KB**；dist/方块狂潮-单文件.html 4864→**1851KB**（开发版页面仍 ~390KB）。
+   测试加入体积上限（模块 <600KB、bots <20KB）与页面内联逐字节一致性校验。
+3. **新训练数据/模型**：
+   - `gen-teacher-quad-roots.mjs`：teacher=当前 Quad，在单人固定垃圾环境里记录每个局面的根候选及 Quad 评分排名
+     （10 seeds/220 块 → 1560 局面、14.7 万候选，matchRate 99.9%）；
+   - `train-quad-roots-policy.py`：GPU listwise 蒸馏（软目标 exp(-rank/1.5)），验证集全候选 **top1 72.7% / top3 88.0%**；
+     int8 量化后复测 top1 73.3%（无损失）；
+   - 另尝试「只模仿 Quad 实际落点」的 label 版（top1 55%）与更深数据生成，效果不如排名蒸馏。
+4. **实测（新 Zero，int8 部署版）**：
+   - 单人固定垃圾 150 块：**0/10**（旧 geo 模型 1/20）；p50 27ms；
+   - vs CC（minNodes=2000, 150 块）：0 胜 6 负，存活 33~59 块；
+   - vs Quad（150 块）：1 胜 4 负 1 平，2/6 存活；
+   - 诊断：1-ply 贪心天花板明显（policy+value depth1 也只有 5% 垃圾存活）；Quad 的强度来自 4 层 stack beam，
+     Zero 要接近它必须把搜索加回来（`bench-policy-beam.mjs` 已备好 2 层 beam 测试）。
+
+### C) 新增/变更文件
+
+- 新增：`docs/DEEPSEEK-QUAD.md`、`docs/DEEPSEEK-ZERO.md`、`_debug/bot-opt/gen-teacher-quad-roots.mjs`、
+  `_debug/bot-opt/train-quad-roots-policy.py`、`_debug/bot-opt/export-zero.mjs`、`_debug/bot-opt/bench-zero-modes.mjs`、
+  `_debug/bot-opt/bench-policy-json.mjs`、`_debug/bot-opt/bench-policy-beam.mjs`、`tests/zero-module.test.mjs`；
+- 变更：`src/shared/deepseek-zero.js`（ReLU + int8）、`src/pages/player/patch.js`、`src/pages/lab/script-5.js`（同步内联）、
+  `bots/DeepSeek-Zero.js`（1KB 适配器）、`tests/config.mjs`（fast 加 zero 套件）、README bots 列表。
+- 回归：`node tests/run.mjs` fast **11 套件全绿**（新增 zero 套件）；`tools/build.mjs --share` 四页 0 错；
+  `tools/gen-bots.mjs --check` 通过。未提交。

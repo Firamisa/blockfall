@@ -25,7 +25,7 @@ src/
     bot/                     ★ BOT 规划器源码：按 manifest 顺序拼接的 16 个模块（见 docs/BOT-STRUCTURE.md）
       manifest.json          模块顺序 + 职责说明（构建时拼成页面内联区）
       00-core.js … 85-inner-plan.js
-    ai-a-simple.js           简单攻击型 BOT（“一井四消”）：实验室 AI-A 默认使用
+    deepseek-quad.js          对战 BOT（“一井四消”）：玩家页对手 / 实验室 AI-A 使用
     bgm.js                   背景音乐（玩家页）
     coldclear/               Cold Clear wasm 适配（浏览器侧）
   pages/player|lab|dig/      各页面补丁 / 模板 / 样式 / manifest
@@ -54,7 +54,8 @@ tests/
 
 bots/                        可导入 BOT 文件（由 tools/gen-bots.mjs 生成，勿手改）
   AI-A-经典BOT.js            旧规划器完整导出（含依赖检查/基因/状态驱动）
-  AI-A-简单BOT.js            简单 BOT 完整导出
+  DeepSeek-Quad.js           对战 BOT 完整导出（策略与现状见 [docs/DEEPSEEK-QUAD.md](docs/DEEPSEEK-QUAD.md)）
+  DeepSeek-Zero.js           学习版对战 BOT（policy prior，实验；由 _debug/bot-opt/export-zero.mjs 生成）
   基准BOT.js                 手写示例/模板（界面「导入 BOT」可载入）
 
 _debug/                      历史实验与浏览器探针（已大扫除，见 _debug/README.md）
@@ -90,7 +91,7 @@ Windows 下也可以直接双击 `build.cmd` / `test.cmd`（优先用系统 node
 ## 改 BOT 代码的正确姿势
 
 1. 改 `src/shared/bot/` 下的模块（按职责找文件，见 [docs/BOT-STRUCTURE.md](docs/BOT-STRUCTURE.md)）；
-   或改 `src/shared/ai-a-simple.js`（简单 BOT）；
+   或改 `src/shared/deepseek-quad.js`（简单 BOT）；
 2. **先跑快速回归**：`node tests/run.mjs`（约 10 秒，逐块 golden 会指出第一处行为差异）；
 3. 行为确实要变 → `node tests/run.mjs --update` 更新 golden（并在 `docs/STATUS.md` 记录原因）；
 4. `node tools/build.mjs --share` 产出开发版 + 单文件分享版；

@@ -10,7 +10,7 @@ import path from "node:path";
 import { ROOT, makeBotSandbox } from "../tools/sim/sandbox.mjs";
 import { makeEngineBox, runTraining } from "../tools/sim/lib.mjs";
 
-const box = makeBotSandbox({ plannerText: fs.readFileSync(path.join(ROOT, "src/shared/ai-a-simple.js"), "utf8") });
+const box = makeBotSandbox({ plannerText: fs.readFileSync(path.join(ROOT, "src/shared/deepseek-quad.js"), "utf8") });
 const plan = box.api.eval("aiASimplePlan");
 const planner = { name: "training-simple", plan(state) { return plan(state) || ["hard"]; } };
 const eng = makeEngineBox();

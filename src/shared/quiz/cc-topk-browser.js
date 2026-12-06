@@ -30,7 +30,7 @@
     }
     return out;
   }
-  function query(state, max){
+  function query(state, max, incoming){
     if(!fns) throw new Error("CC top-K 尚未 init");
     if(!state || !state.cur) return [];
     var count = Math.max(1, Math.min(max || 24, 64));
@@ -54,7 +54,7 @@
     }
     var bot = fns.cc_launch_with_board_async(opt, wts, 0, brd, 0, holdPtr, 0, 0, piecesPtr, plist.length);
     if(!bot) throw new Error("cc_launch_with_board_async 失败");
-    fns.cc_request_next_move(bot, 0);
+    fns.cc_request_next_move(bot, incoming|0);
     var outPtr = fns.cc_alloc(SIZE.cand * count);
     var n = fns.cc_get_root_candidates(bot, outPtr, count) >>> 0;
     var out = [];

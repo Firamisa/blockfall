@@ -13,7 +13,7 @@
 
    规划器适配：
      - current：sandbox 里的 src/shared/bot/ 模块拼接（= AI-A 内置规划器，可开 portfolio）
-     - simple：src/shared/ai-a-simple.js（新写简单攻击型 AI-A，暴露 aiASimplePlan(state)）
+     - simple：src/shared/deepseek-quad.js（新写简单攻击型 AI-A，暴露 aiASimplePlan(state)）
      - cc：Cold Clear wasm（页面「对手 AI: Cold Clear」同款转换层）
      - oldbot：bots/AI-A-BOT.js（旧版 AI-A，逐动作 next(state) 接口）
      - script:路径：其它 planner 快照文件（botPlanActions 风格，plan(state) 返回动作数组）
@@ -522,11 +522,11 @@ export async function makeCcPlannerAdapter(opt = {}) {
   };
 }
 
-/** 新写的简单 AI-A：默认用生产版 src/shared/ai-a-simple.js；也可显式指定调参实验核心
+/** 新写的简单 AI-A：默认用生产版 src/shared/deepseek-quad.js；也可显式指定调参实验核心
  *  （_debug/ai-a/bot-core.js：常量集中在 AI_CFG，可用 opt.override 覆盖）。
  *  opt.override：AI_CFG 覆盖（仅对 bot-core.js 这类可覆盖版本生效） */
 export function makeSimplePlanner(opt = {}) {
-  const file = opt.file || path.join(ROOT, "src/shared/ai-a-simple.js");
+  const file = opt.file || path.join(ROOT, "src/shared/deepseek-quad.js");
   const text = fs.readFileSync(file, "utf8");
   const prefix = opt.override ? "var AI_OVERRIDE = " + JSON.stringify(opt.override) + ";\n" : "";
   const box = makeBotSandbox({ plannerText: prefix + text });
@@ -603,9 +603,10 @@ export function runTraining(opts) {
   const {
     seed, planner, eng, maxPieces = 600,
     waveEvery = 12, waveStart = 10, waveRows = 4, waveGrowthEvery = 6, waveRowsCap = 6,
+    garbSeed = seed,   /* 垃圾缺口列可单独固定（默认跟 piece seed 一致，保持旧行为） */
   } = opts;
   const seq = new SharedSeq(seed);
-  const garbRng = xorshift32(((seed ^ 0x9E3779B9) >>> 0) || 1);
+  const garbRng = xorshift32(((garbSeed ^ 0x9E3779B9) >>> 0) || 1);
   const F = new Field("A", seq, garbRng, planner, eng);
   let guard = 0, waves = 0, nextWave = waveStart;
   const trace = [];

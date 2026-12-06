@@ -22,7 +22,7 @@ function boardStats(bd){
   }
   return {holes,maxH};
 }
-const BASE=fs.readFileSync(path.join(ROOT,"src/shared/ai-a-simple.js"),"utf8");
+const BASE=fs.readFileSync(path.join(ROOT,"src/shared/deepseek-quad.js"),"utf8");
 const box=makeBotSandbox({plannerText:BASE});
 const fn=box.api.eval("aiASimplePlan");
 let lastPlan=null;

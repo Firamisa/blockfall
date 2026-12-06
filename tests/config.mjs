@@ -1,6 +1,6 @@
 /* 快速回归测试套件配置
    ----------------------------------------------------------------------------
-   改完 BOT 代码（src/shared/bot/ 模块 / ai-a-simple.js / 引擎里 BOT 区）后：
+   改完 BOT 代码（src/shared/bot/ 模块 / deepseek-quad.js / 引擎里 BOT 区）后：
      node tests/run.mjs            # fast（默认，~15 秒，语法 + 固定种子 golden）
      node tests/run.mjs --standard # 标准（~40 秒，覆盖 solo/backfire/vs/portfolio/simple）
      node tests/run.mjs --full     # 完整（额外做 --share 构建 + 浏览器冒烟）
@@ -53,7 +53,7 @@ export const SUITES = [
   {
     id: "battledig",
     sim: "node",
-    title: "对战 BOT 挖掘救援（时间预算→深度）",
+    title: "对战 BOT 挖掘救援（可见 7 块、无时间预算）",
     args: ["tests/battle-dig.test.mjs"],
     timeoutMs: 120000,
     modes: ["fast", "standard", "full"],
@@ -67,12 +67,28 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "stackbeam",
+    sim: "node",
+    title: "堆叠 beam 规划（DeepSeek-Quad）可执行 + 确定性",
+    args: ["tests/stack-beam.test.mjs"],
+    timeoutMs: 120000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
     id: "training",
     sim: "node",
     title: "确定性单人垃圾训练（无对手/CC，同 seed 可复现）",
     args: ["tests/training.test.mjs"],
     timeoutMs: 120000,
     modes: ["standard", "full"],
+  },
+  {
+    id: "zero",
+    sim: "node",
+    title: "DeepSeek-Zero 模块（激活/版本/确定性/页面内联同步）",
+    args: ["tests/zero-module.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
   },
   {
     id: "syntax",
@@ -103,7 +119,7 @@ export const SUITES = [
   {
     id: "simple",
     sim: "vs",
-    title: "新简单 BOT（ai-a-simple.js）· 同门对打",
+    title: "新简单 BOT（deepseek-quad.js）· 同门对打",
     args: ["--a=simple", "--b=simple", "--seeds=1", "--n=40", "--json", "--trace"],
     fullArgs: ["--a=simple", "--b=simple", "--seeds=1,2", "--n=80", "--json", "--trace"],
     timeoutMs: 300000,

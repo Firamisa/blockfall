@@ -60,6 +60,20 @@ button{font:inherit;color:inherit}
 .stage{flex:1 1 auto;min-height:0;display:flex;align-items:stretch;justify-content:center;gap:12px;padding:12px 16px 14px}
 .col{display:flex;flex-direction:column;gap:10px;min-width:0}
 .col.side{flex:0 0 auto;width:158px}
+/* 侧栏高度受舞台（≈视口）限制：NEXT 卡固定，操作卡超出时在卡内滚动，不让操作区超出屏幕高度 */
+#rightCol, #botSide{min-height:0;overflow:hidden}
+#rightCol > .card:first-child, #botSide > .card:first-child{flex:0 0 auto}
+#rightCol > .dig-actions-card, #botSide > .dig-actions-card{
+  flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+}
+/* 布局顺序（视觉）与玩家页一致：左栏 → 玩家场地 → 玩家 NEXT → BOT HOLD → BOT 场地 → BOT NEXT。
+   DOM 里 BOT 场地节点仍在玩家 NEXT 之后（引擎按 4 个 .col.side 统一算侧栏宽度），这里只调 flex 视觉顺序。 */
+.dig-stage > .col.side:first-child{order:1}
+.dig-stage > #boardWrap{order:2}
+.dig-stage > #rightCol{order:3}
+.dig-stage > #botHoldCol{order:4}
+.dig-stage > #botWrap{order:5}
+.dig-stage > #botSide{order:6}
 .card{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:9px}
 .card h3{margin:0 0 7px;font-size:11px;letter-spacing:2px;color:var(--dim);font-weight:600;text-transform:uppercase}
 .mini-wrap{position:relative;width:100%;display:flex;justify-content:center}
@@ -163,21 +177,15 @@ body.versus .bot-wrap{display:flex}
     bottom:calc(78px + env(safe-area-inset-bottom,0px));
     z-index:40; width:auto; margin:0; padding:0;
   }
-  body.versus #botSide > .card:first-child{display:none}   /* 只留导入卡片，NEXT 画布隐藏 */
-  body.versus #botImpCard{
-    width:158px; margin:0; padding:8px 9px; border-radius:10px;
-    background:rgba(12,16,32,.9); box-shadow:0 8px 24px rgba(0,0,0,.45);
-  }
-  body.versus #botImpCard h3{font-size:9px;letter-spacing:1px;margin:0 0 6px}
-  /* 收起态：只剩一枚 BOT 药丸 */
-  body.versus #botImpCard.collapsed{width:auto;padding:0;background:none;box-shadow:none;border:none}
-  body.versus #botImpCard.collapsed h3,
-  body.versus #botImpCard.collapsed .bot-imp-row,
-  body.versus #botImpCard.collapsed .bot-imp-name{display:none}
-  body.versus #botImpCard.collapsed::after{
-    content:"BOT"; display:inline-block; padding:5px 11px; border-radius:999px; font-size:11px;
-    letter-spacing:1px; color:var(--dim); cursor:pointer; user-select:none;
-    background:rgba(12,16,32,.9); border:1px solid rgba(255,255,255,.18);
+  /* BOT HOLD 列在这个宽度放不下，隐藏，避免和浮动操作卡重叠 */
+  body.versus #botHoldCol{display:none}
+  /* 引擎 layout() 会给侧栏写 inline width；浮动面板要用内容宽度，否则卡片会被裁 */
+  body.versus #botSide{width:auto !important; max-width:190px}
+  body.versus #botSide > .card:first-child{display:none}   /* 只留操作卡片，NEXT 画布隐藏 */
+  body.versus #digActionsCard{
+    width:172px;margin:0;padding:8px 9px;border-radius:10px;
+    background:rgba(12,16,32,.92);box-shadow:0 8px 24px rgba(0,0,0,.45);
+    max-height:72vh;overflow:auto;
   }
 }
 .bot-tag{position:absolute;top:-11px;left:calc(50% + 7px);transform:translateX(-50%);text-align:center;font-size:10px;letter-spacing:2px;color:var(--dim);pointer-events:none}
@@ -276,6 +284,8 @@ table.score td b{color:var(--accent);font-variant-numeric:tabular-nums}
   }
   .stage > .col.side:nth-child(1){grid-area:sideL}
   .stage > .col.side:nth-child(3){grid-area:sideR}
+  /* DOM 里玩家 NEXT 这一列排在 BOT 场地元素之后：窄屏 grid 直接按 id 钉到右上角 */
+  .stage > #rightCol{grid-area:sideR}
   .board-wrap{grid-area:board;min-height:0}
   .col.side{flex:0 0 auto;flex-direction:row;gap:8px;width:auto}
   .col.side .card{flex:1 1 0;min-width:0}
@@ -385,6 +395,8 @@ body.dig-page .topbar{gap:10px}
 .dig-info-line{font-size:11px;line-height:1.5;color:var(--ink);word-break:break-word}
 .dig-info-line.dig-dim{color:var(--dim)}
 .dig-actions-card{display:flex;flex-direction:column;gap:7px}
+/* 单场地时右栏很窄：按钮文字必须能换行，不能横向溢出按钮 */
+.dig-actions-card .btn{white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.3;letter-spacing:.3px}
 .dig-wide{width:100%}
 .dig-share-seed{font-size:10px;color:var(--dim);word-break:break-all;line-height:1.4}
 .dig-note{font-size:10px;color:var(--dim);line-height:1.6}
@@ -442,3 +454,55 @@ body.dig-page .topbar{gap:10px}
 select{color-scheme:dark}
 select option{background-color:#111634;color:#f2f5ff}
 select option:checked{background-color:#2b4c8c;color:#ffffff}
+
+/* ============================================================
+   BOT 实时试做（右侧场地，关闭攻击）
+   ============================================================ */
+/* 场地顶部中央的实时状态徽标（只在试做进行中显示） */
+.dig-botlive-badge{
+  position:absolute;z-index:3;left:50%;top:6px;transform:translateX(-50%);
+  white-space:nowrap;font-size:10px;letter-spacing:1px;color:var(--dim);
+  background:rgba(8,11,24,.78);border:1px solid var(--line);border-radius:999px;
+  padding:2px 9px;pointer-events:none;
+}
+.dig-botlive-badge b{color:var(--accent)}
+.dig-botlive-badge.done b{color:var(--ok)}
+.dig-botlive-badge.fail b{color:var(--warn)}
+/* 操作卡片里的实时试做面板 */
+.dig-botlive-bar{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line);border-radius:9px;background:rgba(20,30,64,.62);padding:6px 8px}
+.dig-botlive-bar.hide{display:none!important}
+.dig-botlive-line{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:10px;line-height:1.4;color:var(--dim)}
+.dig-botlive-line > b:first-child{color:var(--accent);font-size:11px}
+.dig-botlive-line b{color:var(--ink);font-variant-numeric:tabular-nums}
+.dig-botlive-btns{display:flex;gap:5px;flex-wrap:wrap}
+.dig-botlive-btns .btn{flex:1 1 44%;min-width:0;padding:5px 6px;font-size:11px;letter-spacing:0;min-height:28px}
+/* 861~1179：放不下 BOT NEXT 的整列，于是沿用玩家页的做法——把 BOT 侧栏变成右下角浮层。
+   试做期间「挑战操作」卡片会被移到 #botSide，浮层里只显示它（BOT NEXT 画布由上面规则隐藏）。 */
+@media (min-width:861px) and (max-width:1179px){
+  body.versus #digActionsCard{
+    width:172px;margin:0;padding:8px 9px;border-radius:10px;
+    background:rgba(12,16,32,.92);box-shadow:0 8px 24px rgba(0,0,0,.45);
+    max-height:72vh;overflow:auto;
+  }
+}
+/* 只在实时试做期间：操作卡片收缩，只保留「实时控制」，给两块场地腾横向空间 */
+body.dig-bot-live #digBenchBtn,
+body.dig-bot-live #digBenchLocalBtn,
+body.dig-bot-live #digBenchStatus,
+body.dig-bot-live #digBenchPanel,
+body.dig-bot-live #digBenchExportBtn,
+body.dig-bot-live #digBotBtn,
+body.dig-bot-live #digExportRunsBtn,
+body.dig-bot-live #digSavedLine,
+body.dig-bot-live #digShareBtn2,
+body.dig-bot-live #digShareSeed,
+body.dig-bot-live #digTheoryBtn,
+body.dig-bot-live #digTheoryPlayBtn,
+body.dig-bot-live #digTheoryStatus,
+body.dig-bot-live #digBotViewBtn{ display:none !important; }
+body.dig-bot-live .dig-actions-card{gap:5px}
+/* 窄屏不做实时试做（dig.js 会回退到弹窗回放）：避免两块钱场地被挤爆 */
+@media (max-width:860px){
+  .dig-botlive-badge{display:none}
+}
+

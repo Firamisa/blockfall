@@ -5,7 +5,7 @@ import { makeEngineBox, Field, SharedSeq, xorshift32 } from "../lib.mjs";
 import { init, ColdClearBot, pieceCells } from "./coldclear.js";
 const topcc=await init(fs.readFileSync("tools/sim/cc/coldclear-topk.wasm"));
 const eng=makeEngineBox();
-const BASE=fs.readFileSync(path.join(ROOT,"src/shared/ai-a-simple.js"),"utf8");
+const BASE=fs.readFileSync(path.join(ROOT,"src/shared/deepseek-quad.js"),"utf8");
 const box=makeBotSandbox({plannerText:BASE}); const fn=box.api.eval("aiASimplePlan");
 let lastPlan=null;
 const planner={plan(s){lastPlan=fn(s)||["hard"];return lastPlan;}};

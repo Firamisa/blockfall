@@ -89,7 +89,7 @@ async function waitPort(){
 async function main(){
   chrome = spawn(CHROME, [
     "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-    "--disable-extensions", "--mute-audio", "--window-size=1280,900",
+    "--disable-extensions", "--mute-audio", "--window-size=" + (process.env.DSH_SIZE || "1280,900"),
     "--allow-file-access-from-files",
     `--user-data-dir=${profile}`, `--remote-debugging-port=${PORT}`, "about:blank"
   ], { stdio: "ignore", detached: false });

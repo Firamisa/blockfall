@@ -45,7 +45,7 @@ try {
 
 /* 3) 简单 BOT 导出：加载并逐拍取动作，直到 hard（MatchBot 契约 = 每次一个动作） */
 try {
-  const p = makeOldBotPlanner({ file: path.join(ROOT, "bots/AI-A-简单BOT.js"), name: "export-simple" });
+  const p = makeOldBotPlanner({ file: path.join(ROOT, "bots/DeepSeek-Quad.js"), name: "export-simple" });
   const st = makeState();
   const plan = [];
   for (let i = 0; i < 30; i++) {

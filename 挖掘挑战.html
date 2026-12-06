@@ -47,6 +47,7 @@
       <div class="dig-info-line" id="digPuzzleInfo">—</div>
       <div class="dig-info-line dig-dim" id="digStatus">准备中…</div>
       <div class="dig-info-line dig-dim" id="digBotStatus">BOT：未试做</div>
+      <div class="dig-info-line dig-dim" id="digTheoryLine">理论：未计算</div>
     </div>
   </div>
 
@@ -82,42 +83,71 @@
     </div>
   </div>
 
-  <div class="col side">
+  <!-- BOT 实时试做：右侧场地（只在试做进行中显示；引擎 body.versus + 挖掘页脚本控制）
+       视觉顺序由 dig/style.css 的 order 控制：玩家 NEXT 紧贴玩家场地右侧，
+       BOT HOLD / BOT 场地 / BOT NEXT 全部在玩家 NEXT 右边；试做时「挑战操作」卡片
+       会被脚本移到 BOT NEXT 下方（与玩家页的 BOT 侧栏结构一致）。 -->
+  <div class="col side bot-side" id="botHoldCol">
+    <div class="card">
+      <h3>BOT HOLD</h3>
+      <div class="mini-wrap"><canvas id="cvBotHold" width="130" height="110"></canvas></div>
+    </div>
+  </div>
+  <div class="board-wrap bot-wrap" id="botWrap">
+    <canvas id="botAtkBar" class="atkbar botatk"></canvas>
+    <canvas id="botBoard" width="300" height="600"></canvas>
+    <div class="bot-tag">BOT · 实时试做</div>
+    <div class="allclear" id="botAllClear"><b>ALL</b><b>CLEAR</b></div>
+    <div class="dig-botlive-badge hide" id="digBotLiveBadge"><span id="digBotLiveBadgeTitle">BOT 实时</span> · <b id="digBotLiveBadgeState">准备中</b></div>
+  </div>
+  <div class="col side bot-side" id="botSide">
+    <div class="card">
+      <h3>BOT NEXT</h3>
+      <div class="mini-wrap"><canvas id="cvBotNext" width="130" height="360"></canvas></div>
+    </div>
+  </div>
+
+  <div class="col side" id="rightCol">
     <div class="card">
       <h3>NEXT · 固定序列</h3>
       <div class="mini-wrap"><canvas id="cvNext" width="130" height="360"></canvas></div>
     </div>
-    <div class="card dig-actions-card">
+    <div class="card dig-actions-card" id="digActionsCard">
       <h3>挑战操作</h3>
-      <button class="btn primary dig-wide" id="digBotBtn">让 BOT 试做（Backfire + 挖掘搜索）</button>
-      <button class="btn dig-wide" id="digBenchBtn">BOT 深度评估（Backfire + 挖掘搜索）</button>
-      <button class="btn dig-wide" id="digBenchLocalBtn">BOT 评估本地已保存题（Backfire + 挖掘搜索）</button>
-      <div class="dig-note" id="digBenchStatus">按「挖掘深度」从小到大评估 BOT：先 Backfire 预设，解不出再退回挖掘搜索</div>
+      <button class="btn primary dig-wide" id="digBotBtn" title="在右侧场地实时演示 BOT（7 块视野）的解法；攻击关闭">BOT 实时试做</button>
+      <button class="btn dig-wide" id="digTheoryBtn" title="用整条固定序列离线计算理论最少块数（只硬降 / 含软降），仅作参考">计算理论块数</button>
+      <button class="btn dig-wide hide" id="digTheoryPlayBtn" title="用右侧场地实时演示理论最少块数的解法">演示理论解</button>
+      <div class="dig-note" id="digTheoryStatus">理论：硬降 — / 软降 —</div>
+      <div class="dig-botlive-bar hide" id="digBotLiveBar">
+        <div class="dig-botlive-line"><b id="digBotLiveTitle">BOT 实时试做</b><span id="digBotLiveState">准备中</span></div>
+        <div class="dig-botlive-line">进度 <b id="digBotLiveProgress">0 / 0</b> · 剩余洞 <b id="digBotLiveHoles">—</b></div>
+        <div class="dig-botlive-line hide" id="digBotLiveFollow"><b>单步跟随</b><span>玩家每放一块 → BOT 放一块</span></div>
+        <div class="dig-botlive-btns">
+          <button class="btn" id="digBotLivePauseBtn">暂停</button>
+          <button class="btn" id="digBotLiveStepBtn">单步</button>
+          <button class="btn" id="digBotLiveReplayBtn">重播</button>
+          <button class="btn" id="digBotLiveCloseBtn">关闭</button>
+        </div>
+      </div>
+      <button class="btn dig-wide" id="digBenchBtn">深度评估</button>
+      <button class="btn dig-wide" id="digBenchLocalBtn">评估本地题</button>
+      <div class="dig-note" id="digBenchStatus">按深度评估（Backfire 优先）</div>
       <div class="dig-bench-panel hide" id="digBenchPanel"></div>
-      <button class="btn dig-wide hide" id="digBenchExportBtn">导出 BOT 深度评估</button>
-      <button class="btn dig-wide hide" id="digBotViewBtn">查看 BOT 实时操作</button>
-      <button class="btn dig-wide" id="digExportRunsBtn">导出本地记录</button>
-      <div class="dig-note" id="digSavedLine">本地已保存 <b id="digSavedCount">0</b> 道题的最佳纪录（每题只留玩家最少块数；BOT 也记最少块数；最多 1000 题）</div>
-      <button class="btn dig-wide" id="digShareBtn2" style="display:none">复制题面 / 分享 seed</button>
+      <button class="btn dig-wide hide" id="digBenchExportBtn">导出评估</button>
+      <button class="btn dig-wide hide" id="digBotViewBtn">回放解法</button>
+      <button class="btn dig-wide" id="digExportRunsBtn">导出记录</button>
+      <div class="dig-note" id="digSavedLine">本地已保存 <b id="digSavedCount">0</b> 题最佳纪录</div>
+      <button class="btn dig-wide" id="digShareBtn2" style="display:none">分享 seed</button>
       <div class="dig-share-seed" id="digShareSeed"></div>
-      <div class="dig-note">目标：清掉所有洞（同列里「上方有方块的空格」）。动作越少越好；序列用尽或顶出即失败。</div>
+      <div class="dig-note">目标：清掉所有洞；动作越少越好。</div>
     </div>
   </div>
-
-  <!-- 隐藏的 BOT 场地元素：引擎共享代码在非对战模式会安全地访问这些节点 -->
-  <div class="board-wrap dig-hidden" id="botWrap">
-    <canvas id="botAtkBar" class="atkbar"></canvas>
-    <canvas id="botBoard" width="300" height="600"></canvas>
-    <div class="allclear" id="botAllClear"><b>ALL</b><b>CLEAR</b></div>
-  </div>
-  <div class="col side dig-hidden" id="botHoldCol"><canvas id="cvBotHold" width="130" height="110"></canvas></div>
-  <div class="col side dig-hidden" id="botSide"><canvas id="cvBotNext" width="130" height="360"></canvas><div id="botImpCard"></div></div>
 </main>
 
-<!-- BOT 实时操作（回放 BOT 解法） -->
+<!-- BOT 解法回放（窄屏 <861px 时的回退显示；宽屏优先用右侧场地的实时试做） -->
 <div class="dig-botview hide" id="digBotView">
   <div class="dig-botview-head">
-    <b>BOT 实时操作</b>
+    <b>BOT 解法回放</b>
     <span id="digBotViewInfo">—</span>
     <button class="btn" id="digBotViewClose">关闭</button>
   </div>
@@ -296,7 +326,7 @@
           <div class="switch" id="swSound" role="switch" tabindex="0"></div>
         </div>
         <div class="field">
-          <label>移动/软降/硬降/消行<i>向相同方向振动并缓慢回弹</i></label>
+          <label>移动/软降/硬降/消行<i>移动碰边时向该方向振动；软降/硬降/消行向下回弹</i></label>
           <div class="switch" id="swFxMove" role="switch" tabindex="0"></div>
         </div>
         <div class="field">

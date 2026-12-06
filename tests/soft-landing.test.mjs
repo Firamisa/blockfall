@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ROOT, makeBotSandbox } from "../tools/sim/sandbox.mjs";
 
-const base = fs.readFileSync(path.join(ROOT, "src/shared/ai-a-simple.js"), "utf8");
+const base = fs.readFileSync(path.join(ROOT, "src/shared/deepseek-quad.js"), "utf8");
 const inject = "  try{ globalThis.__botTest = { candidates: candidates, ctxOf: ctxOf, spawnPose: spawnPose }; }catch(e){}\n";
 const text = base.replace("  try { window.aiASimplePlan = aiASimplePlan; }", inject + "  try { window.aiASimplePlan = aiASimplePlan; }");
 if (!text.includes("__botTest")) { console.error("FAIL 无法注入测试出口"); process.exit(1); }

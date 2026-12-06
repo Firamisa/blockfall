@@ -23,12 +23,14 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 | bundle | `src/shared/bot/` manifest/模块完整性 | ✓ | ✓ | ✓ |
 | exports | `bots/` 与源码一致 + 沙箱里真能加载 | ✓ | ✓ | ✓ |
 | softland | 对战 BOT 搜索支持软降落点（屋檐下 tuck 回归） | ✓ | ✓ | ✓ |
+| battledig | 挖掘救援：可见 7 块、无时间预算、确定性 | ✓ | ✓ | ✓ |
+| stackbeam | 堆叠 beam 规划可执行 + 确定性 | ✓ | ✓ | ✓ |
 | holdiquad | hold-I 两步四消前瞻（截图局面） | ✓ | ✓ | ✓ |
 | training | 确定性单人垃圾训练（无对手/CC，同 seed 可复现） | — | ✓ | ✓ |
 | syntax | 三页构建语法检查（`tools/build.mjs --check`） | ✓ | ✓ | ✓ |
 | solo | 旧规划器单人（`tools/sim/lab-sim.mjs`，well/dig/sequence） | 3×150 | 5×200 | 5×200 |
 | vs | **历史/内部**：旧规划器对战预设（已无 UI 入口，保留回归） | 1×40 | 2×80 | 2×80 |
-| simple | 简单 BOT 同门对打（`ai-a-simple.js`） | 1×40 | 2×80 | 2×80 |
+| simple | 简单 BOT 同门对打（`deepseek-quad.js`） | 1×40 | 2×80 | 2×80 |
 | backfire | **历史/内部**：反噬预设（Nuke/挖掘兜底仍用其评分） | — | 2×100 | 2×100 |
 | portfolio | **历史/内部**：综合预设（已无 UI 入口） | — | 1×50 | 1×50 |
 | share | `--share` 构建 dist/ | — | — | ✓ |

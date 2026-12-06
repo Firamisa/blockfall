@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ROOT, makeBotSandbox } from "../tools/sim/sandbox.mjs";
 
-const base = fs.readFileSync(path.join(ROOT, "src/shared/ai-a-simple.js"), "utf8");
+const base = fs.readFileSync(path.join(ROOT, "src/shared/deepseek-quad.js"), "utf8");
 const box = makeBotSandbox({ plannerText: base });
 const planFn = box.api.eval("aiASimplePlan");
 const previewFn = box.api.eval("aiASimplePreview");
@@ -45,7 +45,7 @@ function makeState(){
   }
   return { board, cur: { type: "I", rot: 0, x: 3, y: 20 }, hold: "T", canHold: true,
     next: ["O", "L", "J", "S", "O"], pieces: 18, b2b: false, combo: -1,
-    garbage: 0, garbageWaves: [], vs: true, thinkMs: 40 };
+    garbage: 0, garbageWaves: [], vs: true };
 }
 const st = makeState();
 const plan = planFn(st);
