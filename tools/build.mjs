@@ -98,9 +98,17 @@ function checkSyntax(html) {
 /* ---------- 单文件版（分享用） ---------- */
 function buildBundle(page, data) {
   let html = data.tpl;
+  /* 模板占位符不够时以前是「静默丢掉后面的脚本」（分享版出来是坏的，但构建报 0 错），
+     现在显式报错，避免再踩。 */
+  const missing = [];
   data.scripts.forEach((content, i) => {
-    html = html.replace(`{{SCRIPT${i + 1}}}`, () => content);
+    const tag = `{{SCRIPT${i + 1}}}`;
+    if (html.indexOf(tag) < 0) { missing.push(i + 1); return; }
+    html = html.replace(tag, () => content);
   });
+  if (missing.length) {
+    console.error(`  ✗ ${page.name}: 模板缺少占位符 {{SCRIPT${missing.join("}} {{SCRIPT")}}}（共 ${data.scripts.length} 个脚本），分享版会缺脚本`);
+  }
   html = html.replace("{{STYLE}}", () => data.css);
   return html;
 }

@@ -34,9 +34,17 @@
        失败计数 → 重新 ensure()），再 start() 重开一局，无需刷新页面。 */
 var ccOppEnabled = true;
 var zeroOppEnabled = false;
+/* Hydrogen-TSpin：Gemini 4 Hydrogen 独立写的第二个内置 BOT（src/shared/hydrogen-tspin.js，
+   导出 aiHydrogenPlan）。和 DeepSeek-Quad 并存，靠 #botOppSel 切换。 */
+var h2OppEnabled = false;
+/* 内置 BOT 的决策耗时指纹（ms/块）：DeepSeek-Quad ≈ 44ms、Hydrogen-TSpin ≈ 16ms。
+   状态栏显示它，可以直接看出当前到底在跑哪一个（以及有没有悄悄回退）。 */
+var lastBuiltinPlanMs = -1;
+var lastBuiltinTag = "";
 var oppStored = null;
 try{ oppStored = localStorage.getItem("lab.botOpp"); }catch(e){}
 if(oppStored === "builtin") ccOppEnabled = false;
+if(oppStored === "h2"){ ccOppEnabled = false; h2OppEnabled = true; }
 if(oppStored === "zero"){ ccOppEnabled = false; zeroOppEnabled = true; }
 /* 旧存档里的 "portfolio"（已删除的策略）统一回落到「对战 BOT」 */
 if(oppStored === "portfolio") ccOppEnabled = false;
@@ -49,16 +57,22 @@ var ccPieceMode = 0;          // 0 = CC 接管；1 = 本块已回退内置
 var ccPieceQueue = [];        // 本块回退时的内置动作队列（块变化时清空）
 var ccPieceFallbacks = 0;     // 本局累计「本块回退内置」次数（状态栏 / 报告用）
 
-function botDefaultName(){ if(zeroOppEnabled) return "DeepSeek-Zero（学习版）"; return ccOppEnabled ? "Cold Clear（默认）" : "DeepSeek-Quad"; }
+function botDefaultName(){ if(zeroOppEnabled) return "DeepSeek-Zero（学习版）"; if(h2OppEnabled) return "Hydrogen-TSpin"; return ccOppEnabled ? "Cold Clear（默认）" : "DeepSeek-Quad"; }
 function ccSetText(node, txt){
   if(!node || node.textContent === txt) return;
   node.textContent = txt;
 }
 /* 状态文字：#botCcState = 未启用 / 加载中… / 已就绪 · Xms/块（本块回退 N） / 回退内置（原因） */
 function ccStatusText(){
-  if(ccAutoReason) return "回退内置（" + ccAutoReason + "）";
-  if(!ccOppEnabled) return "未启用";
+  /* 内置对手（非 CC）时这行不该再显示「未启用」——那会让人以为 BOT 没在跑。
+     Hydrogen-TSpin / DeepSeek-Quad / DeepSeek-Zero 都是内置规划器，直接报名字。 */
   if(vsBotImpl) return "未启用（导入 BOT 优先）";
+  if(zeroOppEnabled) return "内置 · DeepSeek-Zero";
+  if(h2OppEnabled) return (typeof aiHydrogenPlan === "function")
+    ? ("内置 · Hydrogen-TSpin" + (lastBuiltinTag === "h2" && lastBuiltinPlanMs >= 0 ? " · " + lastBuiltinPlanMs.toFixed(0) + "ms/块" : ""))
+    : "内置规划器缺失（回退 DeepSeek-Quad）";
+  if(ccAutoReason) return "回退内置（" + ccAutoReason + "）";
+  if(!ccOppEnabled) return "内置 · DeepSeek-Quad" + (lastBuiltinTag === "quad" && lastBuiltinPlanMs >= 0 ? " · " + lastBuiltinPlanMs.toFixed(0) + "ms/块" : "");
   var CB = (typeof window !== "undefined") ? window.CCCBot : null;
   if(!CB) return "回退内置（缺少 window.CCCBot）";
   var ready = false;
@@ -93,7 +107,7 @@ function syncBotName(){
 }
 function updateOppUi(){
   var sel = el("botOppSel");
-  if(sel) sel.value = zeroOppEnabled ? "zero" : (ccOppEnabled ? "cc" : "builtin");
+  if(sel) sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEnabled ? "cc" : "builtin"));
   syncBotName();
   updateCcState();
 }
@@ -245,8 +259,21 @@ function tickBot(dt){
     applyBotAction(act);
     return;
   }
+  /* Hydrogen-TSpin：第二个内置 BOT（独立实现，打法更保守、常态低堆） */
+  if(!vsBotImpl && !ccOppEnabled && h2OppEnabled && typeof aiHydrogenPlan === "function"){
+    if(!vsBotPlan || !vsBotPlan.length){
+      var t0h = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
+      try{ vsBotPlan = aiHydrogenPlan(BotField.toState()) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
+      if(t0h){ lastBuiltinPlanMs = performance.now() - t0h; lastBuiltinTag = "h2"; updateCcState(); }
+    }
+    act = vsBotPlan.shift() || "hard";
+    applyBotAction(act);
+    return;
+  }
   if(!vsBotImpl && !ccOppEnabled && typeof aiASimplePlan === "function"){
+    var t0q = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
     try{ act = DEFAULT_BOT.next(BotField.toState()); }catch(e){ act = null; }
+    if(t0q){ lastBuiltinPlanMs = performance.now() - t0q; lastBuiltinTag = "quad"; updateCcState(); }
     applyBotAction(act);
     return;
   }
@@ -480,10 +507,11 @@ reset = function(){
 function initOppUi(){
   var sel = el("botOppSel");
   if(sel){
-    sel.value = zeroOppEnabled ? "zero" : (ccOppEnabled ? "cc" : "builtin");
+    sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEnabled ? "cc" : "builtin"));
     sel.addEventListener("change", function(){
       var wantCc = sel.value === "cc";
       zeroOppEnabled = sel.value === "zero";
+      h2OppEnabled = sel.value === "h2";
       /* 用户显式选择：先清掉自动回退状态 */
       ccAutoReason = ""; ccInitError = "";
       ccPieceKey = ""; ccPieceMode = 0; ccPieceQueue = []; ccPieceFallbacks = 0;

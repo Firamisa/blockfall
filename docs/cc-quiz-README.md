@@ -42,7 +42,7 @@ node tools/sim/cc/quiz-gen.mjs      # 生成 _debug/quiz/questions.json
 node tools/build.mjs quiz           # 生成 CC落点做题.html
 ```
 
-旧的自绘页 `docs/cc-quiz.html` 已被本页取代（保留作对照）。
+旧的自绘页 `_debug/cc-quiz/cc-quiz.html` 已被本页取代（保留作对照；它是 `tools/sim/cc/quiz-html.mjs` 的生成物，属调试产物，不放在 docs/）。
 
 ## 重要修正（CC 输入队列）
 

@@ -676,6 +676,14 @@
       }
       return vsBotPlan.shift() || null;
     }
+    /* Hydrogen-TSpin：第二个内置 BOT（独立实现） */
+    if(h2OppEnabled && typeof aiHydrogenPlan === "function"){
+      if(!vsBotPlan || !vsBotPlan.length){
+        try{ vsBotPlan = aiHydrogenPlan(state) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
+        previewB = null;
+      }
+      return vsBotPlan.shift() || null;
+    }
     /* 对手 AI：Cold Clear（wasm）。只有切换器选中、且 wasm 已就绪时才接管。
        返回动作 → 直接执行；返回 null（规划失败 / 本块回退 / 已自动禁用）→
        不 return，落到下面的原基准逻辑（= 页面原来的行为）。 */
@@ -758,19 +766,25 @@
        - 切回原基准立即生效（清 vsBotPlan/previewB，CC 不再参与）。 */
   var ccOppEnabled = false;
   var zeroOppEnabled = false;
+  /* Hydrogen-TSpin：第二个内置 BOT（src/shared/hydrogen-tspin.js → aiHydrogenPlan） */
+  var h2OppEnabled = false;
   var ccFallbackPieceKey = "";   // 本块是否已经记过「CC→原基准」回退（避免每拍都记）
   function ccOppEffective(){ return !!(ccOppEnabled && window.CCCBot && window.CCCBot.ready()); }
   function updateOppUi(){
     var sel = el_("labOppSel");
-    if(sel) sel.value = zeroOppEnabled ? "zero" : (ccOppEffective() ? "cc" : "base");
+    if(sel) sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : "base"));
     var tag = document.querySelector("#botWrap .bot-tag");
-    if(tag) tag.textContent = zeroOppEnabled ? "DeepSeek-Zero" : (ccOppEffective() ? "Cold Clear" : "基准");
+    if(tag) tag.textContent = zeroOppEnabled ? "DeepSeek-Zero" : (h2OppEnabled ? "Hydrogen-TSpin" : (ccOppEffective() ? "Cold Clear" : "基准"));
     var st = el_("labCcState");
     if(st){
       var txt;
-      try{ txt = window.CCCBot ? window.CCCBot.statusText() : "未加载 cc-adapter.js"; }
-      catch(e){ txt = "状态异常"; }
-      if(!ccOppEffective() && window.CCCBot && window.CCCBot.ready()) txt = "未启用（当前用原基准）";
+      if(zeroOppEnabled) txt = "内置 · DeepSeek-Zero";
+      else if(h2OppEnabled) txt = (typeof aiHydrogenPlan === "function") ? "内置 · Hydrogen-TSpin" : "内置规划器缺失（回退 DeepSeek-Quad）";
+      else {
+        try{ txt = window.CCCBot ? window.CCCBot.statusText() : "未加载 cc-adapter.js"; }
+        catch(e){ txt = "状态异常"; }
+        if(!ccOppEffective() && window.CCCBot && window.CCCBot.ready()) txt = "未启用（当前用原基准）";
+      }
       st.textContent = txt;
     }
   }
@@ -804,11 +818,14 @@
   function initOppUi(){
     var sel = el_("labOppSel");
     if(sel){
-      sel.value = zeroOppEnabled ? "zero" : (ccOppEffective() ? "cc" : "base");
+      sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : "base"));
       sel.onchange = function(){
         var v = sel.value;
         zeroOppEnabled = (v === "zero");
-        if(zeroOppEnabled){ ccOppEnabled = false; vsBotPlan = []; previewB = null; updateOppUi(); return; }
+        h2OppEnabled = (v === "h2");
+        if(zeroOppEnabled || h2OppEnabled){
+          ccOppEnabled = false; vsBotPlan = []; previewB = null; updateOppUi(); return;
+        }
         setCcOpponent(v === "cc");
       };
     }
@@ -984,7 +1001,7 @@
       cardB.innerHTML =
         '<h3>对手 · 设置</h3>' +
         '<div class="lab-step">' +
-          '<label>对手 AI <select id="labOppSel"><option value="base">DeepSeek-Quad</option><option value="zero">DeepSeek-Zero</option><option value="cc">Cold Clear</option></select></label>' +
+          '<label>对手 AI <select id="labOppSel"><option value="base">DeepSeek-Quad</option><option value="h2">Hydrogen-TSpin</option><option value="zero">DeepSeek-Zero</option><option value="cc">Cold Clear</option></select></label>' +
         '</div>' +
         '<div class="lab-step"><span id="labCcState">—</span></div>' +
         '<details class="lab-adv"><summary>导入 / 导出 基准</summary>' +
@@ -1800,7 +1817,7 @@
     else txt += " · 无井列";
     if(id === "vizA" && window.__simpleMeta){
       var sm = window.__simpleMeta;
-      txt += " · I-only(深≥2) 左" + sm.regL + "/右" + sm.regR + " 格" + sm.left + "/" + sm.right;
+      txt += " · I-only(深≥3) 左" + sm.regL + "/右" + sm.regR + " 格" + sm.left + "/" + sm.right;
       if(sm.totalRegions >= 2) txt += " ⚠>1";
     }
     if(hr >= 0) txt += (goal === "dig" ? " · 目标洞 " : " · 预判洞 ") + hc + "," + hr;

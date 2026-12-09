@@ -2098,7 +2098,7 @@ function lockPiece(){
   }
   const full = [];
   for(let r=0;r<TOT;r++){ let s = true; for(let c=0;c<COLS;c++) if(!board[r][c]){ s = false; break; } if(s) full.push(r); }
-  if(soloBackfireMode() || soloNukeMode()){ try{ bfLockEvent(full); }catch(e){} }
+  if(soloBackfireMode() || soloNukeMode()){ try{ bfLockEvent(full, spin); }catch(e){} }
   /* 挖掘挑战：玩家每块落点记录（自动保存用；只在 dig 页 __digActive 时生效） */
   if(typeof window !== "undefined" && window.__digActive && typeof window.__digOnLock === "function"){
     try{ window.__digOnLock({ type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: full.length,
@@ -4341,14 +4341,14 @@ const BotField = (function(){
   const F = {
     board: [], bag: [], queue: [], queueEnd: [], cur: null, hold: null, canHold: true,
     pieces: 0, lines: 0, dead: false, combo: -1, b2b: false, b2bChain: 0,
-    clearing: null, clearAcc: 0, spawnWait: null
+    clearing: null, clearAcc: 0, spawnWait: null, clutchPending: false
   };
   const makeBoard = function(){ const b = []; for(let r=0;r<TOT;r++) b.push(new Array(COLS).fill(0)); return b; };
   F.reset = function(){
     F.board = makeBoard(); F.bag = []; F.queue = []; F.queueEnd = [];
     F.cur = null; F.hold = null; F.canHold = true; F.pieces = 0; F.lines = 0; F.dead = false;
     F.combo = -1; F.b2b = false; F.b2bChain = 0;
-    F.clearing = null; F.clearAcc = 0; F.spawnWait = null;
+    F.clearing = null; F.clearAcc = 0; F.spawnWait = null; F.clutchPending = false;
     F.ensureQueue(); F.spawn();
   };
   F.ensureQueue = function(){
@@ -4399,6 +4399,10 @@ const BotField = (function(){
       const x = t === "O" ? 4 : 3, y = BUF - up;
       if(F.fits(t, 0, x, y)) spot = { x:x, y:y };
     }
+    /* Clutch：和玩家侧同规则 —— 这一手紧跟在一次消行之后，标准生成区（含向上 2 格）被堵时，
+       继续向上抬到最近的可生成高度；抬到矩阵顶端仍放不下才算真顶出。 */
+    if(!spot && F.clutchPending) spot = findSpawnClutch(t);
+    F.clutchPending = false;
     if(!spot){ F.dead = true; F.cur = null; return; } // 顶出：停手，等下一局
     F.cur = { type:t, rot:0, x:spot.x, y:spot.y };
     F.lastAction = "spawn"; F.lastKick = 0;
@@ -4518,6 +4522,7 @@ const BotField = (function(){
       F.clearing = full;
       F.clearAcc = 0;
     }
+    F.clutchPending = full.length > 0;   // 和玩家侧 clutchPending 同口径：刚消过行 → 下一块可 Clutch
     /* 机器人的攻击要和玩家侧同一套规则：全消 / B2B / Combo 都会影响附加伤害。
        以前这里写死 attackLines(n, spin, false, false)，所以右边连续消行（Combo）
        和 B2B 的附加攻击全丢了。 */
@@ -12351,7 +12356,7 @@ function bwPredictSpawnSpot(side){
   const type = (q && q[0]) || null;
   if(!bd || !bd.length || !type || !SHAPES[type]) return null;
   const G = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
-  const clutchIn = isBot ? false : !!clutchPending;
+  const clutchIn = isBot ? !!BotField.clutchPending : !!clutchPending;
   const piece = isBot ? BotField.cur : cur;
   let spot = null, cleared = 0, clutchAfter = false, liftedG = 0, liftTopout = false;
   const spawnWindow = !(piece && SHAPES[piece.type]);
@@ -12714,8 +12719,8 @@ function bwUpdateSide(side){
     const q = isBot ? BotField.queue : queue;
     const piece = isBot ? BotField.cur : cur;
     const nextType = q && q[0];
-    /* Clutch 只存在于玩家侧 spawn()：BOT 侧 spawn 没有 Clutch 兜底 */
-    const clutchNext = isBot ? false : !!clutchPending;
+    /* Clutch：两侧同规则（消行后生成区被堵可继续向上抬） */
+    const clutchNext = isBot ? !!BotField.clutchPending : !!clutchPending;
     holdWarn = bwHoldTopout(bd, holdPiece, q, canH, clutchNext);
     const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
     const risk = bwFieldRisk(bd, piece, nextType, g);
@@ -12738,7 +12743,7 @@ try{
     const piece = isBot ? BotField.cur : cur;
     const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
     const d = bwDangerLevel(bd, G);
-    const clutchNext = isBot ? false : !!clutchPending;
+    const clutchNext = isBot ? !!BotField.clutchPending : !!clutchPending;
     const nextType = (q && q[0]) || null;
     const pred = bwPredictSpawnSpot(isBot ? "bot" : "player");
     const fieldRisk = bwFieldRisk(bd, piece, nextType, g);
@@ -13485,7 +13490,7 @@ function bfRunReset(){
   bfRun = {
     mode: (typeof soloNukeMode === "function" && soloNukeMode()) ? "nuke" : "backfire",
     tracker: bfHoleTrackerCreate(), samples: [],
-    garbageRows: 0, raises: 0, raisedRows: 0,
+    garbageRows: 0, raises: 0, raisedRows: 0, lastSampleRaised: 0, lastRaiseHole: null,
     startWaves: 0, startRows: 0, afterLockWaves: 0, afterLockRows: 0, pendingWaveCheck: false,
     idlePieces: 0, pressurePieces: 0, emptyPieces: 0,
     atkOut: 0, quads: 0, linesCleared: 0, maxH: 0,
@@ -13572,6 +13577,7 @@ function bfSampleBeforeLock(){
   if(bf.samples.length){
     const prev = bf.samples[bf.samples.length - 1];
     prev.lines = bfEv.lines; prev.atk = bfEv.atk; prev.quads = bfEv.quads;
+    prev.spin = bfEv.spin || null;
   }
   const p = pieces + 1;
   const rec = bfTrPush(bf.tracker, board, { p: p, events: bfEv.events });
@@ -13579,23 +13585,41 @@ function bfSampleBeforeLock(){
     ((atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) > 0);
   if(pressure){ bf.pressurePieces = (bf.pressurePieces | 0) + 1; bf.idlePieces = 0; }
   else { bf.emptyPieces = (bf.emptyPieces | 0) + 1; bf.idlePieces = (bf.idlePieces | 0) + 1; }
+  const raisedNow = (bf.raisedRows | 0) - (bf.lastSampleRaised | 0);
+  bf.lastSampleRaised = bf.raisedRows | 0;
   const s = {
     p: p, lines: 0, atk: 0, quads: 0, pressure: pressure ? 1 : 0,
     maxH: stackHeight(board),
     holes: rec ? rec.holes : 0,
     botHoles: rec ? rec.botHoles : 0,
     topGarbageHole: (rec && rec.gUid != null) ? { col: rec.gCol, row: rec.gRow } : null,
-    pendingAttack: (atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) | 0
+    pendingAttack: (atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) | 0,
+    /* 逐块盘面快照（可见 20 行，自下而上第 TOT-20 行起）：'.' 空 / 'G' 垃圾 / '#' 方块；
+       行间用 "/" 连接。用来离线区分「自造洞 / T 槽 / 垃圾洞」。 */
+    cur: cur ? cur.type : null,
+    /* 本块开始前这一拍抬起了几行垃圾 / 缺口列（用来区分「垃圾造成的洞」和「自己造的洞」） */
+    raised: raisedNow,
+    raiseHole: raisedNow > 0 ? bf.lastRaiseHole : null,
+    board: (function(){
+      const out = [];
+      for(let r = TOT - 20; r < TOT; r++){
+        let line = "";
+        for(let c = 0; c < COLS; c++){ const cd = board[r] && board[r][c]; line += cd ? (cd.t === "G" ? "G" : "#") : "."; }
+        out.push(line);
+      }
+      return out.join("/");
+    })()
   };
   bf.samples.push(s);
   if(bf.samples.length > 6000) bf.samples.shift();   // 极端长局的体积兜底
   bfEv = bfEvBlank();
   return s;
 }
-function bfLockEvent(full){
+function bfLockEvent(full, spin){
   if(!bfRun) return;
   bfEv.events.push({ type: "lock" });
   bfEv.lines = full.length;
+  bfEv.spin = spin ? { spin: !!spin.spin, mini: !!spin.mini } : null;
   if(full.length) bfEv.events.push({ type: "clear", rows: full.slice(0, TOT) });
   bfRun.pendingWaveCheck = true;   // 下一块 spawn 前检查：垃圾行 < 4 → 补一波 4 行攻击
 }
@@ -13607,6 +13631,7 @@ function bfRunRaiseBegin(gb){
 }
 function bfRunRaiseEnd(gb, hole){
   if(!bfRun) return;
+  bfRun.lastRaiseHole = (hole === undefined || hole === null) ? null : (hole | 0);
   bfEv.events.push({ type: "raise", g: gb, hole: (hole === undefined || hole === null) ? -1 : (hole | 0) });
 }
 /* 本局评估：算 summary（评级 / 建议 / 对比 / 每块样本） */
@@ -16067,7 +16092,7 @@ window.addEventListener("resize", layout);
                                 断言同一屏不会出现重复 X（KEYS 唯一）；
                              E. 关闭超屏视野 → ❌ 仍在顶部 overlay 上（与超屏视野无关），主场地不 clamp 重复画；
                            · HOLD 红影 / 场地红影 / 三样同屏 / 真实复选框 / 默认值与旧存档；
-                           · 右场地（BOT）：生成位 ❌ / HOLD 红影 / 场地红影（BOT 无 Clutch）。
+                           · 右场地（BOT）：生成位 ❌ / HOLD 红影 / 场地红影（BOT 与玩家同一套 Clutch 规则）。
      #blockwarnshot=on|off  截图用（切人机对战、关开局遮罩、冻结游戏逻辑，不写存档）：
                             on  = 左右场地「预测抬升后 spawn 在 BUF 上方」的高危盘面：
                                   生成位 ❌ 画在顶部 overlay 上 + HOLD 红色外发光；
@@ -21239,7 +21264,9 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   /* 安全兜底：有垃圾待受时改用旧 beamSearch（它在 seed7/8 的早期垃圾局更稳）。
      0 = 不用；1 = 有垃圾待受时用旧 beam；2 预留（未来可加 DIG 场景）。 */
   var STACK_OLD_FALLBACK = 1;
-  var STACK_OLD_FALLBACK_MIN = 0;  /* 旧 beam 兜底：待受垃圾至少多少行才触发（0=任意>0） */
+  var STACK_OLD_FALLBACK_MIN = 3;  /* 旧 beam 兜底：待受垃圾至少多少行才触发（0=任意>0）。
+      2026-12-08 对战 CC 的 12 局 A/B：0→3 让对战攻/块 0.426→0.454，训练口径只从 300/0 死退到
+      294.2/1 死；再往上（4、6、关闭）攻击更高但死亡变多。用户口径：先保证存活，取 3。 */
   var STACK_OLD_FALLBACK_MAX = 0;  /* 旧 beam 兜底：待受垃圾最多多少行才触发（0=不设上限；用于「只在小波时兜底」实验） */
   var STACK_OLD_FALLBACK_BIG_H = 0; /* 大波（超过 MAX）时，只在 maxH <= 该值时兜底（0=不启用；实验用） */
   var STACK_HEIGHT_W = 0;     /* 堆叠 beam 评分：每行 maxH 的罚分（0=旧口径；A/B 用） */
@@ -21267,6 +21294,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   var W_TS_SINGLE_BAD = 400;   /* 会堵洞/占井/增加覆盖的 TSS/Mini 额外罚分 */
   var W_TS_SINGLE_CLEAN = 0;   /* 干净的 TSS/Mini（不新造洞、不占井、不增加覆盖）不额外罚：TSS 也有不堵洞的解法 */
   /* T-Spin 槽特征（用户纠错数据：BOT 会破坏/不搭 T 槽，而人会在 next 里 T 临近时保留/搭槽）。 */
+  var W_TSLOT_HOLE_FREE = 0; /* 1 = 「T 槽空腔」里的空格不算洞（预判搭 T-Spin 槽时不该被当损伤） */
   var W_TSLOT = 0;         /* T 槽基础分（T1 单侧缺口） */
   var W_TSLOT_PIT = 0;     /* 单侧屋檐 pit 槽额外分（可踢墙进 TSD） */
   var W_TSPIN_EXEC = 0;   /* 实际 T-Spin 消行（旋转进槽）的额外奖励；0=关 */
@@ -21311,25 +21339,19 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   var W_REPAIR_LINE = 0;   /* repair 模式每消 1 行的奖励（配合 W_GAP_OPEN 用） */
   /* 专用 recovery planner：垃圾行/洞出现时，用「可达落点（含 tuck）」搜 3~4 块，
      目标是打开缺口→填洞→清垃圾行；不参与正常堆叠。 */
-  var RECOVERY_ON = 0;
-  var RECOVERY_DEPTH = 3;
-  var RECOVERY_BEAM = 5;
-  var RECOVERY_MIN_HOLES = 2;
   /* 挖洞难度特征：用挖掘式 beam 估算「最少再放几块能把洞挖到 0」。
      洞被埋深不是简单表达式能覆盖的，用这个搜索代价给根候选做惩罚/奖励。 */
-  var W_DIG_COST = 0;
-  var DIG_COST_DEPTH = 4;
-  var DIG_COST_BEAM = 3;
-  var DIG_COST_TOP = 6;
   var W_GARBAGE_ATK = 0;    /* >0 时改用「攻击值」而不是消行数给防垃圾奖励（本引擎单消 0 攻击 → 单消不再被奖励；
                                默认 0 = 旧口径，试验 120/200） */
   var W_HOLD_I = 600;     /* 井深不够时把 I 存进 HOLD */
   var W_HOLD_I_QUAD = 50;  /* 存 I 后，换出来的块落点若能让「换回 I」立即四消**且清掉垃圾行**，给该落点的额外奖励（cover 权重上调后需加大，避免丢掉 hold-I 四消） */
-  var W_BUMP = 1;         /* 表面崎岖度 */
+  var W_BUMP = 6;         /* 表面崎岖度（2026-12-07：1→6，16 seeds 300 块口径存活 265.8→292.5） */
   /* 普通消 1 行在本引擎攻击表里 = 0 攻击（attackLines(1)=0）：只在「防吃垃圾」上有价值。
      垃圾训练数据显示单消占 43% 的消行、却贡献 0 攻击（atk/line 0.80，用户手打约 1.1）。
      在安全局面给单消加罚，逼 BOT 要么攒四消/双消，要么在低风险时主动吃垃圾（缺口列当井）。 */
   var W_SINGLE_CLEAR = 0; /* 单消罚分（默认 0=关；试验 150/300） */
+  /* 1 = 只在「井没在建」时罚单消（井列空着且这一手不占井列 = 在建井，此时单消是纯浪费） */
+  var SINGLE_ONLY_WELL = 0;
   var SINGLE_SAFE_H = 12; /* 只有 maxH <= 此值（安全局面）才罚单消；危险局面不罚（保命优先） */
   var W_DEAD_H = 30;      /* maxH > 15 后每行罚分（2026-12-06 按用户方向 55→30） */
   var W_HEIGHT_ALWAYS = 0; /* 任意高度每行罚分（0=旧口径；随机垃圾稳定测试用，逼 BOT 保持低堆） */
@@ -21351,6 +21373,75 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
      当前块 + HOLD + 5 NEXT（最多 7 块）；队列耗尽或挖通自然结束。
      DIG_BEAM 只是每层保留的路线数（搜索宽度），不是时间截断。 */
   var DIG_BEAM = 8;
+  /* 挖掘搜索换新版（2026-12-06 用户口径）：7 块视野、只看洞、挖到 0 洞即停。0 = 旧实现 */
+  /* ATTACK 放弃条件（用户口径）：无法再推进底部 4 行填充、或落点最高处 >= 16 行 → 交给 DIG。
+     0 = 旧行为（只在 DIG 模式 + 卡死时救急） */
+  var ATTACK_GATE = 1;
+  /* 待受攻击时：0 消行也安全 → 保持原规划；不安全才用消行抵消/拖延 */
+  var EAT_SAFE_GATE = 1;
+  /* 井死判定（软降可达口径）：井口 4 行（井列顶往上、除井列）里的空格，
+     如果某个格子连「任何块型的任意可达落点（含软降/踢墙）」都盖不到，这 4 行就永远补不满 → 井死。 */
+  function wellDeadReach(grid, stats, W, pieceList) {
+    if (W == null || W < 0) return false;
+    var top = wellTopRow(grid, W);
+    var need = [], n = 0;
+    for (var r = top; r > top - 4 && r >= 0; r--) {
+      for (var c = 0; c < COLS; c++) {
+        if (c === W) continue;
+        if (!grid[r][c]) { need.push(r * COLS + c); n++; }
+      }
+    }
+    if (!n) return false;                      /* 4 行已经满了：井是准备好的，不是死的 */
+    var types = (pieceList && pieceList.length) ? pieceList : ["I", "J", "L", "O", "S", "T", "Z"];
+    var covered = {};
+    for (var i = 0; i < types.length; i++) {
+      var reach = reachRestingSimple(grid, types[i], USABLE_STATES | 0);
+      for (var j = 0; j < reach.length; j++) {
+        var cells = occupied(types[i], reach[j].rot, reach[j].x, reach[j].y);
+        var hitsWell = false;
+        for (var w0 = 0; w0 < cells.length; w0++) if (cells[w0][0] === W) { hitsWell = true; break; }
+        if (hitsWell) continue;                /* 要占井列才算得到 → 不算「能填」 */
+        for (var k = 0; k < cells.length; k++) covered[cells[k][1] * COLS + cells[k][0]] = 1;
+      }
+    }
+    var bad = 0;
+    for (var q = 0; q < need.length; q++) if (!covered[need[q]]) bad++;
+    return bad >= (WELL_DEAD_MIN | 0);
+  }
+  /* 缺口列当井：垃圾波从底部顶上来时，最上面那 4 行垃圾都是「整行只缺缺口那一格」。
+     缺口列自己还敞着（高度 <= WELL_GAP_H）时，这 4 行就是白送的 4 行井深 → I 放下即四消。
+     把井列对齐到缺口列，就不用再靠自己攒 4 行 ready（人类存档里正是这么打的）。
+     A/B（300 块 × 12 seeds）：死亡 2→0、四消 22.5→24.1、atkSent 138.7→145.3。 */
+  var WELL_GAP_PRI = 2;    /* 0=关；>0=启用缺口列优先 */
+  var WELL_GAP_H = 4;      /* 缺口列高度 <= 这个值才把它当井（再高就够不着/已经被埋） */
+  /* 井列之外「只有 I 能填」的 1 格宽深槽（第二口井）：一定要避免 */
+  var W_TS_READY = 0;      /* 下一块就是 T 且盘面有 TSD 空腔：按「马上就要兑现」给奖励 */
+  var TSPIN_ENTRY = 0;     /* 1 = 深层 beam 也枚举「旋转入位」的落点（否则 T-Spin 在深层根本看不见） */
+  var HOLE_COL_CAP = 4;    /* HOLE_RUN_COUNT=2 时：每列最多算几个洞 */
+  var HOLE_RUN_COUNT = 0;  /* 1 = 一列里「连续的一段洞」只计 1 个（不连续的分别计）；0 = 按格计 */
+  var W_HOLE_NEAR = 1;     /* 洞所在行还缺 <=2 格（马上能消掉）时的洞权重倍数 */
+  var W_HOLE_FAR = 1;      /* 洞所在行还缺 >=5 格（短期消不掉）时的洞权重倍数 */
+  var W_COMBO_KEEP = 100;  /* 连击保持：在连击里继续消行加分 / 断连击扣同额（300 块口径 +6，死亡 5→3） */    /* 已经在连击里（state.combo>=0）时：继续消行加分 / 断连击扣同额 */
+  var W_NEW_IONLY = 0;     /* 这一手「新造出」一条 >=IONLY_MIN_DEPTH 深的 1 格宽槽：额外罚 */
+  var W_IONLY = 0;
+  var IONLY_MIN_DEPTH = 3;   /* 高度差 >=3 才算「只有 I 能填」的深槽（用户 2026-12-07 口径：>=2 会把普通 2 格凹坑也算进去） */
+  /* 可用块型数：当前块 +（HOLD 或 NEXT[0]），遇 I/同型继续往后看 NEXT，最多取两块不同的非 I 块 */
+  var W_USABLE = 0;        /* 关键两块里每缺一块干净落点的罚分 */
+  var WELL_I_RULE = 0;      /* 1 = 按「可见 I 数」决定井列优先级（实测 300 块口径更差，默认关） */
+  var W_WELL_I_SWITCH = 2;  /* I 不足换井列时，最多允许比最低列高几行（0=不限，实测不限会跳到高列上） */
+  var W_WELL_DEAD = 0;   /* 默认关：实测「井死→挖掘」这套口径在 300 块口径上更差（见 STATUS） */
+  var WELL_DEAD_MIN = 2;   /* 井口 4 行里至少几个「任何块都到不了」的格子才判井死 */
+  var WELL_DEAD_MODE = 0;  /* 0 = 只解除井相关评估（准备行/填充/占井罚）+ 允许挖掘；1 = 直接切 DIG 评估模式 */
+  var W_NEW_HOLE = 0;      /* 这一手新增的洞额外罚（压掉「为凑准备行而自造洞」） */
+  var W_IONLY_BONUS = 0;   /* I 不够用时：减少一个 I-Only 深槽的奖励 */
+  var W_USABLE_PARTIAL = 0; /* 两块里只有一块有干净落点时的轻罚（0=不罚，只按"优先"处理） */
+  var W_USABLE_BONUS = 150; /* 两块都有干净落点 / 剩余 NEXT 每块有干净落点的附加分（300 块口径实测最优） */
+  var USABLE_SIDE = 0;
+  var USABLE_SOFT = 1;     /* 旧近似路径里：0 = 只认硬降 */
+  var USABLE_REACH = 1;    /* 1 = 忠实版：用 reachSet（BFS：左右/旋转/软降/踢墙）枚举可达落点；
+                              0 = 旧近似：硬降 + 向下 3 行探测 */
+  var USABLE_TOP = 6;     /* 忠实版只对根层前 N 个候选算（BFS 太贵） */
+  var USABLE_STATES = 80;  /* 轻量可达集的每块状态上限 */     /* 0 = 左右任意一侧有干净落点即可；1 = 左右两侧都要有 */
   /* 挖掘救援只用于「有垃圾」的局面：无垃圾/无垃圾残留时，自造洞交给普通 DIG 评估，
      否则会为了挖自造洞把堆越挖越高（无压力堆死的主因）。0=旧行为（任何 DIG 局面都启用）。 */
   var DIG_RESCUE_GARBAGE_ONLY = 1;
@@ -21426,7 +21517,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       var c = cells[i][0], r = cells[i][1];
       if (r >= 0 && r < TOT && c >= 0 && c < COLS) {
         if (wantGarbFill && !grid[r][c]) {
-          for (var gc = 0; gc < COLS; gc++) if (grid[r][gc] === "G") { garbFill++; break; }
+          for (var gc = 0; gc < COLS; gc++) if (isGarbCell(grid[r][gc])) { garbFill++; break; }
         }
         g[r][c] = type;
       }
@@ -21460,7 +21551,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       for (var c2 = 0; c2 < COLS; c2++) if (!g[r2][c2]) { s = false; break; }
       if (s) {
         full.push(r2); skip[r2] = 1;
-        if (wantGarbLines) for (var g2 = 0; g2 < COLS; g2++) if (g[r2][g2] === "G") { garbLines++; break; }
+        if (wantGarbLines) for (var g2 = 0; g2 < COLS; g2++) if (isGarbCell(g[r2][g2])) { garbLines++; break; }
       }
     }
     var lines = full.length, perfect = false;
@@ -21478,10 +21569,19 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
     return { grid: g, lines: lines, spin: spin, perfect: perfect, cells: cells, garbLines: garbLines, garbFill: garbFill };
   }
 
+  /* 盘面格子是不是垃圾。
+     ⚠ 两种形态都要认：页面（engine.js F.toState）传给规划器的是**类型字符串**（cell.t），
+     而离线模拟器（tools/sim）直接传格子对象/原值。只写 === "G" 会让人误以为
+     "对象形态下判不出来"（已经有两次外部代码审计在这里误报 bug），
+     所以这里显式两种都接受；运行时行为与只认字符串完全一致。 */
+  function isGarbCell(v) {
+    return v === "G" || (v && typeof v === "object" && v.t === "G");
+  }
+
   function gridHasGarbage(g) {
     for (var r = 0; r < TOT; r++) {
       var row = g[r];
-      for (var c = 0; c < COLS; c++) if (row[c] === "G") return true;
+      for (var c = 0; c < COLS; c++) if (isGarbCell(row[c])) return true;
     }
     return false;
   }
@@ -21492,7 +21592,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
     var rows = [], gaps = [], blocked = 0, open = 0;
     for (var r = 0; r < TOT; r++) {
       var hasG = false;
-      for (var c = 0; c < COLS; c++) if (g[r][c] === "G") { hasG = true; break; }
+      for (var c = 0; c < COLS; c++) if (isGarbCell(g[r][c])) { hasG = true; break; }
       if (!hasG) continue;
       rows.push(r);
       for (var c2 = 0; c2 < COLS; c2++) {
@@ -21524,16 +21624,27 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   }
 
   function boardStats(g) {
+    var rowEmpty = new Array(TOT);
+    for (var re0 = 0; re0 < TOT; re0++) {
+      var e0 = 0, row0 = g[re0];
+      for (var ce0 = 0; ce0 < COLS; ce0++) if (!row0[ce0]) e0++;
+      rowEmpty[re0] = e0;
+    }
     var h = [], holes = 0, cover = 0, coverSq = 0, coverTop = 0, holeRows = 0;
     var minHoleDepth = -1, shallowHoles = 0;
     var needCS = W_COVER_SQ > 0, needBurn = W_BURN > 0;
     var firstHoleRow = (needCS || needBurn) ? new Array(COLS) : null;
     for (var c = 0; c < COLS; c++) {
-      var seen = false, colH = 0, above = 0, firstDepth = -1;
+      var seen = false, colH = 0, above = 0, firstDepth = -1, prevHole = false, holesInCol = 0;
       for (var r = 0; r < TOT; r++) {
-        if (g[r][c]) { if (!seen) { seen = true; colH = TOT - r; } above++; }
+        if (g[r][c]) { if (!seen) { seen = true; colH = TOT - r; } above++; prevHole = false; }
         else if (seen) {
-          holes++; cover += above;
+          /* 洞计数：默认按格；HOLE_RUN_COUNT=1 时「连续的一段」只算 1 个（不连续的分别算） */
+          if ((HOLE_RUN_COUNT | 0) === 0) holes++;
+          else if ((HOLE_RUN_COUNT | 0) === 1) { if (!prevHole) holes++; }
+          else if (holesInCol < (HOLE_COL_CAP | 0)) { holes++; }
+          prevHole = true; holesInCol++;
+          cover += above;
           if (above <= 2) shallowHoles++;
           if (firstDepth < 0) {
             firstDepth = above;
@@ -21567,25 +21678,22 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       if (c4 > 0) bump += Math.abs(h[c4] - h[c4 - 1]);
     }
     if (minHoleDepth < 0) minHoleDepth = 0;
-    return { h: h, holes: holes, cover: COVER_TOPMOST > 0 ? coverTop : cover, coverAll: cover,
+    return { rowEmpty: rowEmpty, h: h, holes: holes,
+             cover: COVER_TOPMOST > 0 ? coverTop : cover, coverAll: cover,
              coverTop: coverTop, coverSq: coverSq, holeRows: holeRows,
              minHoleDepth: minHoleDepth, shallowHoles: shallowHoles, maxH: maxH, bump: bump };
   }
 
-  /* 四消进度 1：从底部往上连续「只缺 W 这一格」的行数（=4 就是现成四消） */
-  function missRun(grid, W) {
-    var run = 0;
-    for (var r = TOT - 1; r >= 0; r--) {
-      var ec = -1, n = 0;
-      for (var c = 0; c < COLS; c++) if (!grid[r][c]) { n++; ec = c; }
-      if (n === 1 && ec === W) run++; else break;
-    }
-    return run;
-  }
-  /* 四消进度 2：底部 4 行除井列外已填格数（最多 36） */
+  /* 四消进度 2：井列高度以上 4 行（除井列）已填格数。
+     取的是井口正上方那 4 行——四消要发生的地方，不是场地最底部 4 行：
+     井底被垃圾占着时，最底部 4 行早就满了，拿它当进度就完全看不出还能不能推进。 */
   function fillTarget(grid, W) {
-    var filled = 0, last = TOT - 4;
-    for (var r = TOT - 1; r >= last; r--) {
+    if (W == null || W < 0) return 0;
+    var h = 0;
+    for (var rt = 0; rt < TOT; rt++) if (grid[rt][W]) { h = TOT - rt; break; }
+    var topFree = TOT - 1 - h;
+    var filled = 0;
+    for (var r = topFree; r > topFree - 4 && r >= 0; r--) {
       for (var c = 0; c < COLS; c++) {
         if (c === W) continue;
         if (grid[r][c]) filled++;
@@ -21595,49 +21703,177 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   }
 
   /* ---------------------------------------------------------------- 井列 / 模式 */
+  /* 井列权重（越大越优先）：6-3(6) > 3-6(3) > 5-4(5) > 4-5(4) > 9 > 0 > 7 > 2。
+     列 1 和列 8 永久排除：它们会把场地切成 1 格宽 + 8 格宽，1 格宽那片只能靠 I 填。 */
+  var WELL_PRI = [16, -9999, 6, 36, 26, 30, 40, 10, -9999, 20];
+
+  /* 可见窗口里还有几个 I（当前块 + HOLD + 5 NEXT） */
+  /* 从「手里的牌 + 队列位置」数可见的 I（beam 深层用） */
+  function availIFrom(holdType, next, q) {
+    var n = 0;
+    if (holdType === "I") n++;
+    var nx = next || [];
+    for (var i = 0; i < 5; i++) if (nx[(q | 0) + i] === "I") n++;
+    return n;
+  }
+  function availICount(state) {
+    var n = 0;
+    if (state && state.cur && state.cur.type === "I") n++;
+    if (state && state.hold === "I") n++;
+    var nx = (state && state.next) || [];
+    for (var i = 0; i < nx.length && i < 5; i++) if (nx[i] === "I") n++;
+    return n;
+  }
+  /* 井列优先级（用户 2026-12-07 口径）：
+       ① 所在列最低；
+       ② I 够用时（可见 I 数 >= 井列自己那 1 个 + 其余 I-Only 深槽数）→ 看井列权重（6-3 最优先）；
+       ③ I 不够用时 → 换到「其余 I-Only 最少」的井列（不再限制在最低列）；
+       ④ 并列时再看井列权重。
+     井列不必保持不变：I 不足时允许把井挪到别处。 */
+  function pickWell(grid, stats, availI) {
+    /* 缺口列当井：见 WELL_GAP_PRI 注释。只在「最上面 4 行垃圾的缺口列」里挑最低的那一列。 */
+    if ((WELL_GAP_PRI | 0) > 0) {
+      var giw = garbageInfo(grid);
+      if (giw.rows.length) {
+        var gBest = -1, gH = 1e9;
+        var gLim = giw.rows[Math.min(giw.rows.length, 4) - 1];
+        for (var qg = 0; qg < giw.gaps.length; qg++) {
+          if (giw.gaps[qg][0] > gLim) continue;
+          var gc = giw.gaps[qg][1];
+          if (WELL_PRI[gc] <= -999) continue;
+          if (stats.h[gc] < gH) { gH = stats.h[gc]; gBest = gc; }
+        }
+        if (gBest >= 0 && gH <= (WELL_GAP_H | 0)) return gBest;
+      }
+    }
+    var eligible = [];
+    var minH = 1e9;
+    for (var c = 0; c < COLS; c++) {
+      if (WELL_PRI[c] <= -999) continue;
+      if (stats.h[c] < minH) minH = stats.h[c];
+    }
+    for (var c2 = 0; c2 < COLS; c2++) {
+      if (WELL_PRI[c2] <= -999) continue;
+      if (stats.h[c2] !== minH) continue;
+      eligible.push(c2);
+    }
+    if (!eligible.length) return COLS - 1;
+    var need = {}, bestNeed = 1e9;
+    for (var i = 0; i < eligible.length; i++) {
+      need[eligible[i]] = 1 + iOnlyCount(stats, eligible[i]);
+      if (need[eligible[i]] < bestNeed) bestNeed = need[eligible[i]];
+    }
+    var enough = (typeof availI !== "number") || availI >= bestNeed;
+    if (enough) {
+      /* 最低列里挑井列权重最高的 */
+      var bw = -1;
+      for (var a = 0; a < eligible.length; a++) {
+        if (WELL_PRI[eligible[a]] > bw) bw = WELL_PRI[eligible[a]];
+      }
+      for (var a2 = 0; a2 < eligible.length; a2++) if (WELL_PRI[eligible[a2]] === bw) return eligible[a2];
+      return eligible[0];
+    }
+    /* I 不足：在「离最低列不远」的列里找「其余 I-Only 最少」，并列时列更低的、再按权重。
+       不限制高度会跳到一根高塔上当井，实测掉 20+ 块。 */
+    var bestC = -1, bestK1 = 1e9, bestK2 = 1e9, bestK3 = -1;
+    var hLimit = (W_WELL_I_SWITCH | 0) > 0 ? minH + (W_WELL_I_SWITCH | 0) : 999;
+    for (var d = 0; d < COLS; d++) {
+      if (WELL_PRI[d] <= -999) continue;
+      if (stats.h[d] > hLimit) continue;
+      var k1 = 1 + iOnlyCount(stats, d);
+      var k2 = stats.h[d];
+      var k3 = WELL_PRI[d];
+      if (k1 < bestK1 || (k1 === bestK1 && (k2 < bestK2 || (k2 === bestK2 && k3 > bestK3)))) {
+        bestK1 = k1; bestK2 = k2; bestK3 = k3; bestC = d;
+      }
+    }
+    return bestC >= 0 ? bestC : eligible[0];
+  }
+  /* 井列最上面那块的上方一行（井里 I 停下来的位置） */
+  function wellTopRow(grid, W) {
+    if (W == null || W < 0) return TOT - 1;
+    for (var r0 = 0; r0 < TOT; r0++) if (grid[r0][W]) return r0 - 1;
+    return TOT - 1;
+  }
+  /* 井列之外「只有 I 能填」的 1 格宽深槽：左右相邻列都比它高 >= IONLY_MIN_DEPTH 行 */
+  function iOnlyCount(stats, W) {
+    var h = stats.h, n = 0;
+    for (var c = 0; c < COLS; c++) {
+      if (c === W) continue;
+      var l = c > 0 ? h[c - 1] : h[c + 1];
+      var r = c < COLS - 1 ? h[c + 1] : h[c - 1];
+      if (Math.min(l, r) - h[c] >= IONLY_MIN_DEPTH) n++;
+    }
+    return n;
+  }
+  /* 待受攻击时「这一手不消行、把最老一波吃下去」安不安全：
+       抬升后还远不到危险高度、井里也没有马上能交出去的准备行；
+       只有不安全（抬完会很高 / 会把准备行埋掉）时才奖励用消行去抵消或拖延。 */
+  function eatSafe(grid, stats, W, liftRows) {
+    if (liftRows <= 0) return true;
+    if (stats.maxH + liftRows >= HIGH_DANGER_H) return false;
+    if (readyAbove(grid, W) > 0) return false;
+    return true;
+  }
+  /* 井口能一次消掉几行：从井列顶部往上、连续「除井列外每列都填满」的行数（最多算 4）。
+     井列自己有高度时（井底被垃圾占着）照样能从井口往上数，这是旧 missRun 做不到的。 */
+  function readyAbove(grid, W) {
+    if (W == null || W < 0) return 0;
+    var n = 0;
+    for (var r = wellTopRow(grid, W); r >= 0; r--) {
+      var miss = 0;
+      for (var c = 0; c < COLS; c++) if (!grid[r][c]) miss++;
+      if (!grid[r][W] && miss === 1) n++; else break;
+    }
+    return n;
+  }
+  /* 这一格从上方够不到：同列上方还有块（竖放落不进来） */
+  function coveredFromAbove(grid, r, c) {
+    for (var rr = r - 1; rr >= 0; rr--) if (grid[rr][c]) return true;
+    return false;
+  }
+  /* 井上方「除井列外任何落点都够不到」的行数：
+     这些行在井列以外的格子要么有块、要么被上方块封住（只能靠往井列竖放 I 才碰得到），
+     所以它们实际上也是井的竖向空间，要算进井深。 */
+  function sealedAbove(grid, W, fromRow) {
+    if (W == null || W < 0) return 0;
+    var n = 0;
+    for (var r = fromRow; r >= 0; r--) {
+      var sealed = true;
+      for (var c = 0; c < COLS; c++) {
+        if (c === W) continue;
+        if (grid[r][c]) continue;
+        if (!coveredFromAbove(grid, r, c)) { sealed = false; break; }
+      }
+      if (sealed) n++; else break;
+    }
+    return n;
+  }
+  /* 井深 = 连续可消的准备行 + 井上方「除井列外任何落点都够不到」的行
+     （那些行只能靠往井列竖放 I 才碰得到，实际也是井的竖向空间）。 */
+  function wellDepthOf(grid, W) {
+    if (W == null || W < 0) return 0;
+    var ready = readyAbove(grid, W);
+    var sealed = sealedAbove(grid, W, wellTopRow(grid, W) - ready);
+    return ready + sealed;
+  }
   /* ctxFromStats：用已经算好的 boardStats 建 ctx（堆叠 beam 每个子局面都要算分，
      避免 boardStats 重复扫两遍）。 */
-  function ctxFromStats(grid, stats) {
-    var runs = new Array(COLS);
-    for (var c0 = 0; c0 < COLS; c0++) runs[c0] = missRun(grid, c0);
-    /* 井列 = 当前「只缺这一格」的连续行数最多的**完全空的列**。
-       ⚠ 必须是完全空的列（h=0）：如果一列已经有块（哪怕只有 1 格、或者上方架了桥/有洞），
-       它就不能当井 —— I 会被上面的块挡住、落不到底、清不了下面那些「只缺这一格」的行；
-       如果还把它当井去避让（occWell），这些行永远清不掉，只能越堆越高（实测 seed4 死亡局
-       有 314 个块把一根 11 格高的列当井在避让）。没有空列时进 DIG 修复，而不是继续当井。 */
-    var W = -1, bestScore = -1e9;
-    for (var c = 0; c < COLS; c++) {
-      if (stats.h[c] !== 0) continue;              /* 非空列不能当井 */
-      var edge = (c === 9 || c === 0) ? 0.5 : 0;   /* 并列时优先边缘井（只需一侧保持高度） */
-      var sc = runs[c] + edge;
-      if (sc > bestScore) { bestScore = sc; W = c; }
-    }
+  function ctxFromStats(grid, stats, availI) {
+    var W = pickWell(grid, stats, availI);
 
     var ginfo = (W_GAP_OPEN > 0 || W_GAP_SEAL > 0 || REPAIR_ON > 0) ? garbageInfo(grid) : null;
     var mode = "attack";
     if (REPAIR_ON > 0 && ginfo && ginfo.rows.length > 0 && stats.holes > 0 && stats.maxH < HIGH_DANGER_H) {
       mode = "repair";
-    } else if (W < 0) {
-      if (RECOVER_ON > 0 && stats.maxH < HIGH_DANGER_H && stats.holes < DIG_HOLES) {
-        /* 目标井 = 最低的非空列（并列时靠边）：先把这列旧块清掉，把它变成空列 */
-        var low = 0;
-        for (var lc = 1; lc < COLS; lc++) {
-          if (stats.h[lc] < stats.h[low]) low = lc;
-          else if (stats.h[lc] === stats.h[low] && (lc === 0 || lc === COLS - 1)) low = lc;
-        }
-        W = low;
-        mode = "recover";
-      } else {
-        mode = "dig";
-      }
     } else if (stats.maxH >= HIGH_DANGER_H || stats.holes >= DIG_HOLES) {
       mode = "dig";
     } else if (stats.maxH >= DIG_HIGH_H && stats.holes >= DIG_HIGH_HOLES) {
       mode = "dig";
     }
-    return { stats: stats, well: W, depth: W >= 0 ? (runs[W] | 0) : 0, mode: mode, ginfo: ginfo };
+    return { stats: stats, well: W, depth: W >= 0 ? (wellDepthOf(grid, W) | 0) : 0, mode: mode, ginfo: ginfo, availI: (typeof availI === "number" ? availI : -1) };
   }
-  function ctxOf(grid) { return ctxFromStats(grid, boardStats(grid)); }
+  function ctxOf(grid, availI) { return ctxFromStats(grid, boardStats(grid), availI); }
 
   /* ---------------------------------------------------------------- 攻击记账（engine 同口径） */
   function attackOf(preB2B, preCombo, lines, spin, perfect) {
@@ -21652,6 +21888,181 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
     return lines >= 4 || (spin && spin.spin) || perfect;
   }
   function nextCombo(preCombo, lines) { return lines > 0 ? (preCombo | 0) + 1 : -1; }
+
+  /* ---------------------------------------------------------------- 可用块型（排除 I） */
+  /* 落点判定：硬降优先；硬降会造洞时再看能不能软降/钻进凹槽（更深处 fits 且被支撑且不造洞）。
+     井列不参与（块不该被要求落进井里）；USABLE_SIDE=1 时要求左右两侧各有一个干净落点。 */
+  function cleanAt(grid, type, rot, x, y) {
+    var cells = occupied(type, rot, x, y);
+    for (var i = 0; i < cells.length; i++) {
+      var c = cells[i][0], r = cells[i][1];
+      if (r < 0 || r >= TOT || c < 0 || c >= COLS) return false;
+      if (r + 1 >= TOT) continue;
+      if (grid[r + 1][c]) continue;
+      var own = false;
+      for (var j = 0; j < cells.length; j++) if (cells[j][0] === c && cells[j][1] === r + 1) { own = true; break; }
+      if (!own) return false;          /* 悬空 → 造洞 */
+    }
+    return true;
+  }
+  function supportedAt(grid, type, rot, x, y) {
+    var cells = occupied(type, rot, x, y);
+    for (var i = 0; i < cells.length; i++) {
+      var c = cells[i][0], r = cells[i][1];
+      if (r + 1 >= TOT) continue;
+      if (grid[r + 1][c]) continue;
+      var own = false;
+      for (var j = 0; j < cells.length; j++) if (cells[j][0] === c && cells[j][1] === r + 1) { own = true; break; }
+      if (!own) return false;
+    }
+    return true;
+  }
+  /* 某一列区间里有没有干净落点（side: -1 全部 / 0 井左侧 / 1 井右侧） */
+  function cleanLandingIn(grid, type, W, side) {
+    for (var rot = 0; rot < 4; rot++) {
+      for (var x = -3; x < COLS; x++) {
+        var y0 = dropYAt(grid, type, rot, x);
+        if (y0 < 0) continue;
+        var span = occupied(type, rot, x, y0);
+        var minC = COLS, maxC = -1;
+        for (var i = 0; i < span.length; i++) {
+          var c = span[i][0];
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+        }
+        if (W != null && W >= 0 && minC <= W && maxC >= W) continue;     /* 会落进井列：不算 */
+        if (side === 0 && !(maxC < W)) continue;
+        if (side === 1 && !(minC > W)) continue;
+        if (cleanAt(grid, type, rot, x, y0)) return true;
+        /* 软降：硬降落点以下、能钻进凹槽/屋檐且被支撑且不造洞 */
+        for (var y = y0 + 1; USABLE_SOFT > 0 && y <= y0 + 3 && y < TOT; y++) {
+          if (!fits(grid, type, rot, x, y)) continue;
+          if (!supportedAt(grid, type, rot, x, y)) continue;
+          if (cleanAt(grid, type, rot, x, y)) return true;
+        }
+      }
+    }
+    return false;
+  }
+  /* 忠实版：从生成位做 BFS（与 BOT 生成动作同一套模型），枚举所有可达静止落点；
+     过滤掉「占到井列」的落点，再看有没有不造洞的。 */
+  /* 轻量可达集：只做「能走到的所有静止落点」，不记录动作路径、不做 T-Spin 特例
+     （判定干净落点不需要路径）；状态上限控制耗时。 */
+  function reachRestingSimple(grid, type, maxStates) {
+    var out = [];
+    var seen = {}, q = [];
+    var sp = spawnPose(grid, type);
+    var k0 = sp.rot + "," + sp.x + "," + sp.y;
+    seen[k0] = 1;
+    q.push({ rot: sp.rot, x: sp.x, y: sp.y });
+    var states = 0, qi = 0;
+    while (qi < q.length && states++ < maxStates) {
+      var s = q[qi++];
+      var gy = s.y;
+      while (fits(grid, type, s.rot, s.x, gy + 1)) gy++;
+      out.push({ rot: s.rot, x: s.x, y: gy });
+      var push = function (rot, x, y) {
+        var k = rot + "," + x + "," + y;
+        if (seen[k]) return;
+        seen[k] = 1;
+        q.push({ rot: rot, x: x, y: y });
+      };
+      if (fits(grid, type, s.rot, s.x - 1, s.y)) push(s.rot, s.x - 1, s.y);
+      if (fits(grid, type, s.rot, s.x + 1, s.y)) push(s.rot, s.x + 1, s.y);
+      var tabAll = kickTable(type);
+      var toCW = (s.rot + 1) % 4, tabCW = tabAll[String(s.rot) + String(toCW)] || [];
+      for (var i = 0; i < tabCW.length; i++) {
+        var k1 = tabCW[i];
+        if (fits(grid, type, toCW, s.x + k1[0], s.y + k1[1])) { push(toCW, s.x + k1[0], s.y + k1[1]); break; }
+      }
+      var toCCW = (s.rot + 3) % 4, tabCCW = tabAll[String(s.rot) + String(toCCW)] || [];
+      for (var j = 0; j < tabCCW.length; j++) {
+        var k2 = tabCCW[j];
+        if (fits(grid, type, toCCW, s.x + k2[0], s.y + k2[1])) { push(toCCW, s.x + k2[0], s.y + k2[1]); break; }
+      }
+      if (fits(grid, type, s.rot, s.x, s.y + 1)) push(s.rot, s.x, s.y + 1);
+    }
+    return out;
+  }
+  function cleanLandingReachable(grid, type, W) {
+    var reach = reachRestingSimple(grid, type, USABLE_STATES | 0);
+    for (var i = 0; i < reach.length; i++) {
+      var r = reach[i];
+      var cells = occupied(type, r.rot, r.x, r.y);
+      var touchesWell = false;
+      for (var j = 0; j < cells.length; j++) {
+        if (cells[j][0] === W) { touchesWell = true; break; }
+      }
+      if (touchesWell) continue;
+      if (cleanAt(grid, type, r.rot, r.x, r.y)) return true;
+    }
+    return false;
+  }
+  function hasCleanLanding(grid, type, W) {
+    if ((USABLE_REACH | 0) > 0) return cleanLandingReachable(grid, type, W);
+    if (USABLE_SIDE > 0 && W != null && W >= 0) {
+      return cleanLandingIn(grid, type, W, 0) && cleanLandingIn(grid, type, W, 1);
+    }
+    return cleanLandingIn(grid, type, W, -1);
+  }
+  /* 可用块型评分：返回负分 = 罚，正分 = 附加分。
+     取值（按这一手实际放的块）：
+       放当前块 → HOLD 非空: (HOLD, NEXT[0])；HOLD 空: (NEXT[0], NEXT[1])
+       放 HOLD  → HOLD 非空: (当前块, NEXT[0])；HOLD 空: (当前块, NEXT[1])
+     判定：两块不同且都不是 I → 其一干净即可；否则往后读 NEXT 凑两块不同非 I 块、两块都要干净；
+           凑不齐两块 → 那一块必须干净。其余没进判定的 NEXT 有干净落点 → 附加分。 */
+  function usableEval(grid, state, usedHold, W, withBonus) {
+    var cur = state.cur ? state.cur.type : null;
+    var hold = state.hold || null;
+    var next = state.next || [];
+    var pair = [null, null], usedNext = [false, false, false, false, false];
+    if (!usedHold) {
+      if (hold) { pair[0] = hold; pair[1] = next[0]; usedNext[0] = true; }
+      else { pair[0] = next[0]; pair[1] = next[1]; usedNext[0] = true; usedNext[1] = true; }
+    } else {
+      if (hold) { pair[0] = cur; pair[1] = next[0]; usedNext[0] = true; }
+      else { pair[0] = cur; pair[1] = next[1]; usedNext[0] = true; usedNext[1] = true; }
+    }
+    var clean = {};
+    function isClean(t) {
+      if (!t || t === "I") return false;
+      if (clean[t] === undefined) clean[t] = hasCleanLanding(grid, t, W) ? 1 : 0;
+      return clean[t] === 1;
+    }
+    var miss = 0, bonus = 0;
+    var seq = [];
+    if (pair[0]) seq.push(pair[0]);
+    if (pair[1]) seq.push(pair[1]);
+    for (var k = 0; k < 5; k++) if (!usedNext[k] && next[k]) seq.push(next[k]);
+    var chosen = [], seen = {};
+    for (var s = 0; s < seq.length && chosen.length < 2; s++) {
+      var tt = seq[s];
+      if (!tt || tt === "I" || seen[tt]) continue;
+      seen[tt] = 1; chosen.push(tt);
+    }
+    if (chosen.length === 2) {
+      /* 两块都干净 = 优先加分；只有一块干净 = 轻罚（W_USABLE_PARTIAL，0 表示不罚） */
+      var okA = isClean(chosen[0]), okB = isClean(chosen[1]);
+      if (okA && okB) bonus += W_USABLE_BONUS;
+      else if (okA || okB) miss = W_USABLE_PARTIAL;
+      else miss = W_USABLE;
+    } else if (chosen.length === 1) {
+      /* 5 个 NEXT 读完还凑不齐两块：这一块必须有干净落点 */
+      if (!isClean(chosen[0])) miss = 1;
+    }
+    /* 剩余 NEXT：每多一块（按块型去重）有干净落点就加分 */
+    if (W_USABLE_BONUS > 0 && withBonus) {
+      var counted = {};
+      for (var q = 0; q < 5; q++) {
+        if (usedNext[q]) continue;
+        var pt = next[q];
+        if (!pt || pt === "I" || counted[pt]) continue;
+        counted[pt] = 1;
+        if (isClean(pt)) bonus += W_USABLE_BONUS;
+      }
+    }
+    return bonus - miss * W_USABLE;
+  }
 
   /* ---------------------------------------------------------------- 落点 BFS（带最短可执行计划）
      对 BFS 到的每个状态记录两类候选：
@@ -21714,7 +22125,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
 
   /* ---------------------------------------------------------------- 单块候选
      start = 该块实际开始时的姿态 {rot,x,y}（正常 = 生成位；页面中途重规划 = 当前姿态） */
-  function candidates(grid, piece, b2b, combo, garbage, ctx, start) {
+  function candidates(grid, piece, b2b, combo, garbage, ctx, start, opts) {
     var reach = reachSet(grid, piece, start.rot, start.x, start.y);
     var out = [];
     for (var i = 0; i < reach.length; i++) {
@@ -21734,7 +22145,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       if (W_TSPIN_EXEC > 0 && sim.spin && sim.spin.spin && sim.lines > 0) board += W_TSPIN_EXEC;
       /* 有垃圾待受时：多消行（挖/抵消）额外加分 */
       var digS = 0;
-      if (garbage > 0 && sim.lines > 0) {
+      if (garbage > 0 && sim.lines > 0 && !ctx.eatSafe) {
         var gScale = Math.min(3, 1 + garbage / 6);
         if (W_GARBAGE_CANCEL > 0) digS = atk * W_GARBAGE_LINE * gScale;   /* 直接用消行产生的攻击数 */
         else if (W_GARBAGE_ATK > 0) digS = atk * W_GARBAGE_ATK * gScale;
@@ -21742,6 +22153,11 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       }
       /* 顶出防护：这一手 0 消行会吃下最老一波垃圾，抬起后再判下一块能否出块。
          会顶出的落点 = 几乎必死（BOT 侧没有 Clutch 兜底），必须重罚。 */
+      var tsReady = 0;
+      if (W_TS_READY > 0 && ctx.nextType === "T") {
+        var cav = tSlotCavityCells(sim.grid);
+        if (cav >= 2) tsReady = W_TS_READY * Math.min(cav / 2, 2);
+      }
       var safePen = 0;
       if (ctx && ctx.nextType) {
         var liftRows = (sim.lines | 0) <= 0 ? ((ctx.riseRows | 0) > 0 ? (ctx.riseRows | 0) : (garbage | 0)) : 0;
@@ -21749,11 +22165,19 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       }
       out.push({
         plan: c.plan, atk: atk, lines: sim.lines, spin: sim.spin, perfect: sim.perfect,
-        grid: sim.grid, stats: st, cell: { rot: c.rot, x: c.x, y: c.y },
-        score: atk * W_ATK + board + digS - safePen, boardScore: board + digS - safePen
+        grid: sim.grid, stats: st, cell: { rot: c.rot, x: c.x, y: c.y }, cells: sim.cells,
+        score: atk * W_ATK + board + digS + tsReady - safePen, boardScore: board + digS + tsReady - safePen
       });
     }
     out.sort(function (a, b) { return b.score - a.score; });
+    if ((W_USABLE > 0 || W_USABLE_BONUS > 0) && opts && opts.state) {
+      var limU = ((USABLE_REACH | 0) > 0) ? Math.min(out.length, USABLE_TOP | 0) : out.length;
+      for (var k = 0; k < limU; k++) {
+        var pen = usableEval(out[k].grid, opts.state, !!opts.usedHold, ctx.well, k < 1);
+        if (pen) { out[k].score += pen; out[k].boardScore += pen; }
+      }
+      out.sort(function (a, b) { return b.score - a.score; });
+    }
     return out;
   }
 
@@ -21761,6 +22185,22 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
      实测（n=600 seeds1-6）：I-only 平均区域数 1.21 → 0.17，四消/攻击不降；
      对局模式不吃这个罚分（垃圾波天然带凹槽，罚了反而掉攻击 0.345→0.293，见 report §4.6）。 */
 
+  /* TSD 槽空腔：中间列连空 2 格、左右两列在这两格都有块、正上方开口（T 能旋进来）。
+     返回这些「规划中」的空格数（每个槽 2 格），用于把它们从"洞"里豁免掉。 */
+  function tSlotCavityCells(grid) {
+    var n = 0;
+    for (var c = 1; c < COLS - 1; c++) {
+      for (var r = 1; r < TOT - 1; r++) {
+        if (grid[r][c] || grid[r + 1][c]) continue;
+        if (!grid[r][c - 1] || !grid[r][c + 1]) continue;
+        if (!grid[r + 1][c - 1] || !grid[r + 1][c + 1]) continue;
+        if (grid[r - 1][c]) continue;
+        n += 2;
+        r += 1;
+      }
+    }
+    return n;
+  }
   /* 从已算好的列高统计 T 槽：T1 = 中间列低于两侧；pit = 只有一侧更高（可踢墙进 TSD）。
      口径与经典 botTSlotShape 一致，只扫 10 列，成本可忽略。 */
   function tSlotFromHeights(h) {
@@ -21797,7 +22237,28 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   /* ---------------------------------------------------------------- 局面评分（不含攻击） */
   function scoreBoard(ctx, gridAfter, stAfter, info) {
     var s = 0;
-    s -= stAfter.holes * W_HOLE;
+    /* 只在「近期有 T」时才豁免（否则同形状的垃圾缺口/真洞也会被豁免，实测直接崩） */
+    var slotCells = ((W_TSLOT_HOLE_FREE | 0) > 0 && ctx.tslot) ? tSlotCavityCells(gridAfter) : 0;
+    var holePen = stAfter.holes - (slotCells > stAfter.holes ? stAfter.holes : slotCells);
+    if ((W_HOLE_NEAR !== 1 || W_HOLE_FAR !== 1) && stAfter.rowEmpty) {
+      /* 按「洞所在行的完成度」加权：行快满（还缺 <=2 格）的洞会被下一两次消行带走 → 便宜；
+         行还很空（还缺 >=5 格）的洞短期消不掉 → 更贵。 */
+      var wpen = 0;
+      for (var hc = 0; hc < COLS; hc++) {
+        var seenH = false;
+        for (var hr = 0; hr < TOT; hr++) {
+          if (gridAfter[hr][hc]) { seenH = true; continue; }
+          if (!seenH) continue;
+          var missH = stAfter.rowEmpty[hr];
+          wpen += (missH <= 2 ? W_HOLE_NEAR : (missH <= 4 ? 1 : W_HOLE_FAR));
+        }
+      }
+      s -= wpen * W_HOLE;
+    
+    } else {
+      s -= holePen * W_HOLE;
+    }
+    if (slotCells > 0 && W_TSLOT > 0 && ctx.tslot) s += Math.min(slotCells, 4) * W_TSLOT;
     s -= stAfter.cover * W_COVER;
     if (W_COVER_SQ > 0) s -= stAfter.coverSq * W_COVER_SQ;
     if (W_COVER_TOP > 0) s -= stAfter.coverTop * W_COVER_TOP;
@@ -21866,6 +22327,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
     }
     if (ctx.mode === "dig") return s + info.lines * W_DIG_LINE;
     var W = ctx.well;
+    var deadNow = (W_WELL_DEAD | 0) > 0 && !!ctx.wellDead;
     /* recover：目标井列上每清掉一层旧块，就离「空列」更近一步；普通 Attack 里这一项为 0。 */
     if (ctx.mode === "recover" && W >= 0 && W_WELL_OPEN > 0) {
       s += (ctx.stats.h[W] - stAfter.h[W]) * W_WELL_OPEN;
@@ -21885,34 +22347,67 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
                     ((W_EMERG_MIN_H | 0) <= 0 || !ctx.stats || ctx.stats.maxH >= (W_EMERG_MIN_H | 0)) &&
                     ((W_EMERG_MIN_EFFH | 0) <= 0 || !ctx.stats ||
                      (ctx.stats.maxH + Math.min(8, ctx.garbage | 0)) >= (W_EMERG_MIN_EFFH | 0));
-      s -= emergOK ? W_OCC_WELL_EMERGENCY : W_OCC_WELL;
+      if (!deadNow) s -= emergOK ? W_OCC_WELL_EMERGENCY : W_OCC_WELL;
     }
     if (info.lines > 0 && info.lines < 4 && !(info.spin && info.spin.spin)) s -= W_BREAK_B2B;
     /* 单消（本引擎 0 攻击）在安全局面是纯浪费：罚它，逼 BOT 要么攒双消/四消，要么低风险时主动吃垃圾。
        危险局面（maxH > SINGLE_SAFE_H）不罚，保命优先。T-Spin Single 有 2 攻击，不算浪费。 */
     if (W_SINGLE_CLEAR > 0 && ctx.mode !== "recover" && info.lines === 1 && !(info.spin && info.spin.spin) &&
         ((SINGLE_SAFE_H | 0) <= 0 || stAfter.maxH <= (SINGLE_SAFE_H | 0))) {
-      s -= W_SINGLE_CLEAR;
+      /* SINGLE_ONLY_WELL=1：只在「井没在建」时才罚单消——井列空着 + 这一手没占井列 = 正在攒四消，
+         这时单消是 0 攻击还白耗行窗口（真人存档统计：这种局面人 92% 会放掉单消，
+         只有井没在建时才随手消）。 */
+      var singleGate = true;
+      if ((SINGLE_ONLY_WELL | 0) > 0) {
+        singleGate = occWell || (W >= 0 && ctx.stats && ctx.stats.h[W] > 0);
+      }
+      if (!singleGate) s -= W_SINGLE_CLEAR;
     }
-    s += Math.min(missRun(gridAfter, W), 4) * W_RUN;
-    s += fillTarget(gridAfter, W) * W_FILL;
+    if (W_COMBO_KEEP > 0 && ctx.combo >= 0 && info) {
+      if (info.lines > 0) s += W_COMBO_KEEP; else s -= W_COMBO_KEEP;
+    }
+    if (W_NEW_HOLE > 0 && ctx.stats) {
+      var dHoles = stAfter.holes - ctx.stats.holes;
+      if (dHoles > 0) s -= dHoles * W_NEW_HOLE;
+    }
+    /* 只罚「新增」的 1 格宽深槽（存量不动），避免之前「罚存量 → 反向激励」的问题 */
+    if (W_NEW_IONLY > 0 && ctx.stats) {
+      var ioA = iOnlyCount(ctx.stats, W), ioB = iOnlyCount(stAfter, W);
+      if (ioB > ioA) s -= (ioB - ioA) * W_NEW_IONLY;
+    }
+    if (W_IONLY > 0) s -= iOnlyCount(stAfter, W) * W_IONLY;
+    if (W_IONLY_BONUS > 0 && ctx.stats) {
+      var ioBefore = iOnlyCount(ctx.stats, W), ioAfter = iOnlyCount(stAfter, W);
+      if (ioAfter < ioBefore) s += (ioBefore - ioAfter) * W_IONLY_BONUS;
+    }
+    if (!deadNow) {
+      s += Math.min(readyAbove(gridAfter, W), 4) * W_RUN;
+      s += fillTarget(gridAfter, W) * W_FILL;
+    } else if (info && info.lines > 0) {
+      s += info.lines * W_DIG_LINE;
+    }
+    return s;
     return s;
   }
 
   /* ---------------------------------------------------------------- 根层候选（当前块 + HOLD 分支） */
-  function rootsOf(state) {
+  function rootsOf(state, ctxOpt) {
     var grid = state.board;
     var b2b = !!state.b2b, combo = state.combo | 0, garbage = state.garbage | 0;
-    var ctx = ctxOf(grid);
+    var ctx = ctxOpt || ctxOf(grid);
     ctx.garbage = garbage;
     ctx.riseRows = (state.garbageWaves && state.garbageWaves.length) ? (state.garbageWaves[0] | 0) : garbage;
     /* 下一块类型：候选的顶出安全判定要用（0 消行吃垃圾抬起后下一块能不能出块） */
     ctx.nextType = (state.next && state.next[0]) || null;
+    ctx.combo = state.combo | 0;
+    var eatLift = (ctx.riseRows | 0) > 0 ? (ctx.riseRows | 0) : garbage;
+    ctx.eatSafe = (EAT_SAFE_GATE | 0) > 0 ? eatSafe(grid, ctx.stats, ctx.well, eatLift) : false;
     ctx.tslot = tSlotAvailability(state);
     ctx.tslotBefore = tSlotFromHeights(ctx.stats.h);
     var roots = [];
     var curStart = { rot: state.cur.rot | 0, x: state.cur.x | 0, y: state.cur.y };
-    var cands = candidates(grid, state.cur.type, b2b, combo, garbage, ctx, curStart);
+    var uOpts = { state: state, usedHold: false };
+    var cands = candidates(grid, state.cur.type, b2b, combo, garbage, ctx, curStart, uOpts);
     for (var r0 = 0; r0 < cands.length && r0 < 64; r0++) {
       var c = cands[r0];
       roots.push({
@@ -21935,11 +22430,11 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
         ctxH.nextType = state.hold
           ? ((state.next && state.next[0]) || null)
           : ((state.next && state.next[1]) || null);
-        var hc = candidates(grid, held, b2b, combo, garbage, ctxH, spawnPose(grid, held));
+        var hc = candidates(grid, held, b2b, combo, garbage, ctxH, spawnPose(grid, held), { state: state, usedHold: true });
         var wantHoldI = (state.cur.type === "I" && state.hold !== "I" && ctx.depth < 4);
         /* 当前块是 I、这次 hold 会把它存起来，且后面还有一块可以用来「换回 I」 */
         var stashILook = (state.cur.type === "I" && held !== "I" &&
-                         state.next && state.next[qShift] && ctx.well < 0);
+                         state.next && state.next[qShift] && ctx.depth < 4);
         for (var h0 = 0; h0 < hc.length && h0 < 32; h0++) {
           var h = hc[h0];
           var holdScore = h.score - HOLD_PENALTY + (wantHoldI ? W_HOLD_I : 0);
@@ -21970,27 +22465,8 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       }
     }
     function rootScore(r) { return r.score != null ? r.score : r.first.score; }
-    if (W_DIG_COST > 0 && ctx.stats.holes > 0) {
-      roots.sort(function (a, b) { return rootScore(b) - rootScore(a); });
-      var baseDiff = digDifficulty(state.board, (state.next || []).slice(0, 5),
-                                  DIG_COST_DEPTH | 0, DIG_COST_BEAM | 0);
-      var lim = Math.min(roots.length, DIG_COST_TOP | 0);
-      for (var ri = 0; ri < lim; ri++) {
-        var r0 = roots[ri];
-        var q0 = r0.qi | 0;
-        var nx = (state.next || []).slice(q0, q0 + 5);
-        var diff = digDifficulty(r0.first.grid, nx, DIG_COST_DEPTH | 0, DIG_COST_BEAM | 0);
-        /* 只罚「明显更难挖」的候选；挖得更浅不额外奖励 */
-        var inc = diff - baseDiff;
-        if (inc > 0) {
-          var pen = inc * W_DIG_COST;
-          r0.first.score -= pen;
-          r0.first.boardScore -= pen;
-          if (r0.score != null) r0.score -= pen;
-        }
-      }
-    }
     roots.sort(function (a, b) { return rootScore(b) - rootScore(a); });
+    return roots;
     return roots;
   }
 
@@ -22075,13 +22551,31 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
                    spin: sim.spin, perfect: sim.perfect, cells: sim.cells, garbLines: sim.garbLines, garbFill: sim.garbFill });
       }
     }
+    /* T-Spin 的落点靠「旋转入位」，硬降枚举永远看不到 —— 这里补一遍：
+       对每种旋转/列，找它「落地后不能再下落」的位置，用 lastRot=true 结算一次；
+       真的判出 spin 才收（否则和硬降重复）。只对 T 做（其它块的 spin 不成立）。 */
+    if ((TSPIN_ENTRY | 0) > 0 && type === "T") {
+      /* 用和根层同一套 reachSet（含踢墙）找「最后一步是旋转」的可达落点，
+         再按真实判定结算 spin —— 只收真的能判成 T-Spin 的位置。 */
+      var tsp = spawnPose(grid, type);
+      var trs = reachSet(grid, type, tsp.rot, tsp.x, tsp.y);
+      for (var ti = 0; ti < trs.length; ti++) {
+        var rr2 = trs[ti];
+        if (!rr2.lastRot) continue;
+        var sim3 = simPlace(grid, type, rr2.rot, rr2.x, rr2.y, true, rr2.lastKick);
+        if (!(sim3.spin && sim3.spin.spin)) continue;
+        out.push({ rot: rr2.rot, x: rr2.x, y: rr2.y, grid: sim3.grid, lines: sim3.lines,
+                   spin: sim3.spin, perfect: sim3.perfect, cells: sim3.cells,
+                   garbLines: sim3.garbLines, garbFill: sim3.garbFill });
+      }
+    }
     return out;
   }
 
   /* 展开一层：放 next[q]（或 HOLD 里的块），每个落点算「累计攻击 + 落完局面分」。
      与引擎一致：HOLD 非空时换出 hold、当前 next[q] 存进去；HOLD 为空时把 next[q] 存进去、
      打 next[q+1]。holdUsed=false 就是不放 HOLD。 */
-  function stackNodeEval(parent, piece, holdUsed, next, state, garbage, out) {
+  function stackNodeEval(parent, piece, holdUsed, next, state, garbage, out, isLeaf, deepLevel) {
     var q = parent.qi;
     var newHold, newQi;
     if (holdUsed) {
@@ -22098,7 +22592,11 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
     var ps = dropPlacements(parent.grid, piece);
     for (var i = 0; i < ps.length; i++) {
       var p = ps[i];
-      var ctx = ctxFromStats(p.grid, boardStats(p.grid));
+      var ctx = ctxFromStats(p.grid, boardStats(p.grid),
+        (WELL_I_RULE | 0) > 0 ? availIFrom(newHold, next, newQi) : undefined);
+      /* 只给搜索末端（叶子节点）标 leaf：叶子才知道「挖完这一手之后还剩几个自造洞」，
+         中间节点保持原税，否则「先造洞、两块后填掉」的整条路线在第一步就被压死。 */
+      if (isLeaf) ctx.leaf = true;
       ctx.garbage = garbage;
       ctx.riseRows = (state.garbageWaves && state.garbageWaves.length) ? (state.garbageWaves[0] | 0) : garbage;
       var info = { lines: p.lines, spin: p.spin, perfect: p.perfect, cells: p.cells, garbLines: p.garbLines, garbFill: p.garbFill };
@@ -22115,12 +22613,17 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
         digS = (W_GARBAGE_CANCEL > 0) ? atk * W_GARBAGE_LINE * gScale
              : ((W_GARBAGE_ATK > 0) ? atk * W_GARBAGE_ATK * gScale : p.lines * W_GARBAGE_LINE * gScale);
       }
+      /* 深层也要判顶出：这一手 0 消行 + 有垃圾待受 → 吃波抬起后下一块还能不能出块 */
+      var childNextD = next[newQi] || null;
+      var liftRowsD = 0;
+      if (garbage > 0 && p.lines <= 0) liftRowsD = (ctx.riseRows | 0) > 0 ? (ctx.riseRows | 0) : garbage;
+      var safePenD = childNextD ? spawnSafetyPenalty(p.grid, p.lines, liftRowsD, childNextD) : 0;
       out.push({
         root: parent.root, grid: p.grid,
         b2b: nextB2B(parent.b2b, p.lines, p.spin, p.perfect),
         combo: nextCombo(parent.combo, p.lines),
         hold: newHold, qi: newQi,
-        cum: parent.cum + atk * W_ATK * STACK_ATK_W, board: board + digS
+        cum: parent.cum + atk * W_ATK * STACK_ATK_W, board: board + digS - safePenD
       });
     }
   }
@@ -22141,19 +22644,22 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
         root: r, grid: r.node.grid, b2b: r.node.b2b, combo: r.node.combo,
         hold: (r.plan && r.plan[0] === "hold") ? state.cur.type : (state.hold || null),
         qi: r.qi, cum: r.first.atk * W_ATK * STACK_ATK_W,
-        board: r.first.boardScore - (STACK_HEIGHT_W > 0 && r.first.stats ? r.first.stats.maxH * STACK_HEIGHT_W : 0)
+        /* HOLD 根的 W_HOLD_I / HOLD_PENALTY / W_HOLD_I_QUAD 只存在 root.score 里，
+           不进 beam 就等于「能进候选、选不中」——这里补回去 */
+        board: r.first.boardScore + ((r.score != null && r.first && r.first.score != null) ? (r.score - r.first.score) : 0) - (STACK_HEIGHT_W > 0 && r.first.stats ? r.first.stats.maxH * STACK_HEIGHT_W : 0)
       });
     }
     if (!layer.length) return roots[0];
     for (var d = 1; d < depth; d++) {
+      var isLeafD = (d === depth - 1);
       var cands = [];
       for (var li = 0; li < layer.length; li++) {
         var L = layer[li];
         var piece = next[L.qi];
         if (!piece) { cands.push(L); continue; }        /* 队列用完：保留当前末节点 */
-        stackNodeEval(L, piece, false, next, state, garbage, cands);
-        if (L.hold != null) stackNodeEval(L, L.hold, true, next, state, garbage, cands);
-        else if (next[L.qi + 1]) stackNodeEval(L, next[L.qi + 1], true, next, state, garbage, cands);
+        stackNodeEval(L, piece, false, next, state, garbage, cands, isLeafD, d);
+        if (L.hold != null) stackNodeEval(L, L.hold, true, next, state, garbage, cands, isLeafD, d);
+        else if (next[L.qi + 1]) stackNodeEval(L, next[L.qi + 1], true, next, state, garbage, cands, isLeafD, d);
       }
       if (!cands.length) break;
       cands.sort(function (a, b) { return (b.cum + b.board) - (a.cum + a.board); });
@@ -22167,107 +22673,6 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
      与堆叠 beam 分开：只在有 G 垃圾行、且盘面有洞/缺口被封住时启用。
      根层和深层都用 candidates()（含可达 tuck/软降），所以能钻进被屋檐挡住的缺口；
      目标是打开垃圾缺口 → 填洞 → 清掉垃圾行，允许必要的单消降堆。 */
-  function recoveryQuality(grid) {
-    var st = boardStats(grid);
-    var gi = garbageInfo(grid);
-    return {
-      st: st, gi: gi,
-      q: st.holes * 1000 + st.cover * 3 + st.maxH * 10 + gi.blocked * 40 - gi.open * 150,
-    };
-  }
-
-  function recoveryCandidates(grid, piece, start, garbage) {
-    var ctx = ctxOf(grid);
-    ctx.garbage = garbage;
-    ctx.riseRows = 0;
-    ctx.nextType = null;   /* 恢复搜索不套顶出罚分，避免把唯一可执行动作过滤掉 */
-    return candidates(grid, piece, false, -1, garbage, ctx, start);
-  }
-
-  function recoveryPlan(state) {
-    var depth = RECOVERY_DEPTH | 0;
-    var beamW = RECOVERY_BEAM | 0;
-    if (depth < 1) depth = 1;
-    if (beamW < 1) beamW = 1;
-    var grid0 = state.board;
-    var next = (state.next || []).slice(0, 5);
-    var garbage = state.garbage | 0;
-    var baseQ = recoveryQuality(grid0);
-
-    var roots = [];
-    function addRoot(piece, start, prefix, hold, qi) {
-      var cs;
-      try { cs = recoveryCandidates(grid0, piece, start, garbage); } catch (e) { return; }
-      for (var i = 0; i < cs.length; i++) {
-        var c = cs[i];
-        var q = recoveryQuality(c.grid);
-        roots.push({
-          grid: c.grid, hold: hold, qi: qi, firstPlan: (prefix || []).concat(c.plan),
-          q: q.q, st: q.st, gi: q.gi, lines: c.lines
-        });
-      }
-    }
-    var cur = state.cur;
-    addRoot(cur.type, { rot: cur.rot | 0, x: cur.x | 0, y: cur.y }, [], state.hold || null, 0);
-    if (state.canHold) {
-      var held = state.hold || (next[0] || null);
-      if (held && held !== cur.type) {
-        var sp = spawnPose(grid0, held);
-        addRoot(held, { rot: sp.rot, x: sp.x, y: sp.y }, ["hold"], cur.type, state.hold ? 0 : 1);
-      }
-    }
-    if (!roots.length) return null;
-    roots.sort(function (a, b) { return a.q - b.q; });
-    var layer = roots.slice(0, beamW);
-    var best = layer[0];
-
-    for (var d = 1; d < depth; d++) {
-      var cands = [];
-      for (var li = 0; li < layer.length; li++) {
-        var L = layer[li];
-        var piece = next[L.qi];
-        if (!piece) { cands.push(L); continue; }
-        var sp2 = spawnPose(L.grid, piece);
-        if (!fits(L.grid, piece, sp2.rot, sp2.x, sp2.y)) continue;
-
-        /* 不换牌 */
-        var cs2 = null;
-        try { cs2 = recoveryCandidates(L.grid, piece, { rot: sp2.rot, x: sp2.x, y: sp2.y }, garbage); } catch (e) { cs2 = null; }
-        if (cs2) for (var ci = 0; ci < cs2.length; ci++) {
-          var c2 = cs2[ci], q2 = recoveryQuality(c2.grid);
-          cands.push({ grid: c2.grid, hold: L.hold, qi: L.qi + 1, firstPlan: L.firstPlan,
-            q: q2.q, st: q2.st, gi: q2.gi, lines: L.lines + c2.lines });
-        }
-
-        /* 换牌 */
-        var played = null, newHold = L.hold, nqi = L.qi;
-        if (L.hold != null && next[L.qi]) {
-          played = L.hold; newHold = next[L.qi]; nqi = L.qi + 1;
-        } else if (L.hold == null && next[L.qi] && next[L.qi + 1]) {
-          played = next[L.qi + 1]; newHold = next[L.qi]; nqi = L.qi + 2;
-        }
-        if (played) {
-          var sp3 = spawnPose(L.grid, played);
-          if (fits(L.grid, played, sp3.rot, sp3.x, sp3.y)) {
-            var cs3 = null;
-            try { cs3 = recoveryCandidates(L.grid, played, { rot: sp3.rot, x: sp3.x, y: sp3.y }, garbage); } catch (e) { cs3 = null; }
-            if (cs3) for (var cj = 0; cj < cs3.length; cj++) {
-              var c3 = cs3[cj], q3 = recoveryQuality(c3.grid);
-              cands.push({ grid: c3.grid, hold: newHold, qi: nqi, firstPlan: L.firstPlan,
-                q: q3.q, st: q3.st, gi: q3.gi, lines: L.lines + c3.lines });
-            }
-          }
-        }
-      }
-      if (!cands.length) break;
-      cands.sort(function (a, b) { return a.q - b.q; });
-      layer = cands.slice(0, beamW);
-      for (var bi = 0; bi < layer.length; bi++) if (layer[bi].q < best.q) best = layer[bi];
-    }
-    return { plan: best.firstPlan, q: best.q, baseQ: baseQ.q, st: best.st, gi: best.gi,
-             lines: best.lines, baseSt: baseQ.st, baseGi: baseQ.gi };
-  }
-
   /* ---------------------------------------------------------------- 对战用的「挖掘 beam 搜索」
      移植自挖掘挑战页的 digBotSolveSync（按块数做 beam，目标把洞清到 0）：
        · 状态 = 盘面 + 队列下标 + hold；每层枚举所有 rot/x 硬降落点；
@@ -22287,40 +22692,6 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
 
   /* 从给定盘面出发，只用硬降 + 可见 NEXT，估算最少几块能把 holes 挖到 0。
      返回值越小越好；没挖通时返回一个带剩余洞/高度的大数。 */
-  function digDifficulty(board, nextArr, maxDepth, beamW) {
-    var st0 = boardStats(board);
-    if (st0.holes === 0) return 0;
-    var next = nextArr || [];
-    if (!next.length) return (maxDepth | 0) + 1 + st0.holes / 10;
-    var frontier = [{ grid: board, qi: 0 }];
-    var depthCap = Math.max(1, maxDepth | 0);
-    var width = Math.max(1, beamW | 0);
-    for (var d = 1; d <= depthCap; d++) {
-      var cands = [];
-      for (var fi = 0; fi < frontier.length; fi++) {
-        var F = frontier[fi];
-        var piece = next[F.qi];
-        if (!piece) continue;
-        var sp = spawnPose(F.grid, piece);
-        if (!fits(F.grid, piece, sp.rot, sp.x, sp.y)) continue;
-        var ps = dropPlacements(F.grid, piece);
-        for (var pi = 0; pi < ps.length; pi++) {
-          var p = ps[pi];
-          var st = boardStats(p.grid);
-          if (st.holes === 0) return d;
-          cands.push({ grid: p.grid, qi: F.qi + 1, holes: st.holes, cover: st.cover, maxH: st.maxH,
-                       hp: st.holes * 1000 + st.cover * 3 + st.maxH * 10 });
-        }
-      }
-      if (!cands.length) break;
-      cands.sort(function (a, b) { return a.hp - b.hp; });
-      frontier = cands.slice(0, width);
-    }
-    var best = frontier[0];
-    if (!best) return depthCap + 1 + st0.holes / 10;
-    return depthCap + 1 + best.holes / 10 + best.cover / 100 + best.maxH / 50;
-  }
-
   function digStateScore(st) {
     var cv = DIG_COVER_TOP > 0 ? st.coverTop * DIG_COVER_TOP : st.cover * 2;
     var mv = DIG_MIN_HOLE > 0 ? st.minHoleDepth * DIG_MIN_HOLE : 0;
@@ -22456,6 +22827,23 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
     return canSpawnAfterLift(gridAfter, nextType, lift) ? 0 : SPAWN_SAFE_PENALTY;
   }
 
+  /* ---------------------------------------------------------------- 挖掘搜索 v2（只看洞）
+     信息边界 = 当前块 + HOLD + 5 NEXT（最多 7 块）。评分只有洞（洞少优先，其次矮），
+     挖到 0 洞立即停；视野内挖不通就返回「视野末端洞最少」那条路线的第一步。
+     首块用 reachSet 保证动作可执行，深层用硬降落点（与挖掘挑战页同一套模型）。 */
+  function digState(g) {
+    var holes = 0, maxH = 0;
+    for (var c = 0; c < COLS; c++) {
+      var seen = false, h = 0;
+      for (var r = 0; r < TOT; r++) {
+        if (g[r][c]) { if (!seen) { seen = true; h = TOT - r; } }
+        else if (seen) holes++;
+      }
+      if (h > maxH) maxH = h;
+    }
+    return { holes: holes, maxH: maxH };
+  }
+  function digScore(ds) { return ds.holes * 1000 + ds.maxH; }
   /* ---------------------------------------------------------------- 兜底：直接落生成列 */
   function fallbackPlan() { return ["hard"]; }
 
@@ -22481,8 +22869,8 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   }
   function aiASimpleMeta(state) {
     if (!state || !state.board) return null;
-    var ctx = ctxOf(state.board);
-    return iOnlyFromHeights(ctx.stats.h, ctx.well, 2);
+    var ctx = ctxOf(state.board, (WELL_I_RULE | 0) > 0 ? availICount(state) : undefined);
+    return iOnlyFromHeights(ctx.stats.h, ctx.well, IONLY_MIN_DEPTH);
   }
 
   /* ---------------------------------------------------------------- 落点预览（实验室可视化用）
@@ -22572,7 +22960,15 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   function aiASimplePlan(state) {
     if (!state || !state.cur || !state.board) return fallbackPlan();
     try {
-      var roots = rootsOf(state);
+      var planCtx = null;
+      try { planCtx = ctxFromStats(state.board, boardStats(state.board), (WELL_I_RULE | 0) > 0 ? availICount(state) : undefined); } catch (e) { planCtx = null; }
+      if (planCtx && (W_WELL_DEAD | 0) > 0) {
+        try {
+          planCtx.wellDead = wellDeadReach(state.board, planCtx.stats, planCtx.well, null);
+          if (planCtx.wellDead && (WELL_DEAD_MODE | 0) > 0) planCtx.mode = "dig";
+        } catch (e) { planCtx.wellDead = false; }
+      }
+      var roots = rootsOf(state, planCtx);
       if (!roots.length) return fallbackPlan();
       var useStackBeam = STACK_BEAM_ON;
       if (useStackBeam && (STACK_OLD_FALLBACK | 0) > 0) {
@@ -22596,25 +22992,19 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
       var best = DEPTH <= 1 ? roots[0]
         : (useStackBeam ? stackBeamSearch(state, roots) : beamSearch(state, roots));
       if (!best || !best.plan || !best.plan.length) best = roots[0];
-      if (!best || !best.plan || !best.plan.length) best = roots[0];
-      var ctxPlan = null;
-      try { ctxPlan = ctxOf(state.board); } catch (e) { ctxPlan = null; }
-      /* 垃圾恢复：盘面出现垃圾行/洞时，跑一次可达落点（含 tuck）的 recovery 搜索，
-         只在它能降低洞/打开缺口/消行时采用。 */
-      if ((RECOVERY_ON | 0) > 0) {
-        try {
-          var giNow = garbageInfo(state.board);
-          if (giNow.rows.length > 0 &&
-              (ctxPlan.stats.holes >= (RECOVERY_MIN_HOLES | 0) || giNow.blocked > 0)) {
-            var rr = recoveryPlan(state);
-            if (rr && rr.plan && rr.plan.length) {
-              var recAccept = (rr.st.holes < ctxPlan.stats.holes) ||
-                              (rr.gi.blocked < (giNow.blocked | 0)) ||
-                              (rr.lines > 0 && rr.st.holes <= ctxPlan.stats.holes);
-              if (recAccept && rr.q < rr.baseQ) return rr.plan;
-            }
-          }
-        } catch (e) {}
+      var ctxPlan = planCtx;
+      /* ATTACK 可行性：还有落点能推进底部 4 行（或直接四消），且最优落点最高处 < 16 */
+      var attackViable = true;
+      if ((ATTACK_GATE | 0) > 0 && ctxPlan) {
+        var baseFillA = fillTarget(state.board, ctxPlan.well);
+        var anyFillA = false;
+        for (var ai = 0; ai < roots.length; ai++) {
+          var fa = roots[ai].first;
+          if (!fa) continue;
+          if (fa.lines >= 4 || fillTarget(fa.grid, ctxPlan.well) > baseFillA) { anyFillA = true; break; }
+        }
+        /* 井已经铺好（4 行全备）时不算「填不进去」：这时只是等 I，不该转 DIG */
+        attackViable = (anyFillA || ctxPlan.depth >= 4) && !!(best.first && best.first.stats && best.first.stats.maxH < HIGH_DANGER_H);
       }
       /* 挖掘救援：普通 2 层评估「没能减少洞」时（DIG 模式），再用挖掘 beam 搜索
          找一个能真正挖掉洞的当前块动作；搜索跑满可见 7 块（HOLD + NEXT），不设时间预算。
@@ -22624,7 +23014,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
         if ((DIG_GARBAGE_TRIGGER | 0) > 0) {
           try { garbRowsNow = gridHasGarbage(state.board); } catch (e) {}
         }
-        if (ctxPlan && (ctxPlan.mode === "dig" ||
+        if (ctxPlan && (!attackViable || ctxPlan.wellDead || ctxPlan.mode === "dig" ||
             ((DIG_GARBAGE_TRIGGER | 0) > 0 && garbRowsNow && ctxPlan.stats.holes > 0)) && best && best.first) {
           var curHoles = ctxPlan.stats.holes;
           var bestHoles = (best.first.stats && best.first.stats.holes != null) ? best.first.stats.holes : curHoles;
@@ -22635,7 +23025,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
              实测放开条件会牺牲攻击/存活（vs CC 0.4008→0.3577），所以默认只救急。 */
           var holeTrigger = STACK_BEAM_ON && (DIG_TRIGGER_HOLES | 0) > 0 &&
                             ctxPlan.stats.holes >= (DIG_TRIGGER_HOLES | 0);
-          var stuck = ((ctxPlan.stats.maxH >= 16 || ctxPlan.stats.cover >= 10) || holeTrigger ||
+          var stuck = !attackViable || ctxPlan.wellDead || ((ctxPlan.stats.maxH >= 16 || ctxPlan.stats.cover >= 10) || holeTrigger ||
                        ((DIG_GARBAGE_TRIGGER | 0) > 0 && garbRowsNow && ctxPlan.stats.holes > 0)) &&
                       (!best.first.lines || best.first.lines <= 0);
           /* DIG_RESCUE_V2：放宽触发 —— 「消了行但洞没减少」也是原地踏步（旧版永不触发）；
@@ -22656,16 +23046,8 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
             var digP = digSearchPlan(state, ctxPlan);
             if (digP && digP.length) {
               try{ window.__lastDigInfo = { depth: digLast.depth, expands: digLast.expands, solved: digLast.solved, firstHoles: digLast.firstHoles, endHoles: digLast.endHoles, curHoles: curHoles, bestHoles: bestHoles }; }catch(e){}
-              var digAccept;
-              if (DIG_RESCUE_V2 > 0) {
-                /* 不吃掉四消/T-Spin 的攻击价值；末端洞数必须真的比现在少（或挖通）。 */
-                var isQuad = (best.first.lines >= 4) || !!(best.first.spin && best.first.spin.spin);
-                digAccept = !isQuad && (digLast.solved || (digLast.endHoles >= 0 && digLast.endHoles < curHoles));
-              } else {
-                /* 只有确实比普通评估少洞（或直接挖到 0）才改用它 */
-                digAccept = digLast.solved || (digLast.firstHoles >= 0 &&
+              var digAccept = digLast.solved || (digLast.firstHoles >= 0 &&
                              digLast.firstHoles < bestHoles + ((DIG_ACCEPT_EQUAL | 0) > 0 ? 1 : 0));
-              }
               if (digAccept) return digP;
             }
           }
@@ -22684,7 +23066,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
             cell: fc ? { rot: fc.rot, x: fc.x, y: fc.y } : null,
             lines: best.first ? best.first.lines : 0, atk: best.first ? best.first.atk : 0,
             spin: (best.first && best.first.spin && best.first.spin.spin) ? (best.first.spin.mini ? "mini" : "ts") : "",
-            well: ctxOf(state.board).well
+            well: planCtx ? planCtx.well : -1
           });
           if (h.length > 200) h.shift();
         }
@@ -22703,6 +23085,7 @@ window.__CC_TOPK_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ
   try { window.aiASimplePreview = aiASimplePreview; } catch (e) {}
   try { globalThis.aiASimplePreview = aiASimplePreview; } catch (e) {}
 })();
+
 </script>
 <script>/* 种子驱动的做题生成器：
    从空场跑 BOT 对局（固定垃圾波）→ 截取中期局面 → BOT 落点 + CC top-K。

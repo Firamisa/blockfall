@@ -78,7 +78,7 @@ const N=Math.max(1,Math.ceil(records.length*0.1));
 /* 10%~20% 区间：跳过最极端的 top10%，取下一段 10% */
 const worst=records.slice(N, Math.min(records.length, N*2));
 const out={seed, steps:records.length, selected:worst.length, bandStart:N, bandEnd:Math.min(records.length,N*2), top1valid:records.filter(r=>r.top1ok).length, worst};
-fs.writeFileSync("docs/cc-worst-moves-20261204.json",JSON.stringify(out,null,1));
+fs.writeFileSync("_debug/cc-worst-moves/cc-worst-moves-20261204.json",JSON.stringify(out,null,1));
 /* HTML report */
 const esc = t => String(t).replace(/[&<>"]/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[m]));
 function boardHtml(r){
@@ -120,5 +120,5 @@ worst.forEach((r,i)=>{
   html+='</table></div></div></div>';
 });
 html+='</body></html>';
-fs.writeFileSync("docs/cc-worst-moves-20261204.html",html);
+fs.writeFileSync("_debug/cc-worst-moves/cc-worst-moves-20261204.html",html);
 console.log(JSON.stringify({steps:records.length,outside:records.filter(r=>r.rank<0).length,inside:records.filter(r=>r.rank>=0).length,selected:out.selected,band:[out.bandStart,out.bandEnd],top1valid:out.top1valid,list:worst.map(r=>({step:r.step,pieces:r.pieces,type:r.type,rank:r.rank,maxH:r.maxHAfter,holes:r.holesAfter,current:r.current,plan:r.plan}))},null,1));

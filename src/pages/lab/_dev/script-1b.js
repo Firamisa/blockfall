@@ -1132,7 +1132,7 @@ function bwPredictSpawnSpot(side){
   const type = (q && q[0]) || null;
   if(!bd || !bd.length || !type || !SHAPES[type]) return null;
   const G = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
-  const clutchIn = isBot ? false : !!clutchPending;
+  const clutchIn = isBot ? !!BotField.clutchPending : !!clutchPending;
   const piece = isBot ? BotField.cur : cur;
   let spot = null, cleared = 0, clutchAfter = false, liftedG = 0, liftTopout = false;
   const spawnWindow = !(piece && SHAPES[piece.type]);
@@ -1495,8 +1495,8 @@ function bwUpdateSide(side){
     const q = isBot ? BotField.queue : queue;
     const piece = isBot ? BotField.cur : cur;
     const nextType = q && q[0];
-    /* Clutch 只存在于玩家侧 spawn()：BOT 侧 spawn 没有 Clutch 兜底 */
-    const clutchNext = isBot ? false : !!clutchPending;
+    /* Clutch：两侧同规则（消行后生成区被堵可继续向上抬） */
+    const clutchNext = isBot ? !!BotField.clutchPending : !!clutchPending;
     holdWarn = bwHoldTopout(bd, holdPiece, q, canH, clutchNext);
     const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
     const risk = bwFieldRisk(bd, piece, nextType, g);
@@ -1519,7 +1519,7 @@ try{
     const piece = isBot ? BotField.cur : cur;
     const g = isBot ? bwSpawnGarbageBot() : bwSpawnGarbageLeft();
     const d = bwDangerLevel(bd, G);
-    const clutchNext = isBot ? false : !!clutchPending;
+    const clutchNext = isBot ? !!BotField.clutchPending : !!clutchPending;
     const nextType = (q && q[0]) || null;
     const pred = bwPredictSpawnSpot(isBot ? "bot" : "player");
     const fieldRisk = bwFieldRisk(bd, piece, nextType, g);
@@ -2266,7 +2266,7 @@ function bfRunReset(){
   bfRun = {
     mode: (typeof soloNukeMode === "function" && soloNukeMode()) ? "nuke" : "backfire",
     tracker: bfHoleTrackerCreate(), samples: [],
-    garbageRows: 0, raises: 0, raisedRows: 0,
+    garbageRows: 0, raises: 0, raisedRows: 0, lastSampleRaised: 0, lastRaiseHole: null,
     startWaves: 0, startRows: 0, afterLockWaves: 0, afterLockRows: 0, pendingWaveCheck: false,
     idlePieces: 0, pressurePieces: 0, emptyPieces: 0,
     atkOut: 0, quads: 0, linesCleared: 0, maxH: 0,
@@ -2353,6 +2353,7 @@ function bfSampleBeforeLock(){
   if(bf.samples.length){
     const prev = bf.samples[bf.samples.length - 1];
     prev.lines = bfEv.lines; prev.atk = bfEv.atk; prev.quads = bfEv.quads;
+    prev.spin = bfEv.spin || null;
   }
   const p = pieces + 1;
   const rec = bfTrPush(bf.tracker, board, { p: p, events: bfEv.events });
@@ -2360,23 +2361,41 @@ function bfSampleBeforeLock(){
     ((atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) > 0);
   if(pressure){ bf.pressurePieces = (bf.pressurePieces | 0) + 1; bf.idlePieces = 0; }
   else { bf.emptyPieces = (bf.emptyPieces | 0) + 1; bf.idlePieces = (bf.idlePieces | 0) + 1; }
+  const raisedNow = (bf.raisedRows | 0) - (bf.lastSampleRaised | 0);
+  bf.lastSampleRaised = bf.raisedRows | 0;
   const s = {
     p: p, lines: 0, atk: 0, quads: 0, pressure: pressure ? 1 : 0,
     maxH: stackHeight(board),
     holes: rec ? rec.holes : 0,
     botHoles: rec ? rec.botHoles : 0,
     topGarbageHole: (rec && rec.gUid != null) ? { col: rec.gCol, row: rec.gRow } : null,
-    pendingAttack: (atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) | 0
+    pendingAttack: (atkTotal(playerAtk) + (playerGarbagePending | 0) + (backfirePending | 0)) | 0,
+    /* 逐块盘面快照（可见 20 行，自下而上第 TOT-20 行起）：'.' 空 / 'G' 垃圾 / '#' 方块；
+       行间用 "/" 连接。用来离线区分「自造洞 / T 槽 / 垃圾洞」。 */
+    cur: cur ? cur.type : null,
+    /* 本块开始前这一拍抬起了几行垃圾 / 缺口列（用来区分「垃圾造成的洞」和「自己造的洞」） */
+    raised: raisedNow,
+    raiseHole: raisedNow > 0 ? bf.lastRaiseHole : null,
+    board: (function(){
+      const out = [];
+      for(let r = TOT - 20; r < TOT; r++){
+        let line = "";
+        for(let c = 0; c < COLS; c++){ const cd = board[r] && board[r][c]; line += cd ? (cd.t === "G" ? "G" : "#") : "."; }
+        out.push(line);
+      }
+      return out.join("/");
+    })()
   };
   bf.samples.push(s);
   if(bf.samples.length > 6000) bf.samples.shift();   // 极端长局的体积兜底
   bfEv = bfEvBlank();
   return s;
 }
-function bfLockEvent(full){
+function bfLockEvent(full, spin){
   if(!bfRun) return;
   bfEv.events.push({ type: "lock" });
   bfEv.lines = full.length;
+  bfEv.spin = spin ? { spin: !!spin.spin, mini: !!spin.mini } : null;
   if(full.length) bfEv.events.push({ type: "clear", rows: full.slice(0, TOT) });
   bfRun.pendingWaveCheck = true;   // 下一块 spawn 前检查：垃圾行 < 4 → 补一波 4 行攻击
 }
@@ -2388,6 +2407,7 @@ function bfRunRaiseBegin(gb){
 }
 function bfRunRaiseEnd(gb, hole){
   if(!bfRun) return;
+  bfRun.lastRaiseHole = (hole === undefined || hole === null) ? null : (hole | 0);
   bfEv.events.push({ type: "raise", g: gb, hole: (hole === undefined || hole === null) ? -1 : (hole | 0) });
 }
 /* 本局评估：算 summary（评级 / 建议 / 对比 / 每块样本） */
@@ -4848,7 +4868,7 @@ window.addEventListener("resize", layout);
                                 断言同一屏不会出现重复 X（KEYS 唯一）；
                              E. 关闭超屏视野 → ❌ 仍在顶部 overlay 上（与超屏视野无关），主场地不 clamp 重复画；
                            · HOLD 红影 / 场地红影 / 三样同屏 / 真实复选框 / 默认值与旧存档；
-                           · 右场地（BOT）：生成位 ❌ / HOLD 红影 / 场地红影（BOT 无 Clutch）。
+                           · 右场地（BOT）：生成位 ❌ / HOLD 红影 / 场地红影（BOT 与玩家同一套 Clutch 规则）。
      #blockwarnshot=on|off  截图用（切人机对战、关开局遮罩、冻结游戏逻辑，不写存档）：
                             on  = 左右场地「预测抬升后 spawn 在 BUF 上方」的高危盘面：
                                   生成位 ❌ 画在顶部 overlay 上 + HOLD 红色外发光；

@@ -1274,7 +1274,7 @@ function lockPiece(){
   }
   const full = [];
   for(let r=0;r<TOT;r++){ let s = true; for(let c=0;c<COLS;c++) if(!board[r][c]){ s = false; break; } if(s) full.push(r); }
-  if(soloBackfireMode() || soloNukeMode()){ try{ bfLockEvent(full); }catch(e){} }
+  if(soloBackfireMode() || soloNukeMode()){ try{ bfLockEvent(full, spin); }catch(e){} }
   /* 挖掘挑战：玩家每块落点记录（自动保存用；只在 dig 页 __digActive 时生效） */
   if(typeof window !== "undefined" && window.__digActive && typeof window.__digOnLock === "function"){
     try{ window.__digOnLock({ type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: full.length,
@@ -3517,14 +3517,14 @@ const BotField = (function(){
   const F = {
     board: [], bag: [], queue: [], queueEnd: [], cur: null, hold: null, canHold: true,
     pieces: 0, lines: 0, dead: false, combo: -1, b2b: false, b2bChain: 0,
-    clearing: null, clearAcc: 0, spawnWait: null
+    clearing: null, clearAcc: 0, spawnWait: null, clutchPending: false
   };
   const makeBoard = function(){ const b = []; for(let r=0;r<TOT;r++) b.push(new Array(COLS).fill(0)); return b; };
   F.reset = function(){
     F.board = makeBoard(); F.bag = []; F.queue = []; F.queueEnd = [];
     F.cur = null; F.hold = null; F.canHold = true; F.pieces = 0; F.lines = 0; F.dead = false;
     F.combo = -1; F.b2b = false; F.b2bChain = 0;
-    F.clearing = null; F.clearAcc = 0; F.spawnWait = null;
+    F.clearing = null; F.clearAcc = 0; F.spawnWait = null; F.clutchPending = false;
     F.ensureQueue(); F.spawn();
   };
   F.ensureQueue = function(){
@@ -3575,6 +3575,10 @@ const BotField = (function(){
       const x = t === "O" ? 4 : 3, y = BUF - up;
       if(F.fits(t, 0, x, y)) spot = { x:x, y:y };
     }
+    /* Clutch：和玩家侧同规则 —— 这一手紧跟在一次消行之后，标准生成区（含向上 2 格）被堵时，
+       继续向上抬到最近的可生成高度；抬到矩阵顶端仍放不下才算真顶出。 */
+    if(!spot && F.clutchPending) spot = findSpawnClutch(t);
+    F.clutchPending = false;
     if(!spot){ F.dead = true; F.cur = null; return; } // 顶出：停手，等下一局
     F.cur = { type:t, rot:0, x:spot.x, y:spot.y };
     F.lastAction = "spawn"; F.lastKick = 0;
@@ -3694,6 +3698,7 @@ const BotField = (function(){
       F.clearing = full;
       F.clearAcc = 0;
     }
+    F.clutchPending = full.length > 0;   // 和玩家侧 clutchPending 同口径：刚消过行 → 下一块可 Clutch
     /* 机器人的攻击要和玩家侧同一套规则：全消 / B2B / Combo 都会影响附加伤害。
        以前这里写死 attackLines(n, spin, false, false)，所以右边连续消行（Combo）
        和 B2B 的附加攻击全丢了。 */

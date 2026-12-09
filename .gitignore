@@ -9,6 +9,10 @@ _debug/archive/
 # 测试/浏览器临时产物
 _debug/.cdp-profile-*/
 _debug/.pa-profile-*/
+_debug/cc-worst-moves/
+_debug/cc-quiz/
+_debug/screenshots/
+_debug/root-misc/
 tests/.artifacts/
 
 # 编辑器 / 系统
@@ -23,3 +27,6 @@ node_modules/
 
 # 日志
 *.log
+
+# 交接文档（本地保留：写给下一个人/下一次会话看的工作交接，不进版本库）
+docs/交接/
