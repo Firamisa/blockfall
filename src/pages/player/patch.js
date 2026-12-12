@@ -234,14 +234,36 @@ setTimeout(function(){
 
 function tickBot(dt){
   if(!versusMode() || !running || paused || over) return;
+  versusMatchTick(dt);          // 对战时钟：PPS 控速 / 攻/分用（暂停不计）
   BotField.update(dt);          // 消行动画 / 塌陷 / 出块间隔都要每帧推进
   if(BotField.dead){ finishVersus(true); return; } // BOT 顶出：玩家获胜，本局结束
+  /* 人机对战规则预设（2026-12-12）：
+     · pps：只延迟 BOT 下一块的输入（F.update 照常，出块 / 消行不延迟），不做块数节流；
+     · alt：不是 BOT 的回合时 F.spawnHold 会让 cur=null，这里直接不出手；
+     · lead：保留「领先 2 块暂停出块」兜底（正常路径由 F.update 的 spawnHold 处理）。 */
+  if(versusBotPpsLocked()) return;
   if(BotField.clearing || BotField.spawnWait !== null) return;   // 动画/出块窗口内不发动作
-  // 对手领先 2 块时暂停出块
-  if(BotField.pieces - pieces >= 2) return;
+  if(!BotField.cur) return;
+  if(versusPreset() === "lead" && BotField.pieces - pieces >= 2) return;
   vsBotTickAt -= dt;
   if(vsBotTickAt > 0) return;
   vsBotTickAt = 30; // 每个动作约 30ms，相当于按键节奏（比玩家手速略快一点）
+  /* 换块（pps 自动锁定 / 覆盖后换块）：旧计划的剩余动作直接作废，让下面的路径按新块
+     重新规划；否则会拿旧计划的第一条，或落到 "hard" 兜底把新块直接硬降。 */
+  if(vsPlanPiece >= 0 && vsBotPlan && vsBotPlan.length && vsPlanPiece !== BotField.pieces){
+    vsBotPlan = []; vsPlanPiece = -1;
+  }
+  /* 新序列覆盖：外部 / 异步来源提供的动作序列优先。采用后旧计划（含 CC / Worker 的剩余动作）
+     作废，本拍直接从新序列的第一条继续；覆盖队列按 BotField.pieces 记账，换块就丢弃。 */
+  if(vsPlanOverride) botAdoptOverride();
+  {
+    const ovAct = botTakeOverrideAction();
+    if(ovAct !== null){
+      vsBotTickAt = (ovAct === "soft") ? 20 : 30;
+      applyBotAction(ovAct);
+      return;
+    }
+  }
   let act = null;
   /* 对手 AI：Cold Clear（默认）。导入的 BOT 优先级更高（vsBotImpl 存在时 CC 不参与）。
      CC 接管时这一拍完全交给它：拿到动作就执行；CC 对当前块给不出动作（非致命）→
@@ -255,7 +277,7 @@ function tickBot(dt){
     if(!vsBotPlan || !vsBotPlan.length){
       try{ vsBotPlan = DeepSeekZeroPlan(BotField.toState()) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
     }
-    act = vsBotPlan.shift() || "hard";
+    act = botShiftPlan() || "hard";
     applyBotAction(act);
     return;
   }
@@ -266,13 +288,14 @@ function tickBot(dt){
       try{ vsBotPlan = aiHydrogenPlan(BotField.toState()) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
       if(t0h){ lastBuiltinPlanMs = performance.now() - t0h; lastBuiltinTag = "h2"; updateCcState(); }
     }
-    act = vsBotPlan.shift() || "hard";
+    act = botShiftPlan() || "hard";
     applyBotAction(act);
     return;
   }
   if(!vsBotImpl && !ccOppEnabled && typeof aiASimplePlan === "function"){
     var t0q = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
     try{ act = DEFAULT_BOT.next(BotField.toState()); }catch(e){ act = null; }
+    if(act == null) act = "hard";   // 无计划兜底：规划器这一拍没给动作 → 默认硬降
     if(t0q){ lastBuiltinPlanMs = performance.now() - t0q; lastBuiltinTag = "quad"; updateCcState(); }
     applyBotAction(act);
     return;
@@ -283,7 +306,7 @@ function tickBot(dt){
     if(!botWorker) botEnsureWorker();
     if(botWorker && botWorker.ok()){
       /* 先消费已有计划；只有计划空了才去请求下一块 */
-      if(vsBotPlan.length){ act = vsBotPlan.shift() || null; applyBotAction(act); return; }
+      if(vsBotPlan.length){ act = botShiftPlan(); if(act == null) act = "hard"; applyBotAction(act); return; }
       if(!botPending){
         botPending = true;
         /* sig 里带上 F.pieces：只比 type|rot|x|y 的话，连续两块同型同位的块（例如两个 O）
@@ -311,7 +334,7 @@ function tickBot(dt){
       } else {
         return;      // 正在等 Worker：这一拍不动，别再跑一遍同步规划
       }
-      act = vsBotPlan.length ? vsBotPlan.shift() : null;
+      act = botShiftPlan();
       applyBotAction(act);
       return;
     }
@@ -320,6 +343,7 @@ function tickBot(dt){
     const bot = vsBotImpl || DEFAULT_BOT;
     act = bot.next(BotField.toState());
   }catch(e){ act = null; }
+  if(act == null) act = "hard";   // 无计划兜底：导入的 BOT 这一拍没给动作 → 默认硬降
   applyBotAction(act);
 }
 
@@ -354,11 +378,15 @@ setTimeout(function(){ try{ if(botUseWorker) botEnsureWorker(); }catch(e){} }, 2
 window.MatchBot = {
   install: function(bot){
     if(!bot || typeof bot.next !== "function") throw new Error("BOT 需要提供 next(state) 方法");
-    vsBotImpl = bot; vsBotPlan = [];
+    vsBotImpl = bot; vsBotPlan = []; vsBotPrePlan = [];
     if(versusMode()) BotField.reset();
     return true;
   },
-  useDefault: function(){ vsBotImpl = null; vsBotPlan = []; },
+  useDefault: function(){ vsBotImpl = null; vsBotPlan = []; vsBotPrePlan = []; },
+  /* 新序列覆盖：在 BOT 执行动作序列时提交一份「从当前姿态开始」的新序列，
+     下一拍直接替换旧计划并从新序列继续。sig 省略 = 提交时的当前姿态。 */
+  offerPlan: function(plan, sig){ return botOfferPlan(plan, sig); },
+  planSig: function(){ return botPlanSig(); },
   getState: function(){ return BotField.toState(); },
   get board(){ return BotField.board; }
 };
@@ -474,6 +502,9 @@ function applyBotAction(act){
       else if(act === "left" || act === "right") beep(240, .03, "triangle", .012);
     }catch(e){}
   }
+  /* 动作节拍：软降 20ms、其它动作 30ms（用户 2026-12-09 指定）。
+     tickBot 在动作前先把 vsBotTickAt 置 30 占位，这里按实际动作改写下一次间隔。 */
+  vsBotTickAt = botActionTickMs(act);
 }
 
 /* 每局开始：预热 Worker + 把最新基因同步进去（自学习会改基因） */
@@ -731,7 +762,8 @@ function initOppUi(){
     /* 玩家侧自动硬降：不让「BOT 领先 2 块暂停出块」把右侧卡住 */
     T.dropTimer = setInterval(function(){
       T.dropTries = (T.dropTries || 0) + 1;
-      try{ hardDrop(); }catch(e){ T.err = "hardDrop:" + (e && e.message ? e.message : e); }
+      /* force=true：自测脚本的自动硬降不该被「防止误硬降」窗口挡住 */
+      try{ hardDrop(true); }catch(e){ T.err = "hardDrop:" + (e && e.message ? e.message : e); }
     }, 700);
   }, 1500);
   /* forcefallback 场景：2.8s 强制自动回退（同时把适配器 disable 掉 —— 模拟用户
@@ -864,5 +896,325 @@ initOppUi();
   }
   window.DeepSeekZeroPlan=plan;
   window.DeepSeekZeroInfo={version:3,features:54,quant:"int8"};
+})();
+
+
+/* ================= 练习模式 · AI 提示（AI Hints） =================
+   需求（2026-12-10）：练习模式里给玩家一个「AI 会放哪」的落点提示。
+     · 只画落点轮廓，不画井列 / 最高洞 / 提示文字；
+     · 操作区在玩家 NEXT 下方（模板 #aiHintCard，body.practice 时才显示）；
+     · 可选 DeepSeek-Quad（默认）/ Hydrogen-TSpin / DeepSeek-Zero；
+     · 默认延迟 1000ms：当前块出场后先让玩家自己看 1 秒，再显示提示。
+   实现要点：
+     · 规划用「当前块的标准生成状态」（rot=0、标准生成 x、y=BUF）而不是玩家已经移动过的
+       姿态 —— 提示回答的是「这块 AI 会放哪」，不该被玩家当前的位置/朝向带跑；
+     · 三个 AI 都只给动作数组 → 统一用页面内联 BOT 的 botPreview() 推演第一块落点
+       （它按真实踢墙 / 软降逐条执行动作，和实验室页预览同一套代码），
+       不另写一份移动模拟，避免和实际 BOT 行为漂移；
+     · 全部只读：不改 board / cur / hold / queue / 任何 AI 内部状态（三个 AI 都是闭包内状态）；
+     · 绘制直接接在 draw() 之后画到主场地画布上（设备像素网格与棋盘完全一致），
+       不新增 DOM 层，缩放 / dpr / 屏幕震动都自动跟随；
+     · 视觉：参考「垃圾行抬升预览」的像素对齐画法（fillRect 整段、整数设备像素、无抗锯齿），
+       用实线；颜色跟随方块类型（COLOR[type]），线宽按 2 CSS px 换算后向下取整到设备像素
+       （max(1, floor(2*dpr))），不透明度 75%（用户指定）；
+     · 每次「新块 / 盘面变化（撤销重做）/ 换 AI / 改延迟」都先清掉旧提示，再按延迟重算；
+       暂停 / 结束 / 非练习模式不画。
+   配置：localStorage["blockfall.aihint.v1"] = { on, bot, delay }。
+   调试：window.__aiHint.state() 返回当前提示与配置（无头测试用）。 */
+(function(){
+  "use strict";
+  var STORE = "blockfall.aihint.v1";
+  var DEFAULTS = { on: true, bot: "quad", delay: 1000 };
+  var cfg = { on: DEFAULTS.on, bot: DEFAULTS.bot, delay: DEFAULTS.delay };
+  try{
+    var saved = JSON.parse(localStorage.getItem(STORE) || "null");
+    if(saved){
+      if(typeof saved.on === "boolean") cfg.on = saved.on;
+      if(saved.bot === "quad" || saved.bot === "h2" || saved.bot === "zero") cfg.bot = saved.bot;
+      if(isFinite(Number(saved.delay))) cfg.delay = Math.max(0, Math.min(10000, Number(saved.delay)));
+    }
+  }catch(e){}
+  function saveCfg(){ try{ localStorage.setItem(STORE, JSON.stringify(cfg)); }catch(e){} }
+  var cbOn = document.getElementById("aiHintOn");
+  var selBot = document.getElementById("aiHintBot");
+  var inpDelay = document.getElementById("aiHintDelay");
+  var stateEl = document.getElementById("aiHintState");
+
+  /* 视觉规格（和实验室页落点预览保持一致）：
+     和「垃圾行抬升预览」同一套像素对齐：整数设备像素 + fillRect 整段填充，无抗锯齿；
+     线宽按 2 CSS px 换算后**向下取整**到设备像素（max(1, floor(2*dpr))）：
+     125% 下 2 设备像素（1.6 CSS px，宁可偏细），100% / 150% / 200% 正好 2 CSS px；
+     颜色跟随当前方块类型（COLOR[type]），不透明度 75%。 */
+  var HINT_FALLBACK = "rgb(168,174,188)";   // 只有颜色表里查不到该块型时才用
+  var HINT_ALPHA = 0.75;
+  var HINT_LW_CSS = 2;
+
+  var hint = null;            // { uid, sig, type, rot, x, y, bot }
+  var hintKey = "";           // "uid|boardSig"：哪一块、哪一份盘面
+  var hintTimer = 0;
+  var hintStats = { computed: 0, lastMs: -1 };
+
+  function botLabel(b){ return b === "h2" ? "Hydrogen-TSpin" : (b === "zero" ? "DeepSeek-Zero" : "DeepSeek-Quad"); }
+  function setState(t){ if(stateEl && stateEl.textContent !== t) stateEl.textContent = t; }
+  function clearHint(){
+    hint = null; hintKey = "";
+    if(hintTimer){ clearTimeout(hintTimer); hintTimer = 0; }
+  }
+  /* 盘面指纹：撤销 / 重做 / 塌陷后 uid 可能不变但盘面变了，要重算提示。
+     400 格逐格拼字符串，每帧只在「当前块存在」时算一次，开销可忽略（无分配大对象）。 */
+  function boardSig(){
+    var s = "";
+    for(var r=0;r<TOT;r++){
+      var row = board[r];
+      for(var c=0;c<COLS;c++) s += (row && row[c]) ? "1" : "0";
+    }
+    return s;
+  }
+  /* 给规划器 / botPreview 用的最小 state：盘面转成 type|null 字符串（三个 AI 都只判真值，
+     但实验室页 / 模拟器统一用这套，保持同一口径）。
+     ⚠ 当前块用**真实生成位**（curSpawn：含预旋转 / SPAWN_UP / Clutch 抬高），不是玩家
+     现在移动到的位置，也不是写死的 y=BUF —— 高地形下标准生成位可能已经在场地里，
+     按 y=BUF 规划/预览会把落点算错（落点重叠 / 停在生成区）。 */
+  function spawnPoseFor(type, preRot){
+    var spot = null;
+    try{ spot = findSpawnSpotOn(board, type, preRot || 0); }catch(e){ spot = null; }
+    if(!spot){
+      try{ if(clutchPending) spot = findSpawnClutchOn(board, type, preRot || 0); }catch(e){ spot = null; }
+    }
+    if(spot) return { rot: spot.rot | 0, x: spot.x | 0, y: spot.y | 0 };
+    return { rot: 0, x: (type === "O" ? 4 : 3), y: BUF };
+  }
+  function buildState(){
+    var b = new Array(TOT);
+    for(var r=0;r<TOT;r++){
+      var row = new Array(COLS), src = board[r];
+      for(var c=0;c<COLS;c++){
+        var cd = src && src[c];
+        row[c] = cd ? (cd.t || null) : null;
+      }
+      b[r] = row;
+    }
+    var t = cur.type;
+    var sp = (curSpawn && typeof curSpawn.rot === "number") ? curSpawn : spawnPoseFor(t, 0);
+    var q = [];
+    for(var i=0;i<5;i++){ if(queue[i]) q.push(queue[i]); }
+    return {
+      board: b, hold: holdType, next: q,
+      cur: { type: t, rot: sp.rot | 0, x: sp.x | 0, y: sp.y | 0 },
+      pieces: pieces, canHold: canHold,
+      lines: (typeof lines !== "undefined") ? lines : 0,
+      b2b: (typeof b2b !== "undefined") ? !!b2b : false,
+      combo: (typeof combo !== "undefined") ? (combo | 0) : 0,
+      /* 练习模式没有垃圾 / 对手，但字段带全，避免某个规划器读 undefined 走异常分支 */
+      garbage: 0, garbageOpp: 0, garbageWaves: [], garbageOppWaves: [], vs: false
+    };
+  }
+  function planFor(bot, st){
+    try{
+      if(bot === "h2" && typeof aiHydrogenPlan === "function") return aiHydrogenPlan(st);
+      if(bot === "zero" && typeof window.DeepSeekZeroPlan === "function") return window.DeepSeekZeroPlan(st);
+      if(bot === "quad" && typeof aiASimplePlan === "function") return aiASimplePlan(st);
+    }catch(e){}
+    return null;
+  }
+  /* 按延迟计算当前块的提示。key / sig 在 setTimeout 里再校验一次，
+     防止等待期间换块、换 AI、撤销、暂停或开关变化。 */
+  function compute(uid, sig, bot, key){
+    if(!cfg.on || !practiceMode() || !running || paused || over) return;
+    if(!cur || cur.uid !== uid || hintKey !== key) return;
+    if(boardSig() !== sig) return;
+    var t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    var st = buildState();
+    var plan = planFor(bot, st);
+    var needHold = false;
+    var pv = null;
+    if(plan && plan[0] === "hold"){
+      if(holdType){
+        /* 允许提示使用 Hold 里的块：AI 先换牌时，落点画 Hold 块（状态栏标「需 Hold」）。
+           按用户 2026-12-10 要求，只显示当前块或 Hold 块中的一个，不同时画两个落点。
+           ⚠ 高地形下 Hold 块也可能是 SPAWN_UP / Clutch 抬高的生成位 → 用它的**真实生成位**
+           重新规划一次；不能沿用「标准生成位（x0, BUF）」的旧推演（否则落点会落进场地里）。 */
+        needHold = true;
+        var hs = spawnPoseFor(holdType, 0);
+        var stH = buildState();
+        stH.cur = { type: holdType, rot: hs.rot, x: hs.x, y: hs.y };
+        stH.hold = cur.type;
+        stH.canHold = false;                       // 防止再次 hold 成环
+        var planH = planFor(bot, stH);
+        if(planH && planH.length && planH[0] !== "hold"){
+          try{ pv = botPreview(stH.board, stH.cur, planH, stH.next, stH.hold, 1, false); }catch(e){ pv = null; }
+        }
+        if(!pv || !pv.length){
+          /* 兜底：按 AI 原本「hold 后」的动作推演，但让 botPreview 从 Hold 块的真实生成位起步 */
+          try{ pv = botPreview(st.board, st.cur, plan, st.next, st.hold, 1, false, { holdSpawn: hs }); }catch(e){ pv = null; }
+        }
+      }else{
+        /* Hold 为空：没有「Hold 里的块」可显示，退回不换牌的方案，落点仍是当前块 */
+        st.canHold = false;
+        plan = planFor(bot, st);
+      }
+    }
+    if((!plan || !plan.length) && !needHold){ setState(botLabel(bot) + " · 本块无落点"); return; }
+    if(!pv && !needHold && plan && plan.length){
+      try{ pv = botPreview(st.board, st.cur, plan, st.next, st.hold, 1, false); }catch(e){ pv = null; }
+    }
+    var ms = ((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()) - t0;
+    hintStats.computed++; hintStats.lastMs = ms;
+    if(!pv || !pv.length || !pv[0] || pv[0].y < 0){
+      setState(botLabel(bot) + " · 本块无落点 · " + Math.round(ms) + "ms");
+      return;
+    }
+    var p = pv[0];
+    /* 兜底：仍换牌但既不是当前块也不是 Hold 块（Hold 为空时理论上不应出现）→ 不显示错误提示 */
+    if(p.type !== cur.type && p.type !== holdType){
+      setState(botLabel(bot) + " · 本块需换牌（略过）");
+      return;
+    }
+    if(needHold && p.type !== holdType) needHold = false;
+    hint = { uid: uid, sig: sig, type: p.type, rot: p.rot | 0, x: p.x | 0, y: p.y | 0, bot: bot, needHold: needHold };
+    /* 需 Hold 时状态栏优先放「需 Hold」，AI 名字已经在上面的下拉框里，省略以免换行 */
+    setState((needHold ? "需 Hold · " : (botLabel(bot) + " · ")) + Math.round(ms) + "ms");
+  }
+  /* 每帧检查：新块 / 盘面变化 → 清旧提示并按延迟排一次计算。 */
+  function poll(){
+    if(!cfg.on || !practiceMode() || !running || paused || over || !cur){
+      if(hintKey || hint) clearHint();
+      setState(!cfg.on ? "已关闭" : (practiceMode() ? "等待出块…" : "练习模式可用"));
+      return;
+    }
+    var key = cur.uid + "|" + boardSig();
+    if(key === hintKey) return;
+    clearHint();
+    hintKey = key;
+    var uid = cur.uid, sig = key.slice(String(uid).length + 1), bot = cfg.bot;
+    var delay = Math.max(0, Number(cfg.delay) || 0);
+    setState("等待 " + delay + "ms…");
+    hintTimer = setTimeout(function(){
+      hintTimer = 0;
+      if(hintKey !== key) return;
+      compute(uid, sig, bot, key);
+    }, delay);
+  }
+  /* 实线：一条 fillRect 画完整段（整数设备像素），不做虚线分段 */
+  function lineH(ctx, xa, xb, y, lw){
+    xa = Math.round(xa); xb = Math.round(xb); y = Math.round(y);
+    if(xb > xa) ctx.fillRect(xa, y, xb - xa, lw);
+  }
+  function lineV(ctx, x, ya, yb, lw){
+    x = Math.round(x); ya = Math.round(ya); yb = Math.round(yb);
+    if(yb > ya) ctx.fillRect(x, ya, lw, yb - ya);
+  }
+  /* 画到主场地画布：只在提示属于当前块、且盘面没变时画。 */
+  function drawHint(){
+    if(!cfg.on || !practiceMode() || !running || paused || over || !cur || !hint) return;
+    if(hint.uid !== cur.uid) return;
+    if(hint.sig !== boardSig()) return;
+    var cs;
+    try{ cs = occupied(hint.type, hint.rot, hint.x, hint.y); }catch(e){ return; }
+    var inSet = {};
+    for(var i=0;i<cs.length;i++) inSet[cs[i][0] + "," + cs[i][1]] = 1;
+    var lw = Math.max(1, Math.floor(HINT_LW_CSS * dpr));   // 向下取整：125% 下 2 设备像素，不取整变粗
+    ctxB.save();
+    try{
+      ctxB.globalAlpha = HINT_ALPHA;
+      ctxB.fillStyle = (typeof COLOR !== "undefined" && COLOR[hint.type]) ? COLOR[hint.type] : HINT_FALLBACK;
+      for(var j=0;j<cs.length;j++){
+        var cc = cs[j][0], rr = cs[j][1];
+        if(rr < Math.ceil(FIELD_TOP_ROW) || rr >= TOT) continue;
+        var x0 = px(cc * cell), y0 = px((rr - FIELD_TOP_ROW) * cell);
+        var x1 = px((cc + 1) * cell), y1 = px((rr + 1 - FIELD_TOP_ROW) * cell);
+        if(!inSet[cc + "," + (rr - 1)]) lineH(ctxB, x0, x1, y0 - (lw >> 1), lw);
+        if(!inSet[cc + "," + (rr + 1)]) lineH(ctxB, x0, x1, y1 - (lw >> 1), lw);
+        if(!inSet[(cc - 1) + "," + rr]) lineV(ctxB, x0 - (lw >> 1), y0, y1, lw);
+        if(!inSet[(cc + 1) + "," + rr]) lineV(ctxB, x1 - (lw >> 1), y0, y1, lw);
+      }
+    }finally{
+      ctxB.restore();
+    }
+  }
+
+  /* 接在引擎 draw() 之后：先按原逻辑画完整盘面，再叠加提示（最上层，不被方块盖住）。 */
+  var __origDraw = draw;
+  draw = function(){
+    __origDraw.apply(null, arguments);
+    try{ poll(); drawHint(); }catch(e){}
+  };
+
+  /* 练习模式才显示操作区：给 body 加 .practice（CSS 控制 #aiHintCard 的 display）。 */
+  var __origRefreshModeButtons = refreshModeButtons;
+  refreshModeButtons = function(){
+    __origRefreshModeButtons.apply(null, arguments);
+    try{ document.body.classList.toggle("practice", practiceMode()); }catch(e){}
+  };
+  try{ document.body.classList.toggle("practice", practiceMode()); }catch(e){}
+
+  /* 控件：勾选 / 换 AI / 改延迟都立即作废旧提示；延迟与 AI 写进 localStorage。 */
+  if(cbOn){
+    cbOn.checked = !!cfg.on;
+    cbOn.addEventListener("change", function(){
+      cfg.on = !!cbOn.checked; saveCfg(); clearHint();
+      setState(cfg.on ? "等待出块…" : "已关闭");
+    });
+  }
+  if(selBot){
+    selBot.value = cfg.bot;
+    selBot.addEventListener("change", function(){
+      cfg.bot = selBot.value; saveCfg(); clearHint();
+    });
+  }
+  if(inpDelay){
+    inpDelay.value = String(cfg.delay);
+    inpDelay.addEventListener("change", function(){
+      var v = Number(inpDelay.value);
+      if(!isFinite(v)) v = DEFAULTS.delay;
+      cfg.delay = Math.max(0, Math.min(10000, Math.round(v)));
+      inpDelay.value = String(cfg.delay);
+      saveCfg(); clearHint();
+    });
+  }
+  setState(practiceMode() ? (cfg.on ? "等待出块…" : "已关闭") : "练习模式可用");
+
+  /* 无头验证出口：只读当前提示 / 配置 / 统计。 */
+  try{
+    window.__aiHint = {
+      state: function(){
+        return {
+          cfg: { on: cfg.on, bot: cfg.bot, delay: cfg.delay },
+          hint: hint ? { uid: hint.uid, type: hint.type, rot: hint.rot, x: hint.x, y: hint.y, bot: hint.bot, needHold: !!hint.needHold } : null,
+          key: hintKey,
+          stats: { computed: hintStats.computed, lastMs: hintStats.lastMs }
+        };
+      }
+    };
+  }catch(e){}
+})();
+
+/* ================= 人机对战 · 规则预设 UI =================
+   预设表在引擎 VERSUS_PRESETS（lead / pps / alt）：只改出块 / BOT 输入节奏与结算指标；
+   tune.versusPreset / tune.versusPps 持久化。开始遮罩里的 select + PPS 输入只改 tune；
+   菜单的「人机对战 · 开局设置」通过 window.__versusPresetSync 与这里同步。 */
+(function(){
+  var sel = document.getElementById("ovVersusPreset");
+  var pps = document.getElementById("ovVersusPps");
+  var wrap = document.getElementById("ovVersusPpsWrap");
+  function sync(){
+    try{ if(sel) sel.value = versusPreset(); }catch(e){}
+    try{ if(pps) pps.value = String(versusPps()); }catch(e){}
+    try{ if(wrap) wrap.style.display = (versusPreset() === "pps") ? "" : "none"; }catch(e){}
+  }
+  window.__versusPresetSync = sync;
+  if(sel) sel.addEventListener("change", function(){
+    tune.versusPreset = sel.value;
+    try{ saveTune(); }catch(e){}
+    sync();
+  });
+  if(pps) pps.addEventListener("change", function(){
+    var v = Number(pps.value);
+    if(!isFinite(v)) v = 1.2;
+    v = Math.max(0.2, Math.min(8, Math.round(v * 10) / 10));
+    tune.versusPps = v; pps.value = String(v);
+    try{ saveTune(); }catch(e){}
+  });
+  sync();
 })();
 

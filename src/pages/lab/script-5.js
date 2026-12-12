@@ -36,6 +36,21 @@
      避免每拍/每块刷屏。pending 里的新落点在冷却结束后由 tick 补上。 */
   var previewAHoldUntil = 0, previewAPending = null, previewAKeyShown = "";
   var previewAStats = { applied: 0, deferred: 0, clears: 0 };
+  /* ---------- 场上可视化开关（只影响绘制，不参与任何规划 / 计分） ----------
+     落点 = BOT 计划里接下来 1~3 块的落点轮廓；井列 = 建井列高亮；最高洞 = 黄框；
+     提示文字 = 场地左上角那行（目标 / 井列 / 洞坐标 / 落点提示）。
+     默认全开；开关写入 localStorage["blockfall.lab.viz.v1"]，刷新后保持。 */
+  var VIZ_STORE = "blockfall.lab.viz.v1";
+  var vizOn = { landing: true, well: true, hole: true, label: true };
+  try{
+    var vizStored = JSON.parse(localStorage.getItem(VIZ_STORE) || "null");
+    if(vizStored){
+      for(var vizK in vizOn){
+        if(typeof vizStored[vizK] === "boolean") vizOn[vizK] = vizStored[vizK];
+      }
+    }
+  }catch(e){}
+  function saveViz(){ try{ localStorage.setItem(VIZ_STORE, JSON.stringify(vizOn)); }catch(e){} }
   function previewAKeyOf(list){
     if(!list || !list.length) return "";
     var out = [];
@@ -104,6 +119,7 @@
     goalNoDigA = goalNoDigB = 0;
     plan = []; tickAt = 0;
     specPlace = null; specUid = 0;
+    try{ updateBotLabels(); }catch(e){}
     paint();
   }
   /* ---------- 一局结束：累计 AI-A 新脑 / AI-B 现有的对比数据 ---------- */
@@ -129,7 +145,7 @@
     var winGene = winA ? genes.A : genes.B;
     var winEff = Math.max(eA, eB);
     learn.games++;
-    learn.last = (winA ? "DeepSeek-Quad" : "AI-B") + " 效率更高（" + eA.toFixed(2) + " vs " + eB.toFixed(2) + "）";
+    learn.last = (winA ? leftLabel() : rightLabel()) + " 效率更高（" + eA.toFixed(2) + " vs " + eB.toFixed(2) + "）";
     if(!learn.bestGene || winEff > learn.bestEff){
       learn.bestGene = {};
       for(var k in BOT_GENE_DEFAULT) learn.bestGene[k] = winGene[k];
@@ -254,7 +270,8 @@
       case "cw": tryRotate(1); break;
       case "ccw": tryRotate(-1); break;
       case "soft": tryMove(0, 1); break;
-      case "hard": hardDrop(); pausePreviewA(100); break;   /* 放置后 100ms 内不刷新落点可视化 */
+      /* force=true：这是 AI 的动作，不是人的按键，不该被「防止误硬降」窗口挡住 */
+      case "hard": hardDrop(true); pausePreviewA(100); break;   /* 放置后 100ms 内不刷新落点可视化 */
       case "hold": doHold(); break;
     }
     var __ta = cur ? { x: cur.x, rot: cur.rot } : null;
@@ -295,27 +312,30 @@
     if(!cur || clearing || spawnWait !== null) return;
     if(plan && plan.length) return;
     if(labSolo) return;                    /* 单人走经典 6-3 规划器，不在这里预规划 */
-    if(typeof aiASimplePlan !== "function") return;
     var uid = cur.uid | 0;
     if(uid === stepPrevUid) return;
     var pst = null;
     try{ pst = playerState(); }catch(e){ return; }
     var p = null;
-    try{ p = aiASimplePlan(pst) || ["hard"]; }catch(e){ p = ["hard"]; }
+    try{ p = leftSyncPlan(pst); }catch(e){ p = ["hard"]; }
     stepPrevUid = uid;
-    applySimplePlanPreview(pst, p);
+    applyLeftPlan(leftEffectiveKind(), pst, p);
   }
   function tick(dt){
     try{ flushPreviewA(); }catch(e){}
     if(!running || paused || over) return;
     try{ corrWatch(); }catch(e){}
+    if(corrArmPending){                     /* 纠错模式：等 cur 就绪再拍快照 arm */
+      if(cur){ corrArmPending = false; stepArm(); }
+      return;
+    }
     if(quizMode){ try{ quizTick(); }catch(e){} return; }  /* 做题模式：真实引擎手动落子，不跑 BOT */
     if(corrManual) return;                 /* 纠错手动指定阶段：A 不自动走 */
     try{ stepFreezePreview(); }catch(e){}
     if(!stepAllowA()) return;
     tickAt -= dt;
     if(tickAt > 0) return;
-    tickAt = 15;                                  // 动作节拍 15ms（和右侧 BOT 一致）；以前是 30ms，实测每块一半时间花在等节拍上
+    tickAt = 30;                                  // 动作节拍 30ms：与玩家页 BOT 一致（用户要求：实验室 BOT 操作间隔同步玩家页）
     if(!cur || clearing || spawnWait !== null) return;
     try{ botTraceEnsure(cur, "A"); }catch(e){}   // 换牌/预输入等路径也能保证轨迹存在
     if(!plan.length){
@@ -324,19 +344,19 @@
         previewA = null;
         var actA = null;
         try{ actA = importedBotA.next(playerState()); }catch(e){ actA = null; }
-        if(actA) applyAct(actA);
+        if(actA){ applyAct(actA); tickAt = botActionTickMs(actA, 30); }
         return;
       }
-      /* AI-A = 「对战 BOT」：简单攻击规划器（一井四消，见 src/shared/deepseek-quad.js）。
-         只在【对局】生效；实验室「单人」勾选后走经典规划器的 6-3 堆叠路径（下面 else 分支）。 */
-      var __simplePst = null;
-      try{
-        if((!labSolo || window.__garbageTrain) && typeof aiASimplePlan === "function") __simplePst = playerState();
-      }catch(e){ __simplePst = null; }
-      if(__simplePst){
-        var __simplePlan = null;
-        try{ __simplePlan = aiASimplePlan(__simplePst) || ["hard"]; }catch(e){ __simplePlan = ["hard"]; }
-        applySimplePlanPreview(__simplePst, __simplePlan);
+      /* 左侧 BOT 可选（用户 2026-12-09）：quad=DeepSeek-Quad / classic=经典规划器 / h2 / zero。
+         classic（以及勾了「单人」时的 quad）走原来的 Worker/同步经典路径；其他内置 BOT 一次性算完整计划。 */
+      var __leftPst = null;
+      try{ __leftPst = playerState(); }catch(e){ __leftPst = null; }
+      var __leftBuiltinPlan = null;
+      if(__leftPst){
+        try{ __leftBuiltinPlan = leftBuiltinPlan(leftBotKind, __leftPst); }catch(e){ __leftBuiltinPlan = null; }
+      }
+      if(__leftBuiltinPlan && __leftBuiltinPlan.length){
+        applyLeftPlan(leftBotKind, __leftPst, __leftBuiltinPlan);
       } else {
       /* 异步规划：交给 Worker，算完再回来设 plan；等待期间这一拍什么都不做 */
       if(labUseWorker){
@@ -391,10 +411,12 @@
             /* 签名里必须带 cur.uid：只比 type|rot|x|y 的话，同类型的两块（同一列同一朝向）
                会被当成"还是那一块"，把上一块算好的计划套到新块上
                （实测：给 S 算的计划被套到 I 上 → I 横着落进井列顺手消 1 行）。 */
+            var __genA = leftBotGen;
             var sigA = cur ? (cur.uid + "|" + cur.type + "|" + cur.rot + "|" + cur.x + "|" + cur.y) : "";
             var sigBoardA = playerBoardSig();     // AI-A（左侧）自己的盘面快照：等 Worker 期间变了就丢弃
             var sentA = clientA.request(playerState(), function(acts, wx){
               pendingA = false;
+              if(__genA !== leftBotGen) return;      // 期间切换了左侧 BOT：旧计划作废
               if(!acts || !acts.length) return;      // worker 失败：这一拍不设计划，下一拍走同步
               var sigNow = cur ? (cur.uid + "|" + cur.type + "|" + cur.rot + "|" + cur.x + "|" + cur.y) : "";
               if(sigNow !== sigA){
@@ -481,7 +503,7 @@
       }catch(e){ previewA = null; }
       botAtkQueue = q0;
       botGene = g;
-      }   /* end: 非「简单攻击 BOT」路径 */
+      }   /* end: 经典规划器路径（Worker / 同步） */
     }
     /* 计划里偶尔会夹着空动作（"" / null）：绝不能把它当成 "hard" 立刻硬降 ——
        那样棋子会停在出生列（场中间）直接落下去，看起来就是「I 放在了 T 上方」。
@@ -533,6 +555,7 @@
            顺便把现场记下来（`__botRotFail`），方便复现时导出。 */
         const sigBefore = cur ? (cur.rot + "|" + cur.x + "|" + cur.y) : "";
         applyAct(__a);
+        tickAt = botActionTickMs(__a, 30);   /* 软降 20ms、其它动作 30ms（用户 2026-12-09） */
         if((__a === "cw" || __a === "ccw") && cur){
           const sigAfter = cur.rot + "|" + cur.x + "|" + cur.y;
           if(sigAfter === sigBefore){
@@ -663,18 +686,27 @@
 
   /* ---------- 右侧（BotField）用 B 的基因：包一层 DEFAULT_BOT.next ---------- */
   var origNext = DEFAULT_BOT.next;  DEFAULT_BOT.next = function(state){
-    if(!state.cur) return null;
+    /* "wait" = 本拍有意不动作（等异步计划/暂无可动作）；引擎不会把它当「无计划」去硬降 */
+    if(!state.cur) return "wait";
     /* 导入的 BOT：每个动作直接问它一次；不走内置规划器，也不动基因 / 井列 / 目标状态 */
     if(importedBot){
       previewB = null;
       try{ return importedBot.next(state) || null; }catch(e){ return null; }
+    }
+    /* DeepSeek-Quad（内置简单攻击规划器） */
+    if(quadOppEnabled && typeof aiASimplePlan === "function"){
+      if(!vsBotPlan || !vsBotPlan.length){
+        try{ vsBotPlan = aiASimplePlan(state) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
+        previewB = null;
+      }
+      return botShiftPlan() || null;
     }
     if(zeroOppEnabled && window.DeepSeekZeroPlan){
       if(!vsBotPlan || !vsBotPlan.length){
         try{ vsBotPlan = window.DeepSeekZeroPlan(state) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
         previewB = null;
       }
-      return vsBotPlan.shift() || null;
+      return botShiftPlan() || null;
     }
     /* Hydrogen-TSpin：第二个内置 BOT（独立实现） */
     if(h2OppEnabled && typeof aiHydrogenPlan === "function"){
@@ -682,7 +714,7 @@
         try{ vsBotPlan = aiHydrogenPlan(state) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
         previewB = null;
       }
-      return vsBotPlan.shift() || null;
+      return botShiftPlan() || null;
     }
     /* 对手 AI：Cold Clear（wasm）。只有切换器选中、且 wasm 已就绪时才接管。
        返回动作 → 直接执行；返回 null（规划失败 / 本块回退 / 已自动禁用）→
@@ -698,7 +730,7 @@
         try{ CCCBot.noteFallback("本块回退原基准"); }catch(_){}
       }
     }
-    if(vsBotPlan.length) return vsBotPlan.shift() || null;
+    if(vsBotPlan.length) return botShiftPlan() || null;
     /* 异步规划：把 state 丢给 Worker，算完回来填 vsBotPlan；这期间返回 null（本拍不动） */
     if(labUseWorker && !importedBot){
       if(!clientB) labEnsureClients();
@@ -728,10 +760,10 @@
             }catch(e){ previewB = null; }
           }, false, { well: wellB, goal: goalB, quads: goalQuadsB, stack: goalStackB,
                       digAt: goalDigAtB, digHoles: goalDigHolesB, noDig: goalNoDigB, digCover: goalDigCoverB });
-          if(sentB) return null;
+          if(sentB) return "wait";
           pendingB = false;
         } else {
-          return null;   // 正在等 Worker：这一拍不动，别再跑一遍同步规划
+          return "wait";   // 正在等 Worker：这一拍不动，别再跑一遍同步规划
         }
       }
     }
@@ -755,7 +787,7 @@
     }catch(e){ previewB = null; }
     botAtkQueue = q0;
     botGene = g;
-    return vsBotPlan.shift() || null;
+    return botShiftPlan() || null;
   };
 
   /* ---------- 对手 AI 切换：原基准 / Cold Clear（wasm） ----------
@@ -772,14 +804,16 @@
   function ccOppEffective(){ return !!(ccOppEnabled && window.CCCBot && window.CCCBot.ready()); }
   function updateOppUi(){
     var sel = el_("labOppSel");
-    if(sel) sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : "base"));
+    if(sel) sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : (quadOppEnabled ? "quad" : "classic")));
     var tag = document.querySelector("#botWrap .bot-tag");
-    if(tag) tag.textContent = zeroOppEnabled ? "DeepSeek-Zero" : (h2OppEnabled ? "Hydrogen-TSpin" : (ccOppEffective() ? "Cold Clear" : "基准"));
+    if(tag) tag.textContent = rightLabel();
+    try{ updateBotLabels(); }catch(e){}
     var st = el_("labCcState");
     if(st){
       var txt;
       if(zeroOppEnabled) txt = "内置 · DeepSeek-Zero";
-      else if(h2OppEnabled) txt = (typeof aiHydrogenPlan === "function") ? "内置 · Hydrogen-TSpin" : "内置规划器缺失（回退 DeepSeek-Quad）";
+      else if(h2OppEnabled) txt = (typeof aiHydrogenPlan === "function") ? "内置 · Hydrogen-TSpin" : "内置规划器缺失（回退经典规划器）";
+      else if(quadOppEnabled) txt = (typeof aiASimplePlan === "function") ? "内置 · DeepSeek-Quad" : "内置规划器缺失（回退经典规划器）";
       else {
         try{ txt = window.CCCBot ? window.CCCBot.statusText() : "未加载 cc-adapter.js"; }
         catch(e){ txt = "状态异常"; }
@@ -818,13 +852,14 @@
   function initOppUi(){
     var sel = el_("labOppSel");
     if(sel){
-      sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : "base"));
+      sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : (quadOppEnabled ? "quad" : "classic")));
       sel.onchange = function(){
         var v = sel.value;
         zeroOppEnabled = (v === "zero");
         h2OppEnabled = (v === "h2");
-        if(zeroOppEnabled || h2OppEnabled){
-          ccOppEnabled = false; vsBotPlan = []; previewB = null; updateOppUi(); return;
+        quadOppEnabled = (v === "quad");
+        if(zeroOppEnabled || h2OppEnabled || quadOppEnabled){
+          ccOppEnabled = false; vsBotPlan = []; vsBotPrePlan = []; previewB = null; updateOppUi(); return;
         }
         setCcOpponent(v === "cc");
       };
@@ -879,7 +914,15 @@
       try{ window.__trainInfo = { waves: trainWaves, nextAt: trainNextAt, lastRows: rows, pieces: pieces }; }catch(e){}
     }
   }
-  /* 单步模式也要管住右侧：否则左边停住、右边还在跑，截图就对不上 */
+  /* 单步模式也要管住右侧：否则左边停住、右边还在跑，截图就对不上。
+     ⚠ 只冻结「BOT 的动作」，不冻结右侧场地的推进：引擎 tickBot 里
+        BotField.update(dt)（消行动画 → 塌陷 → 出块间隔 → 出块）在暂停钩子之前就已经跑过，
+        所以右侧在单步等待时的表现和左侧一致（左侧本来就是场地照常、只停手）。
+        以前是整段掐掉 tickBot（连 update 一起停），右侧会卡在空场 / 正在闪的满行上，
+        要等下一次点「放一块」才塌陷出块 —— 这就是「回合制时右侧等待方式不同」。 */
+  try{
+    window.__vsBotPauseActions = function(){ return !!stepMode && !stepAllowB(); };
+  }catch(e){}
   var origTickBot = tickBot;
   tickBot = function(dt){
     if(labSolo){
@@ -892,7 +935,6 @@
       }catch(e){}
       return;
     }
-    if(!stepAllowB()) return;
     return origTickBot(dt);
   };
 
@@ -914,7 +956,7 @@
   finishVersus = function(playerWon){
     origFinish(playerWon);
     var t = document.getElementById("ovTitle");
-    if(t) t.textContent = playerWon ? "DeepSeek-Quad 胜" : (ccOppEffective() ? "Cold Clear 胜" : "基准 胜");
+    if(t) t.textContent = (playerWon ? leftLabel() : rightLabel()) + " 胜";
     endMatch(playerWon);
   };
 
@@ -939,20 +981,28 @@
       card.className = "card lab-side-card";
       card.id = "labCard";
       card.innerHTML =
-        '<h3>DeepSeek-Quad · 设置</h3>' +
+        '<h3>左侧 AI-A · 设置</h3>' +
+        '<div class="lab-step lab-imp-row"><label>左侧 AI-A <select id="labBotSelA"><option value="quad">DeepSeek-Quad</option><option value="classic">经典规划器（基准）</option><option value="h2">Hydrogen-TSpin</option><option value="zero">DeepSeek-Zero</option></select></label></div>' +
         '<table class="lab-tbl">' +
-          '<tr><th></th><th>DeepSeek-Quad</th><th>基准</th></tr>' +
+          '<tr><th></th><th id="labColHdrA">DeepSeek-Quad</th><th id="labColHdrB">经典规划器</th></tr>' +
           '<tr><td>攻/块</td><td id="labAEff">0.00</td><td id="labBEff">0.00</td></tr>' +
           '<tr><td>落块</td><td id="labAPcs">0</td><td id="labBPcs">0</td></tr>' +
         '</table>' +
-        '<div class="lab-step lab-note">DeepSeek-Quad（一井四消，src/shared/deepseek-quad.js）；勾选「单人」改用经典 6-3 堆叠。</div>' +
+        '<div class="lab-step lab-note" id="labNoteA">DeepSeek-Quad（一井四消）；右侧可单独选择对手 BOT。</div>' +
+        '<div class="lab-step lab-viz-row">' +
+          '<span class="lab-viz-title">场上可视化</span>' +
+          '<label title="用方块同色实线框出 BOT 计划里接下来 1~3 块的落点（第一块 75% 不透明度，后面的块更淡）"><input type="checkbox" id="labVizLanding"> 落点</label>' +
+          '<label title="高亮两侧 BOT 各自的建井列"><input type="checkbox" id="labVizWell"> 井列</label>' +
+          '<label title="用黄框标出最高洞 / 挖掘目标洞"><input type="checkbox" id="labVizHole"> 最高洞</label>' +
+          '<label title="场地左上角的提示文字：目标 / 井列 / 洞坐标 / 落点提示"><input type="checkbox" id="labVizLabel"> 提示文字</label>' +
+        '</div>' +
         '<div class="lab-step lab-imp-row">' +
           '<label><input type="checkbox" id="labAsync" checked> 异步规划</label>' +
           '<span id="labAsyncState">—</span>' +
         '</div>' +
         '<details class="lab-adv"><summary>导入 / 导出 DeepSeek-Quad</summary>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label class="lab-imp"><input type="file" id="labBotFileA" accept=".js,text/javascript">导入 DeepSeek-Quad</label>' +
+            '<label class="lab-imp"><input type="file" id="labBotFileA" accept=".js,text/javascript">导入左侧 BOT</label>' +
             '<span id="labBotNameA">DeepSeek-Quad</span>' +
             '<button type="button" id="labBotResetA">还原</button>' +
             '<button type="button" id="labBotExpA">导出</button>' +
@@ -1001,12 +1051,12 @@
       cardB.innerHTML =
         '<h3>对手 · 设置</h3>' +
         '<div class="lab-step">' +
-          '<label>对手 AI <select id="labOppSel"><option value="base">DeepSeek-Quad</option><option value="h2">Hydrogen-TSpin</option><option value="zero">DeepSeek-Zero</option><option value="cc">Cold Clear</option></select></label>' +
+          '<label>右侧 AI-B <select id="labOppSel"><option value="classic">经典规划器（基准）</option><option value="quad">DeepSeek-Quad</option><option value="h2">Hydrogen-TSpin</option><option value="zero">DeepSeek-Zero</option><option value="cc">Cold Clear</option></select></label>' +
         '</div>' +
         '<div class="lab-step"><span id="labCcState">—</span></div>' +
         '<details class="lab-adv"><summary>导入 / 导出 基准</summary>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label class="lab-imp"><input type="file" id="labBotFile" accept=".js,text/javascript">导入 基准</label>' +
+            '<label class="lab-imp"><input type="file" id="labBotFile" accept=".js,text/javascript">导入右侧 BOT</label>' +
             '<span id="labBotName">基准</span>' +
             '<button type="button" id="labBotReset">还原</button>' +
             '<button type="button" id="labBotExp">导出</button>' +
@@ -1060,6 +1110,11 @@
         "#labCcNote a{color:inherit;text-decoration:underline}" +
         ".lab-step{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:11px;color:var(--dim);flex-wrap:wrap}" +
         ".lab-step label{display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;white-space:normal;line-height:1.35}" +
+        /* 场上可视化开关：标题占一行，四个开关按 2×2 排列（左栏很窄，横排会换行成三行） */
+        ".lab-viz-row{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;margin-top:8px;align-items:center}" +
+        ".lab-viz-title{grid-column:1 / -1;font-size:11px;color:var(--dim);opacity:.9;white-space:nowrap}" +
+        ".lab-viz-row label{white-space:nowrap}" +
+        ".lab-viz-row input[type=checkbox]{width:13px;height:13px;margin:0;accent-color:var(--accent);cursor:pointer}" +
         ".lab-step button{font:inherit;font-size:11px;padding:3px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--ink);cursor:pointer;white-space:nowrap}" +
         ".lab-step button:active{background:rgba(255,255,255,.14)}" +
         ".lab-imp{cursor:pointer;padding:3px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--ink)}" +
@@ -1088,7 +1143,10 @@
       if(atkCard && atkFold && atkCard.parentNode !== atkFold) atkFold.appendChild(atkCard);
     }catch(e){}
     initStepUi();
+    initLeftBotUi();
+    initVizUi();
     initOppUi();
+    updateBotLabels();
     paint();
   }
   /* ---------- 单步模式：勾上后两边都停住，每点一次「放一块」各走一块（方便截图） ----------
@@ -1101,6 +1159,10 @@
   /* BOT 纠错训练：BOT 每放一块 → 记录/撤销 → 用户手动指定落点。 */
   var corrMode = false, corrManual = false, corrSnap = null, corrPieces = 0;
   var corrBefore = null, corrBotAfter = null, corrPlan = [], corrEntry = null, corrLog = [];
+  /* 纠错模式下点「放一块」时若正处在「上一块已锁定、下一块还没生成」的空档，
+     快照会记下 cur=null + spawnWait=null，撤销后棋盘再也 fall 不出下一块（卡死）。
+     所以先挂起，等 cur 就绪的那一拍再真正 arm。 */
+  var corrArmPending = false;
   /* ---------- 做题模式：真实引擎载入随机题；落子前不显示 BOT/CC ---------- */
   var quizMode = false, quizIdx = 0, quizQ = null, quizPhase = "idle";
   var quizLastCur = null, quizLock = null, quizUserCells = null, quizResult = null, quizUid = 100000, quizCellUid = 500000;
@@ -1186,6 +1248,119 @@
   /* 导入的 BOT（null = 用内置）。文件里用 MatchBot.install({ name, next }) 注册 */
   var importedBot = null;
   var importedBotA = null;
+  /* 左右两侧可分别选择的 BOT（用户 2026-12-09）：
+     左：quad=DeepSeek-Quad / classic=经典规划器（基准）/ h2=Hydrogen-TSpin / zero=DeepSeek-Zero；
+     右：classic / quad / h2 / zero / cc（Cold Clear 仅右侧，wasm 单实例）。
+     导入的 BOT 优先级最高（两侧各自独立）。 */
+  var leftBotKind = "quad";
+  var quadOppEnabled = false;
+  var leftBotGen = 0;
+  function leftEffectiveKind(){
+    if(labSolo && !window.__garbageTrain && leftBotKind === "quad") return "classic";
+    return leftBotKind;
+  }
+  function leftLabel(){
+    if(importedBotA) return importedBotA.name || "导入 BOT";
+    var k = leftEffectiveKind();
+    if(k === "h2") return (typeof aiHydrogenPlan === "function") ? "Hydrogen-TSpin" : "经典规划器";
+    if(k === "zero") return (typeof window.DeepSeekZeroPlan === "function") ? "DeepSeek-Zero" : "经典规划器";
+    if(k === "classic") return "经典规划器";
+    return "DeepSeek-Quad";
+  }
+  function rightLabel(){
+    if(importedBot) return importedBot.name || "导入 BOT";
+    if(zeroOppEnabled) return "DeepSeek-Zero";
+    if(h2OppEnabled) return "Hydrogen-TSpin";
+    if(ccOppEffective()) return "Cold Clear";
+    if(quadOppEnabled) return (typeof aiASimplePlan === "function") ? "DeepSeek-Quad" : "经典规划器";
+    return "经典规划器";
+  }
+  function leftNoteText(){
+    var k = leftEffectiveKind();
+    if(k === "h2") return "Hydrogen-TSpin（src/shared/hydrogen-tspin.js）；右侧可单独选择对手 BOT。";
+    if(k === "zero") return "DeepSeek-Zero（学习版策略网络）；右侧可单独选择对手 BOT。";
+    if(k === "classic") return "经典规划器（6-3 堆叠基准）；右侧可单独选择对手 BOT。";
+    return "DeepSeek-Quad（一井四消）；右侧可单独选择对手 BOT。";
+  }
+  function updateBotLabels(){
+    var ln = leftLabel(), rn = rightLabel();
+    try{
+      var a = el_("labTagA"); if(a) a.textContent = ln;
+      var bt = document.querySelector("#botWrap .bot-tag"); if(bt) bt.textContent = rn;
+      var na = el_("labBotNameA"); if(na && !importedBotA) na.textContent = ln;
+      var nb = el_("labBotName"); if(nb && !importedBot) nb.textContent = rn;
+      var ha = el_("labColHdrA"); if(ha) ha.textContent = ln;
+      var hb = el_("labColHdrB"); if(hb) hb.textContent = rn;
+      var note = el_("labNoteA"); if(note) note.textContent = leftNoteText();
+      var selA = el_("labBotSelA");
+      if(selA){
+        selA.value = (labSolo && !window.__garbageTrain && leftBotKind === "quad") ? "classic" : leftBotKind;
+        selA.disabled = !!importedBotA;
+      }
+      window.__labBots = { A: ln, B: rn, kindA: leftEffectiveKind(), kindB: rightLabel(), importedA: !!importedBotA, importedB: !!importedBot };
+    }catch(e){}
+  }
+  /* 左侧内置 BOT 的一次性整段计划（h2/zero/quad）。返回 null = 交给经典路径 */
+  function leftBuiltinPlan(kind, pst){
+    if(kind === "h2" && typeof aiHydrogenPlan === "function"){
+      try{ return aiHydrogenPlan(pst) || ["hard"]; }catch(e){ return null; }
+    }
+    if(kind === "zero" && typeof window.DeepSeekZeroPlan === "function"){
+      try{ return window.DeepSeekZeroPlan(pst) || ["hard"]; }catch(e){ return null; }
+    }
+    if(kind === "quad" && (!labSolo || window.__garbageTrain) && typeof aiASimplePlan === "function"){
+      try{ return aiASimplePlan(pst) || ["hard"]; }catch(e){ return ["hard"]; }
+    }
+    return null;
+  }
+  /* 单步冻结预览用：同步拿一份当前左侧 BOT 的计划（经典规划器走同步 botPlanActions） */
+  function leftSyncPlan(pst){
+    var k = leftEffectiveKind();
+    var p = leftBuiltinPlan(k, pst);
+    if(p && p.length) return p;
+    if(typeof botPlanActions === "function"){
+      try{ return botPlanActions(pst) || ["hard"]; }catch(e){}
+    }
+    return ["hard"];
+  }
+  /* 设置左侧计划 + 预览 + 记录（正常对局 / 单步冻结共用）。
+     预览统一走 setPreviewA：节流 + 统计（window.__botPreviewStats.applied）和旧路径一致，
+     否则「BOT 落点预览没有生效」这类回归检查会看不到应用次数。 */
+  function applyLeftPlan(kind, pst, p){
+    plan = p || ["hard"];
+    lastPlanCopy = plan.slice();
+    try{
+      window.__lastPlanCopy = lastPlanCopy.slice();
+      window.__lastChoice = { left: kind, plan: plan.slice(0, 6) };
+    }catch(e){}
+    labLogPlan(kind, lastPlanCopy);
+    try{
+      var __pvT0 = (typeof performance !== "undefined" ? performance.now() : Date.now());
+      var __meta = null;
+      if(kind === "quad"){
+        try{ __meta = (typeof aiASimpleMeta === "function") ? aiASimpleMeta(pst) : null; }catch(e){ __meta = null; }
+        if(__meta){ window.__simpleMeta = __meta; wellA = __meta.well; goalA = "well"; }
+      }
+      var __pv = (kind === "quad" && typeof aiASimplePreview === "function")
+        ? aiASimplePreview(pst, 3, plan)
+        : labPreviewSimple((typeof board !== "undefined") ? board : pst.board, pst, plan);
+      if(__meta) __pv = labPreQuadPreview(__pv, board, wellA);
+      previewAStats.computeMs = Math.round(((typeof performance !== "undefined" ? performance.now() : Date.now()) - __pvT0) * 10) / 10;
+      setPreviewA(__pv);
+    }catch(e){ setPreviewA(null); }
+  }
+  function initLeftBotUi(){
+    var sel = el_("labBotSelA");
+    if(!sel) return;
+    sel.value = leftBotKind;
+    sel.onchange = function(){
+      leftBotKind = sel.value || "quad";
+      leftBotGen++;                       /* 让在途的经典 Worker 回调作废 */
+      plan = []; previewA = null; previewAPending = null; pendingA = false; specPlace = null;
+      updateBotLabels();
+    };
+    updateBotLabels();
+  }
   function botImportSource(src, fname){
     var got = null;
     var prevMB = window.MatchBot;
@@ -1248,6 +1423,8 @@
   }
   function stepArm(){
     if(corrMode){
+      /* 出块空档（cur=null）里不拍快照：等下一拍 cur 就绪再 arm，避免撤销后卡死 */
+      if(typeof cur !== "undefined" && !cur){ corrArmPending = true; stepWait = false; plan = []; previewA = null; return; }
       try{
         corrSnap = window.__labCorrectionSnap();
         corrPieces = pieces;
@@ -1471,7 +1648,7 @@
       stepArm();
     };
     if(solo){
-      solo.onchange = function(){ setSolo(solo.checked); };
+      solo.onchange = function(){ setSolo(solo.checked); try{ updateBotLabels(); }catch(e){} };
     }
     /* 垃圾训练：单人 + 固定波次垃圾（不依赖对手/CC） */
     var gtCb = el_("labGarbageTrain");
@@ -1488,6 +1665,7 @@
           setSolo(solo ? !!solo.checked : false);
         }
         try{ start(); }catch(e){}
+        try{ updateBotLabels(); }catch(e){}
       };
     }
     /* BOT 纠错训练：强制 垃圾训练 + 单人 + 单步 */
@@ -1664,6 +1842,7 @@
             var bot = botImportSource(String(fr.result), f.name);
             setBot(bot);
             if(botName) botName.textContent = bot.name;
+            try{ updateBotLabels(); }catch(e){}
           }catch(e){
             if(botName) botName.textContent = "导入失败";
             try{ console.error(e); }catch(_){}
@@ -1677,6 +1856,7 @@
         setBot(null);
         if(botName) botName.textContent = dftName;
         if(fileIn) fileIn.value = "";
+        try{ updateBotLabels(); }catch(e){}
       };
       if(expBtn) expBtn.onclick = function(){
         labDownload(labBotSourceText(kind), kind === "A" ? "DeepSeek-Quad-BOT.js" : "基准-BOT.js");
@@ -1723,12 +1903,54 @@
     for(var r=0;r<TOT;r++){ if(bd[r][c]) seen = true; else if(seen) return r; }
     return -1;
   }
+  /* 落点轮廓的绘制规格（用户 2026-12-10 最终指定）：
+     和「垃圾行抬升预览」同一套**像素对齐**画法：设备像素整数坐标 + fillRect 整段填充，
+     不做半像素 / 抗锯齿处理；线宽按 2 CSS px 换算后**向下取整**到设备像素
+     （`max(1, floor(2*dpr))`）：125% 下取 2 设备像素（1.6 CSS px，宁可偏细也不取整变粗），
+     100% / 150% / 200% 仍正好是 2 CSS px；
+     颜色跟随方块类型（COLOR[type]），不透明度 75%，第 2/3 块更淡以区分先后。
+     坐标直接使用主场地同一套设备像素网格（cellDev / FIELD_TOP_ROW），
+     所以和棋盘逐像素对齐，缩放 / dpr 变化也不需要重算比例。 */
+  var VIZ_LAND_FALLBACK = "rgb(168,174,188)";   // 只有颜色表里查不到该块型时才用
+  var VIZ_LAND_ALPHA = [0.75, 0.45, 0.26];
+  /* 实线：一条 fillRect 画完整段（整数设备像素），不做虚线 / 半像素分段 */
+  function vizLineH(ctx, xa, xb, y, lw){
+    xa = Math.round(xa); xb = Math.round(xb); y = Math.round(y);
+    if(xb > xa) ctx.fillRect(xa, y, xb - xa, lw);
+  }
+  function vizLineV(ctx, x, ya, yb, lw){
+    x = Math.round(x); ya = Math.round(ya); yb = Math.round(yb);
+    if(yb > ya) ctx.fillRect(x, ya, lw, yb - ya);
+  }
+  /* 可视化开关的界面：勾选状态来自 vizOn（localStorage），改动立即重绘并保存 */
+  function initVizUi(){
+    var sws = [
+      ["labVizLanding", "landing"], ["labVizWell", "well"],
+      ["labVizHole", "hole"], ["labVizLabel", "label"]
+    ];
+    for(var i=0;i<sws.length;i++){
+      var cb = el_(sws[i][0]);
+      if(!cb) continue;
+      cb.checked = !!vizOn[sws[i][1]];
+      cb.onchange = (function(key, box){
+        return function(){
+          vizOn[key] = !!box.checked;
+          saveViz();
+          try{ paint(); }catch(e){}
+        };
+      })(sws[i][1], cb);
+    }
+  }
   function updateViz(id, bd, well, goal, preview){
     var wrapId = id === "vizA" ? "boardWrap" : "botWrap";
     var wrap = el_(wrapId); if(!wrap) return;
     var canvas = el_(id === "vizA" ? "board" : "botBoard"); if(!canvas) return;
     var v = ensureViz(wrapId, id);
     if(!v) return;
+    /* 全部关掉时整层隐藏（连透明 canvas 也不占绘制 / 事件） */
+    var anyViz = vizOn.landing || vizOn.well || vizOn.hole || vizOn.label;
+    v.style.display = anyViz ? "block" : "none";
+    if(!anyViz) return;
     var band = v.querySelector(".viz-well"), hole = v.querySelector(".viz-hole"), label = v.querySelector(".viz-label");
     if(!band) return;
     /* 对齐：画布内容区（去掉 1px 边框）才是棋盘像素的起点；
@@ -1741,12 +1963,11 @@
     var ch = (canvas.clientHeight || cr.height) / VIS_ROWS;
     if(!(cw > 0) || !(ch > 0)) return;
     var ox = cr.left - wr.left + bx, oy = cr.top - wr.top + by;
-    v.style.display = "block";
     v.style.inset = "0";
     var colors = { well: "rgba(80,150,255,.26)", dig: "rgba(255,120,80,.26)", stack: "rgba(200,200,200,.16)" };
     var names = { well: "建井", dig: "挖掘", stack: "进攻/整理" };
     var hs = botHoleState(bd);
-    if(well >= 0 && well < COLS){
+    if(vizOn.well && well >= 0 && well < COLS){
       band.style.display = "block";
       band.style.left = (ox + well * cw) + "px";
       band.style.width = cw + "px";
@@ -1760,7 +1981,7 @@
     var hr = -1, hc = -1;
     if(hs.holes > 0){ hr = hs.topRow; hc = hs.topCol; }
     else if(well >= 0){ hr = topHoleRow(bd, well); hc = well; }
-    if(hr >= 0 && hr >= BUF){
+    if(vizOn.hole && hr >= 0 && hr >= BUF){
       hole.style.display = "block";
       hole.style.left = (ox + hc * cw) + "px";
       hole.style.top = (oy + (hr - BUF + 0.5) * ch) + "px";
@@ -1769,49 +1990,59 @@
     } else {
       hole.style.display = "none";
     }
-    /* 接下来几块的落点预览：只画方块的外侧框线（同块相邻的边不画），
-       第 1 块最实、后面的块逐渐变淡，方便区分先后。 */
+    /* 接下来几块的落点预览：只画方块的外侧框线（同块相邻的边不画）。
+       样式 = 垃圾行抬升预览同款像素级画法，但改成实线、颜色跟随方块类型；
+       2 CSS px / 75%，第 1 块最实、后面的块渐淡。 */
+    var list = preview || [];
     var pre = v.querySelector(".viz-pre");
     if(pre){
-      var pw = Math.max(1, Math.round(cw * COLS)), ph = Math.max(1, Math.round(ch * VIS_ROWS));
-      var dpr2 = Math.min(3, window.devicePixelRatio || 1);
-      var needW = Math.round(pw * dpr2), needH = Math.round(ph * dpr2);
-      if(pre.width !== needW || pre.height !== needH){ pre.width = needW; pre.height = needH; }
-      pre.style.left = ox + "px";
-      pre.style.top = oy + "px";
-      pre.style.width = pw + "px";
-      pre.style.height = ph + "px";
-      var pctx = pre.getContext("2d");
-      pctx.setTransform(dpr2, 0, 0, dpr2, 0, 0);
-      pctx.clearRect(0, 0, pw, ph);
-      var list = preview || [];
-      for(var pi = 0; pi < list.length; pi++){
-        var pl = list[pi];
-        if(!pl || !pl.type) continue;
-        var cs;
-        try{ cs = occupied(pl.type, pl.rot, pl.x, pl.y); }catch(e){ continue; }
-        var inSet = {};
-        for(var ci = 0; ci < cs.length; ci++) inSet[cs[ci][0] + "," + cs[ci][1]] = 1;
-        pctx.strokeStyle = (typeof COLOR !== "undefined" && COLOR[pl.type]) ? COLOR[pl.type] : "#ffffff";
-        pctx.globalAlpha = pi === 0 ? 0.95 : (pi === 1 ? 0.55 : 0.32);
-        pctx.lineWidth = 3;
-        pctx.lineCap = "round";
-        /* 第 1 块是「这一手真正的计划」→ 实线；后面的块是重算出来的预测 → 虚线，避免混淆 */
-        if(pi === 0) pctx.setLineDash([]);
-        else pctx.setLineDash([5, 4]);
-        for(var cj = 0; cj < cs.length; cj++){
-          var cc = cs[cj][0], rr = cs[cj][1];
-          if(rr < BUF || rr >= TOT) continue;
-          var x0 = cc * cw, y0 = (rr - BUF + 0.5) * ch, x1 = x0 + cw, y1 = y0 + ch;
-          if(!inSet[cc + "," + (rr - 1)]){ pctx.beginPath(); pctx.moveTo(x0, y0); pctx.lineTo(x1, y0); pctx.stroke(); }
-          if(!inSet[cc + "," + (rr + 1)]){ pctx.beginPath(); pctx.moveTo(x0, y1); pctx.lineTo(x1, y1); pctx.stroke(); }
-          if(!inSet[(cc - 1) + "," + rr]){ pctx.beginPath(); pctx.moveTo(x0, y0); pctx.lineTo(x0, y1); pctx.stroke(); }
-          if(!inSet[(cc + 1) + "," + rr]){ pctx.beginPath(); pctx.moveTo(x1, y0); pctx.lineTo(x1, y1); pctx.stroke(); }
+      if(!vizOn.landing){
+        pre.style.display = "none";
+        /* 隐藏时把旧像素清掉，重新打开不会闪一帧旧框 */
+        if(pre.width || pre.height){
+          var pclear = pre.getContext("2d");
+          pclear.setTransform(1, 0, 0, 1, 0, 0);
+          pclear.clearRect(0, 0, pre.width, pre.height);
         }
+      } else {
+        var boardW = canvas.width || Math.round(cw * COLS * (dpr || 1));
+        var boardH = canvas.height || Math.round(ch * VIS_ROWS * (dpr || 1));
+        if(pre.width !== boardW || pre.height !== boardH){ pre.width = boardW; pre.height = boardH; }
+        pre.style.display = "block";
+        pre.style.left = ox + "px";
+        pre.style.top = oy + "px";
+        pre.style.width = cr.width + "px";
+        pre.style.height = cr.height + "px";
+        var pctx = pre.getContext("2d");
+        pctx.setTransform(1, 0, 0, 1, 0, 0);       // 直接按设备像素画 = 与主场地同一网格
+        pctx.clearRect(0, 0, pre.width, pre.height);
+        var dev = cellDev || (boardW / COLS);
+        var ftr = (typeof FIELD_TOP_ROW === "number") ? FIELD_TOP_ROW : (BUF - 0.5);
+        var lw = Math.max(1, Math.floor(2 * dpr));      // 向下取整：125% 下 2 设备像素，不取整变粗
+        var firstVisible = Math.ceil(ftr);
+        for(var pi = 0; pi < list.length; pi++){
+          var pl = list[pi];
+          if(!pl || !pl.type) continue;
+          var cs;
+          try{ cs = occupied(pl.type, pl.rot, pl.x, pl.y); }catch(e){ continue; }
+          var inSet = {};
+          for(var ci = 0; ci < cs.length; ci++) inSet[cs[ci][0] + "," + cs[ci][1]] = 1;
+          pctx.globalAlpha = (VIZ_LAND_ALPHA[pi] != null) ? VIZ_LAND_ALPHA[pi] : VIZ_LAND_ALPHA[2];
+          pctx.fillStyle = (typeof COLOR !== "undefined" && COLOR[pl.type]) ? COLOR[pl.type] : VIZ_LAND_FALLBACK;
+          for(var cj = 0; cj < cs.length; cj++){
+            var cc = cs[cj][0], rr = cs[cj][1];
+            if(rr < firstVisible || rr >= TOT) continue;
+            var x0 = cc * dev, y0 = (rr - ftr) * dev, x1 = x0 + dev, y1 = y0 + dev;
+            if(!inSet[cc + "," + (rr - 1)]) vizLineH(pctx, x0, x1, y0 - (lw >> 1), lw);
+            if(!inSet[cc + "," + (rr + 1)]) vizLineH(pctx, x0, x1, y1 - (lw >> 1), lw);
+            if(!inSet[(cc - 1) + "," + rr]) vizLineV(pctx, x0 - (lw >> 1), y0, y1, lw);
+            if(!inSet[(cc + 1) + "," + rr]) vizLineV(pctx, x1 - (lw >> 1), y0, y1, lw);
+          }
+        }
+        pctx.globalAlpha = 1;
       }
-      pctx.globalAlpha = 1;
-      pctx.setLineDash([]);
     }
+    if(!vizOn.label){ label.style.display = "none"; return; }
     var txt = (names[goal] || goal);
     if(well >= 0) txt += " · 井列 " + well;
     else txt += " · 无井列";
@@ -1821,7 +2052,7 @@
       if(sm.totalRegions >= 2) txt += " ⚠>1";
     }
     if(hr >= 0) txt += (goal === "dig" ? " · 目标洞 " : " · 预判洞 ") + hc + "," + hr;
-    if(list.length > 1) txt += " · 虚线为预测";
+    if(vizOn.landing && list.length > 1) txt += " · 实线为落点";
     label.textContent = txt;
     label.style.display = "block";
     label.style.left = (ox + 4) + "px";
@@ -1865,6 +2096,9 @@
     buildUi();
     if(typeof pickMode === "function"){
       tune.mode = "versus";                       // 不写 localStorage，避免改到玩家页的设置
+      /* 实验室固定「领先 2 块」回合制：玩家页的 pps / alt 预设不带到实验室（同样不写 localStorage）。
+         右场地的 gravityOn 在 reset() 里按 preset 计算，这里改完 preset 后下面的 start() 才 reset。 */
+      tune.versusPreset = "lead";
       if(typeof refreshModeButtons === "function") refreshModeButtons();
     }
     start();
@@ -1906,8 +2140,8 @@
     occupied: function(type, rot, x, y){ return occupied(type, rot, x, y); },
     TOT: TOT, COLS: COLS, BUF: BUF
   };
-  /* 实验室：两侧 BOT 的动作节拍都改成 15ms（玩家页仍是 30ms，不动那里） */
-  try{ if(typeof VS_BOT_TICK_MS !== "undefined") VS_BOT_TICK_MS = 15; }catch(e){}
+  /* 实验室：两侧 BOT 的动作节拍与玩家页一致 = 30ms/动作（用户要求；以前实验室是 15ms） */
+  try{ if(typeof VS_BOT_TICK_MS !== "undefined") VS_BOT_TICK_MS = 30; }catch(e){}
   /* 实验室：键盘不再接管左侧棋子（两侧都是 AI） */
   try{ window.__labInputOff = true; }catch(e){}
   /* 单人练四消：开场前两块含 S/Z/O 就重抽序列 */

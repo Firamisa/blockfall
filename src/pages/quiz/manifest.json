@@ -13,6 +13,7 @@
     "../../shared/deepseek-quad.js",
     "seed-gen.js",
     "../../shared/quiz/quiz-data.js",
-    "script-quiz.js"
+    "script-quiz.js",
+    "../../shared/menu.js"
   ]
 }

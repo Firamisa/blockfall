@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    挖掘挑战（Dig Challenge）页面脚本
    ------------------------------------------------------------
    题目：由 seed 确定性生成（puzzle.js）：固定地形（底部 4~6 行垃圾 + 少量悬垂块）+ 固定 50 块序列。
@@ -974,7 +974,7 @@
     try{
       s = digBotSolveFairSync(p, fast
         ? { beam: 120, maxExpands: 2500, timeLimit: 1500 }
-        : { beam: 400, maxExpands: 20000, timeLimit: 9000 });
+        : { beam: 400, maxExpands: 20000, timeLimit: (opts && opts.timeLimit) || 9000 });
     }catch(e){ s = null; }
     if(s && s.solved && s.used > 0){
       var lines = 0;
@@ -2432,7 +2432,12 @@
     runBotSync: digBotAttemptSync,
     runSolveSync: digBotSolveSync,
     runFairSync: digBotSolveFairSync,
-    runBestSync: digBotBestAttemptSync,
+    /* 测试/确定性回归：给足时间，只受 maxExpands 约束（避免机器忙时被墙钟截断成不同答案） */
+    runBestSync: function(p, o){
+      var opt = {}; for(var k in (o || {})) opt[k] = o[k];
+      if(opt.timeLimit == null) opt.timeLimit = 120000;
+      return digBotBestAttemptSync(p, opt);
+    },
     theorySync: digTheoryComputeSync,
     runBotAsync: digRunBotAsync,
     liveStart: digBotLiveStart,

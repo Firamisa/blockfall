@@ -55,6 +55,22 @@ function readPage(name) {
   const botFlags = botFlagList(botPlanner);
   /* 引擎：两页共用 src/shared/engine.js（含 BOT 标记）；页面自己的脚本接在它后面 */
   let scripts = manifest.scripts.map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
+  const scriptNames = manifest.scripts.slice();
+  /* 混战 Worker 用的内置 BOT 源码（manifest.workerSources = { id: 文件 }）：
+     生成一块脚本 `window.__BOT_WORKER_SRC = {...}`。file:// 下不能 new Worker(file://…)、
+     也不能 importScripts 本地文件，所以源码必须像 BOT-BEGIN 段那样随页面走。 */
+  const generated = [];
+  let workerSrcScript = null;
+  if (manifest.workerSources) {
+    const srcs = {};
+    for (const [id, rel] of Object.entries(manifest.workerSources)) {
+      srcs[id] = fs.readFileSync(path.join(dir, rel), "utf8");
+    }
+    workerSrcScript =
+      "/* 自动生成（tools/build.mjs）：内置 BOT 源码，给混战 Web Worker 用，勿手改 */\n" +
+      "window.__BOT_WORKER_SRC = " + JSON.stringify(srcs) + ";\n";
+    scriptNames.push("_dev/bot-worker-src.js");
+  }
   if (manifest.engine) {
     let engineCode = fs.readFileSync(path.resolve(dir, manifest.engine), "utf8");
     /* 引擎里的 BOT_FLAG_NAMES 占位：用当前规划器的全部开关名替换
@@ -70,7 +86,12 @@ function readPage(name) {
     }
     scripts = [engineCode, ...scripts];
   }
-  return { dir, tpl, css: sharedCss + pageCss, scripts, scriptNames: manifest.scripts };
+  /* 生成的脚本必须放在**所有**（含 engine）脚本之后：下标 = 最终 scripts 的最后一个 */
+  if (workerSrcScript !== null) {
+    scripts.push(workerSrcScript);
+    generated.push(scripts.length - 1);
+  }
+  return { dir, tpl, css: sharedCss + pageCss, scripts, scriptNames, generated };
 }
 
 /* 把第 1 块脚本按机器人区域切成三段 */
@@ -138,7 +159,13 @@ function buildDev(page, data) {
     scriptHtml += `<script src="${rel(path.join(data.dir, "script-1.js"))}"></script>`;
   }
   for (let i = 1; i < data.scripts.length; i++) {
-    const p = path.join(data.dir, data.scriptNames[i - 1]);
+    let p;
+    if (data.generated.includes(i)) {
+      p = path.join(devDir, "bot-worker-src.js");
+      fs.writeFileSync(p, data.scripts[i], "utf8");
+    } else {
+      p = path.join(data.dir, data.scriptNames[i - 1]);
+    }
     scriptHtml += `\n<script src="${rel(p)}"></script>`;
   }
 

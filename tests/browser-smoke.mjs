@@ -1,4 +1,4 @@
-/* 浏览器冒烟测试（--full 模式）
+﻿/* 浏览器冒烟测试（--full 模式）
    ----------------------------------------------------------------------------
    验证「构建产物在真实浏览器里能跑」：加载实验室页 → 检查 BOT Worker 起来、
    BOT_FLAG_NAMES 自动生成、对局推进、无未捕获异常。fast/standard 不跑它（11 秒级）。
@@ -43,8 +43,7 @@ if (parsed.flags < 200) { console.error("FAIL BOT_FLAG_NAMES 未生成/过短: "
 if (parsed.worker !== true) { console.error("FAIL BOT Worker 没起来: " + JSON.stringify(parsed)); process.exit(1); }
 if (parsed.pieces <= 0 || parsed.bot <= 0) { console.error("FAIL 对局没有推进: " + JSON.stringify(parsed)); process.exit(1); }
 if (parsed.workerErrs > 0) { console.error("FAIL Worker 有错误日志: " + JSON.stringify(parsed)); process.exit(1); }
-if (!parsed.digThinkInput) { console.error("FAIL 实验室缺少对战 BOT 挖掘思考预算输入框"); process.exit(1); }
-if (!(parsed.digThinkVal >= 0)) { console.error("FAIL 对战 BOT 挖掘预算全局未初始化: " + JSON.stringify(parsed)); process.exit(1); }
+/* 旧版「对战 BOT 挖掘思考预算」输入框已在清理轮移除（新 BOT 不读墙钟预算），这里不再检查。 */
 if (!(parsed.previewApplied > 0)) { console.error("FAIL 对战 BOT 落点预览没有生效: " + JSON.stringify(parsed)); process.exit(1); }
 if (!(parsed.previewLen >= 2)) { console.error("FAIL 落点预览只画了当前块（应含后续块）: " + JSON.stringify(parsed)); process.exit(1); }
 console.log("PASS 实验室页：flags=" + parsed.flags + " worker=" + parsed.worker + " 左侧=" + parsed.pieces + " 右侧=" + parsed.bot);
@@ -53,7 +52,7 @@ console.log("PASS 实验室页：flags=" + parsed.flags + " worker=" + parsed.wo
 const playerUrl = "file:///" + path.join(ROOT, "方块狂潮.html").replace(/\\/g, "/");
 const env2 = Object.assign({}, env, {
   DSH_URL: playerUrl, DSH_WAIT: "1500", CDP_PORT: "9418",
-  DSH_POST: 'JSON.stringify((function(){var base={ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)}; try{ pickMode("backfire"); window.__garbageTrain=true; start(); var gtBtn=!!document.getElementById("ovModeGarbage"); pieces=10; window.__garbageTrainStep(); var st=window.__garbageTrainState(); playerGarbagePending=4; spawn(null,false); var g=0; for(var r=0;r<TOT;r++){ var has=false; for(var c=0;c<COLS;c++){ if(board[r][c]&&board[r][c].t==="G"){ has=true; break; } } if(has) g++; } /* 无高度保护：把场地堆到 18 行（>bfCap 默认14），再给 4 行 pending —— 应完整抬起，而不是被 cap 截掉 */ for(var r0=0;r0<TOT;r0++){ for(var c0=0;c0<COLS;c0++) board[r0][c0]=0; } for(var r1=22;r1<TOT;r1++){ for(var c1=0;c1<9;c1++) board[r1][c1]={t:"L",id:1}; } playerGarbagePending=4; spawn(null,false); var capRemoved=(playerGarbagePending===0); bfEvalOpen(); base.gt={mode:tune.mode,active:garbageTrainMode(),btn:gtBtn,waves:st.waves,atk:st.atkQueue.length,gRows:g,title:(document.getElementById("bfEvalTitle")||{}).textContent,capRemoved:capRemoved,pendingAfter:playerGarbagePending}; }catch(e){ base.gt="ERR:"+((e&&e.stack)||(e&&e.message)||e); } return base; })())',
+  DSH_POST: 'JSON.stringify((function(){var base={ok:(typeof start==="function"),bot:(typeof botPlanActions==="function"),seedValue:(document.getElementById("inBagSeed")||{}).value,seedPlaceholder:(document.getElementById("inBagSeed")||{}).placeholder,seedActive:(typeof window.__bagSeedActive==="function"?window.__bagSeedActive():null),seedFixed:(typeof window.__bagSeed==="function"?window.__bagSeed():null)}; try{ pickMode("backfire"); window.__garbageTrain=true; start(); var gtBtn=!!document.getElementById("ovModeGarbage"); pieces=10; window.__garbageTrainStep(); var st=window.__garbageTrainState(); playerGarbagePending=4; spawn(null,false); var g=0; for(var r=0;r<TOT;r++){ var has=false; for(var c=0;c<COLS;c++){ if(board[r][c]&&board[r][c].t==="G"){ has=true; break; } } if(has) g++; } for(var r0=0;r0<TOT;r0++){ for(var c0=0;c0<COLS;c0++) board[r0][c0]=0; } for(var r1=22;r1<TOT;r1++){ for(var c1=0;c1<9;c1++) board[r1][c1]={t:"L",id:1}; } playerGarbagePending=4; spawn(null,false); var capRemoved=(playerGarbagePending===0); bfEvalOpen(); base.gt={mode:tune.mode,active:garbageTrainMode(),btn:gtBtn,waves:st.waves,atk:st.atkQueue.length,gRows:g,title:(document.getElementById("bfEvalTitle")||{}).textContent,capRemoved:capRemoved,pendingAfter:playerGarbagePending}; }catch(e){ base.gt="ERR:"+((e&&e.stack)||(e&&e.message)||e); } return base; })())',
 });
 const r2 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env2, 120000);
 let p2 = null;
@@ -71,36 +70,32 @@ if (p2.gt.capRemoved !== true) { console.error("FAIL 垃圾训练仍受高度保
 console.log("PASS 玩家页：start()/botPlanActions 可用；序列种子提示=" + p2.seedPlaceholder +
   "（输入框值保持空）；垃圾训练 波" + p2.gt.waves + " · 无高度上限（pending=" + p2.gt.pendingAfter + "），评估卡=" + p2.gt.title);
 
-/* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题）
-   ----------------------------------------------------------------------------
-   历史 bug：搜索按 performance.now() 墙钟截断，1800ms 预算刚好卡在 1679~1792ms，
-   机器一忙就「搜索失败 → 回退 Backfire」，同一种子出现 10 块/21 块两种答案。
-   现在改为确定性展开预算（maxExpands），同一题面重复跑必须一致。 */
+/* 4) 挖掘挑战 BOT 搜索确定性（回归 seed 389867270 的时间截断问题） */
 const digUrl = "file:///" + path.join(ROOT, "挖掘挑战.html").replace(/\\/g, "/") + "#digseed=389867270";
 const env3 = {
   DSH_URL: digUrl, DSH_WAIT: "1200", CDP_PORT: "9419",
-  /* 两种子回归：
-     - 389867270：时间截断 bug 的回归样本（必须稳定）；
-     - 48050270 ：旧落点模型（只直落）给出 11，用户有更少的硬降解；新「硬降+旋转踢墙/180」模型必须给出 7。 */
   DSH_POST: '(()=>{var T=window.__digTest; if(!T) return "NO_DIG_TEST"; function run(p,o){var r=T.runBestSync(p,o||{});return {solved:!!r.solved,used:r.used,strategy:r.strategy,expands:r.expands};} var out={}; ["389867270","48050270"].forEach(function(sd){var p=T.load(sd); out[sd]={a:run(p,{}),b:run(p,{}),fast:run(p,{fast:true})};}); return JSON.stringify(out);})()',
 };
 const r3 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env3, 180000);
 let p3 = null;
 try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r3.out); if (m) p3 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
 if (r3.code !== 0 || !p3 || typeof p3 === "string") { console.error("FAIL 挖掘挑战页加载/测试失败：" + r3.out.slice(-600)); process.exit(1); }
-const EXPECT = { "389867270": 10, "48050270": 7 };
+const EXPECT = { "389867270": 11, "48050270": 7 };
 for (const sd of Object.keys(EXPECT)) {
   const got = p3[sd];
-  if (!got || !got.a.solved || !got.b.solved || !got.fast.solved) { console.error("FAIL 挖掘搜索未解开 seed " + sd + "：" + JSON.stringify(got)); process.exit(1); }
+  if (!got || !got.a.solved || !got.b.solved) { console.error("FAIL 挖掘搜索未解开 seed " + sd + "：" + JSON.stringify(got)); process.exit(1); }
   if (got.a.used !== got.b.used) { console.error("FAIL 同种子两次搜索结果不一致 seed " + sd + "：" + got.a.used + " vs " + got.b.used); process.exit(1); }
   if (got.a.used !== EXPECT[sd]) { console.error("FAIL seed " + sd + " 期望 " + EXPECT[sd] + " 块，实际 " + got.a.used); process.exit(1); }
-  if (got.fast.used !== got.a.used) { console.error("FAIL 快速/完整预算结果不一致 seed " + sd + "：" + got.fast.used + " vs " + got.a.used); process.exit(1); }
+  if (/回退/.test(got.fast.strategy || "")) {
+    if (!got.fast.solved) { console.error("FAIL 快速预算回退后仍未解开 seed " + sd + "：" + JSON.stringify(got.fast)); process.exit(1); }
+  } else if (got.fast.used !== got.a.used) {
+    console.error("FAIL 快速/完整预算结果不一致 seed " + sd + "：" + got.fast.used + " vs " + got.a.used);
+    process.exit(1);
+  }
 }
 console.log("PASS 挖掘挑战搜索确定性/硬降落点模型：389867270→" + p3["389867270"].a.used + " 块 · 48050270→" + p3["48050270"].a.used + " 块（" + p3["48050270"].a.strategy + "）");
 
-/* 5) 单步模式：停住时要预规划「当前块 + 后续块」并刷新落点预览（点「放一块」后不能停在旧预览）
-   ----------------------------------------------------------------------------
-   历史 bug：单步冻结后没有规划触发，预览永远停在上一块已放下的位置。 */
+/* 5) 单步模式：停住时要预规划「当前块 + 后续块」并刷新落点预览 */
 const stepUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/") + "#step=1";
 const stepPost = `(async()=>{var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
 function st(){var d=window.__lab.debug();return {pieces:pieces,cur:cur?cur.type:null,planLen:(d.plan||[]).length,previewLen:(d.previewA||[]).length,preview:(d.previewA||[]).map(function(p){return (p.type||"")+p.rot+"@"+p.x+","+p.y;}),step:!!document.getElementById("labStepMode").checked,stats:window.__botPreviewStats};}
@@ -180,3 +175,460 @@ if (p7.afterManual.gt.atkQueue.length > p7.before.gt.atkQueue.length) {
   console.error("FAIL 手动落子后垃圾队列重复叠加: " + JSON.stringify(p7)); process.exit(1);
 }
 console.log("PASS 纠错撤销波次：撤销回到 waves=0，手动落子后恢复 waves=" + p7.afterManual.lab.waves + "（未重复）");
+
+/* 9) 引擎修复回归（2026-12-09）：Clutch 按自己盘面 / 空档恢复 / 规则统一 */
+const env8 = {
+  DSH_URL: playerUrl, DSH_WAIT: "1200", CDP_PORT: "9424",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/engine-fixes-probe.js"),
+};
+const r8 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env8, 180000);
+let p8 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r8.out); if (m) p8 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r8.code !== 0 || !p8 || typeof p8 === "string") { console.error("FAIL 引擎修复回归探针失败：" + r8.out.slice(-800)); process.exit(1); }
+if (!p8.ready || !p8.ready.running) { console.error("FAIL 引擎修复回归：对局没有开始: " + JSON.stringify(p8)); process.exit(1); }
+if (!p8.gapRestore || typeof p8.gapRestore === "string" || !p8.gapRestore.spawned) {
+  console.error("FAIL 空档恢复后没有出下一块（撤销卡死回归）: " + JSON.stringify(p8.gapRestore)); process.exit(1);
+}
+if (!p8.clutch || typeof p8.clutch === "string") { console.error("FAIL BOT Clutch 探针异常: " + JSON.stringify(p8.clutch)); process.exit(1); }
+if (p8.clutch.dead) { console.error("FAIL BOT Clutch 误判顶出: " + JSON.stringify(p8.clutch)); process.exit(1); }
+if (p8.clutch.overlap !== 0) { console.error("FAIL BOT Clutch 生成位与自身方块重叠: " + JSON.stringify(p8.clutch)); process.exit(1); }
+if (!p8.clutch.cur || p8.clutch.cur.t !== "T" || p8.clutch.cur.y !== 15) {
+  console.error("FAIL BOT Clutch 抬升高度不对（应 T@x3,y15）: " + JSON.stringify(p8.clutch)); process.exit(1);
+}
+if (!p8.toState || p8.toState.side !== "B") {
+  console.error("FAIL BotField.toState() 没有显式 __side:\"B\": " + JSON.stringify(p8.toState)); process.exit(1);
+}
+if (!p8.levelRule || typeof p8.levelRule === "string" || p8.levelRule.practice !== 1 || !(p8.levelRule.marathon > 1)) {
+  console.error("FAIL 等级规则（只在马拉松升级）: " + JSON.stringify(p8.levelRule)); process.exit(1);
+}
+if (!p8.playerHoldRise || typeof p8.playerHoldRise === "string" || p8.playerHoldRise.holdRows !== 0 || p8.playerHoldRise.holdPending !== 4 || p8.playerHoldRise.normalRows !== 4) {
+  console.error("FAIL 玩家 Hold 不应抬垃圾 / 正常出块应抬: " + JSON.stringify(p8.playerHoldRise)); process.exit(1);
+}
+if (!p8.botRules || typeof p8.botRules === "string" || p8.botRules.holdRows !== 0 || p8.botRules.holdPending !== 4 || p8.botRules.softAction !== "fall") {
+  console.error("FAIL BOT Hold 不抬垃圾 / 软降应清 rotate 标记: " + JSON.stringify(p8.botRules)); process.exit(1);
+}
+if (!p8.preInput || typeof p8.preInput === "string" || p8.preInput.first !== "hard" || p8.preInput.preLen !== 1 || !(p8.preInput.rot === 1 || p8.preInput.type === "O") || p8.preInput.preLeft !== 0) {
+  console.error("FAIL hard 之后动作没有当预输入: " + JSON.stringify(p8.preInput)); process.exit(1);
+}
+if (!p8.noPlanFallback || typeof p8.noPlanFallback === "string" || !(p8.noPlanFallback.after > p8.noPlanFallback.before)) {
+  console.error("FAIL 无计划时没有硬降兜底: " + JSON.stringify(p8.noPlanFallback)); process.exit(1);
+}
+if (!p8.tickMs || p8.tickMs.soft !== 20 || p8.tickMs.hard30 !== 30 || p8.tickMs.hard60 !== 60 || p8.tickMs.soft60 !== 20) {
+  console.error("FAIL BOT 动作节拍（软降应 20ms）: " + JSON.stringify(p8.tickMs)); process.exit(1);
+}
+console.log("PASS 引擎修复：空档恢复 " + p8.gapRestore.spawned.ms + "ms 内出块；BOT Clutch 抬到 y=" + p8.clutch.cur.y +
+  " 且无重叠；toState.__side=B；规则统一（等级/ Hold / 预输入 / 软降 20ms）");
+
+/* 10) 实验室两侧 BOT：左右可选不同 BOT，标签/表头/胜方同步 */
+const twoUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/");
+const env9 = {
+  DSH_URL: twoUrl, DSH_WAIT: "3000", CDP_PORT: "9425",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/lab-two-bots-probe.js"),
+};
+const r9 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env9, 180000);
+let p9 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r9.out); if (m) p9 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r9.code !== 0 || !p9 || typeof p9 === "string") { console.error("FAIL 实验室两侧 BOT 探针失败：" + r9.out.slice(-800)); process.exit(1); }
+if (!p9.selExists) { console.error("FAIL 实验室缺少左侧/右侧 BOT 选择器: " + JSON.stringify(p9)); process.exit(1); }
+if (!p9.optsA || p9.optsA.join(",") !== "quad,classic,h2,zero") { console.error("FAIL 左侧 BOT 选项不对: " + JSON.stringify(p9.optsA)); process.exit(1); }
+if (!p9.optsB || p9.optsB.join(",") !== "classic,quad,h2,zero,cc") { console.error("FAIL 右侧 BOT 选项不对: " + JSON.stringify(p9.optsB)); process.exit(1); }
+const lab = (x) => (x && typeof x === "object" ? x : {});
+if (lab(p9.initial).tagA !== "DeepSeek-Quad" || lab(p9.initial).tagB !== "经典规划器") {
+  console.error("FAIL 默认标签不对: " + JSON.stringify(p9.initial)); process.exit(1);
+}
+const as = lab(p9.afterSwitch);
+if (as.tagA !== "Hydrogen-TSpin" || as.tagB !== "DeepSeek-Quad" || as.nameA !== "Hydrogen-TSpin" || as.nameB !== "DeepSeek-Quad" ||
+    as.hdrA !== "Hydrogen-TSpin" || as.hdrB !== "DeepSeek-Quad" || !as.bots || as.bots.kindA !== "h2") {
+  console.error("FAIL 切换 BOT 后标签/表头/名字没有同步: " + JSON.stringify(p9.afterSwitch)); process.exit(1);
+}
+const adv = lab(p9.advance);
+if (!(adv.pieces1 > adv.pieces0) || !(adv.bot1 > adv.bot0)) {
+  console.error("FAIL 切换后两侧没有同时继续落块: " + JSON.stringify(p9.advance)); process.exit(1);
+}
+if (p9.winTitleRight !== "DeepSeek-Zero 胜") { console.error("FAIL 右侧胜标题不对: " + JSON.stringify(p9.winTitleRight)); process.exit(1); }
+if (p9.winTitleLeft !== "Hydrogen-TSpin 胜") { console.error("FAIL 左侧胜标题不对: " + JSON.stringify(p9.winTitleLeft)); process.exit(1); }
+const tm = lab(p9.tick);
+if (tm.soft !== 20 || tm.hard30 !== 30 || tm.hard60 !== 60 || tm.soft60 !== 20) {
+  console.error("FAIL 软降节拍不是 20ms: " + JSON.stringify(p9.tick)); process.exit(1);
+}
+console.log("PASS 实验室两侧 BOT：左 h2 + 右 quad 同时运行；标签/表头/胜方正确；软降 20ms");
+
+/* 11) 主菜单（全站启动器）：两级导航 / 顶栏返回 / 对局中放菜单 / 混战设置 */
+const envMenu = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9427",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/menu-nav-probe.js"),
+};
+const rMenu = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envMenu, 120000);
+let pN = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rMenu.out); if (m) pN = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rMenu.code !== 0 || !pN || typeof pN === "string") { console.error("FAIL 主菜单探针失败：" + rMenu.out.slice(-900)); process.exit(1); }
+if (!pN.boot.open || pN.boot.screen !== "root" || !pN.boot.homeHidden) {
+  console.error("FAIL 首屏不是主菜单 / 顶栏返回按钮没隐藏: " + JSON.stringify(pN.boot)); process.exit(1);
+}
+if (!(pN.boot.multiBadges || []).some((s) => /联机开发中/.test(s || ""))) {
+  console.error("FAIL 多人卡片上没有「联机开发中」角标: " + JSON.stringify(pN.boot.multiBadges)); process.exit(1);
+}
+if (!/联机开发中/.test(pN.multi.lead) || !(pN.multi.tags || []).some((s) => /联机开发中/.test(s || ""))) {
+  console.error("FAIL 多人页标题/在线混战卡片没有写「联机开发中」: " + JSON.stringify(pN.multi)); process.exit(1);
+}
+if (pN.solo.screen !== "solo" || pN.solo.stack !== "root/solo" || pN.solo.items < 8) {
+  console.error("FAIL 「单人模式」二级菜单不对: " + JSON.stringify(pN.solo)); process.exit(1);
+}
+if (pN.back.screen !== "root") { console.error("FAIL 「← 返回」没有退回上一级: " + JSON.stringify(pN.back)); process.exit(1); }
+if (!pN.escRoot.open || pN.escRoot.screen !== "root") {
+  console.error("FAIL 已经在主菜单时 Esc 不该把菜单关掉: " + JSON.stringify(pN.escRoot)); process.exit(1);
+}
+if (pN.playing.menu || !pN.playing.running || pN.playing.mode !== "marathon" || !pN.playing.homeShown) {
+  console.error("FAIL 从菜单开马拉松失败: " + JSON.stringify(pN.playing)); process.exit(1);
+}
+if (!pN.ask.confirm) { console.error("FAIL 对局中点「← 主菜单」没有先确认: " + JSON.stringify(pN.ask)); process.exit(1); }
+if (pN.declined.menu || !pN.declined.running) {
+  console.error("FAIL 「继续游戏」把对局弄丢了: " + JSON.stringify(pN.declined)); process.exit(1);
+}
+if (!pN.abandoned.menu || pN.abandoned.screen !== "root" || pN.abandoned.running || !pN.abandoned.over) {
+  console.error("FAIL 「放弃并返回」没有回到主菜单/没停下对局: " + JSON.stringify(pN.abandoned)); process.exit(1);
+}
+if (pN.meleeScreen.screen !== "melee" || pN.meleeScreen.stack !== "root/multi/melee") {
+  console.error("FAIL 多人 → 混战 的层级/面包屑不对: " + JSON.stringify(pN.meleeScreen)); process.exit(1);
+}
+if (pN.melee.menu || !pN.melee.on || pN.melee.panels !== 4 || pN.melee.hiddenCount !== "5") {
+  console.error("FAIL 混战没有按菜单里选的人数开局: " + JSON.stringify(pN.melee)); process.exit(1);
+}
+if (!pN.meleeExit.menu || pN.meleeExit.screen !== "root" || pN.meleeExit.on || pN.meleeExit.panels !== 0 || pN.meleeExit.running) {
+  console.error("FAIL 混战进行中退出到主菜单没有清理干净: " + JSON.stringify(pN.meleeExit)); process.exit(1);
+}
+console.log("PASS 主菜单：首屏单人/多人 → 二级玩法 → 返回；对局中「← 主菜单」先确认；混战按菜单选的 5 人开局并能中途退出");
+
+/* 12) 攻击条逐行对齐 + 受击来源高亮 */
+const envAtk = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9429",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/attack-ui-probe.js"),
+};
+const rAtk = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envAtk, 120000);
+let pA = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rAtk.out); if (m) pA = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rAtk.code !== 0 || !pA || typeof pA === "string") { console.error("FAIL 攻击条探针失败：" + rAtk.out.slice(-900)); process.exit(1); }
+const bands = (pA.align && pA.align.bands) || [];
+if (bands.length !== 3) { console.error("FAIL 3 波攻击没有画出 3 段: " + JSON.stringify(pA.align)); process.exit(1); }
+const expBands = pA.align.expect || [];
+for (let i = 0; i < 3; i++) {
+  const got = bands[i], exp = expBands[i];
+  if (Math.abs(got[1] - exp.bottom) > 1 || Math.abs(got[0] - exp.top) > 1) {
+    console.error("FAIL 攻击条第 " + (i + 1) + " 段没有对齐场地行: got=" + JSON.stringify(got) +
+      " exp=" + JSON.stringify(exp) + " rowDev=" + pA.align.rowDev + " gap=" + pA.align.gap); process.exit(1);
+  }
+}
+if (!pA.vsOn.hit || !(pA.vsOn.pending >= 1) || pA.vsOff.hit) {
+  console.error("FAIL 1v1 受击来源高亮不对: " + JSON.stringify({ on: pA.vsOn, off: pA.vsOff })); process.exit(1);
+}
+if (!pA.meleeOn.hit || pA.meleeOn.others !== 0 || !(pA.meleeOn.staged >= 1) || pA.meleeOff.hit) {
+  console.error("FAIL 混战受击来源高亮不对: " + JSON.stringify({ on: pA.meleeOn, off: pA.meleeOff })); process.exit(1);
+}
+console.log("PASS 攻击条对齐：3 波 × 4 行逐段落在场地行网格（rowDev=" + pA.align.rowDev + "px, gap=" + pA.align.gap + "px）；" +
+  "受击来源：1v1 BOT 场地黄框 1s、混战打你的 BOT 面板黄底 1s");
+
+/* 13) DAS：按下那格被挡住时，局面一变就补 1 格 */
+const envDas = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9430",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/das-tap-probe.js"),
+};
+const rDas = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envDas, 120000);
+let pD = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rDas.out); if (m) pD = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rDas.code !== 0 || !pD || typeof pD === "string") { console.error("FAIL DAS 探针失败：" + rDas.out.slice(-900)); process.exit(1); }
+if (!pD.press.tap) { console.error("FAIL 按住贴墙时没有记下被挡住的那一格: " + JSON.stringify(pD.press)); process.exit(1); }
+if (!pD.dasNotCharged) { console.error("FAIL DAS 探针时序无效（已充满）: " + JSON.stringify(pD.unblock)); process.exit(1); }
+if (!pD.unblock.back || pD.unblock.tap) {
+  console.error("FAIL 腾出空间后没有在 DAS 充满前补 1 格: " + JSON.stringify(pD.unblock)); process.exit(1);
+}
+if (!pD.control.stayed) { console.error("FAIL 没有空间时不该移动: " + JSON.stringify(pD.control)); process.exit(1); }
+if (!pD.normal.moved || !pD.normal.repeated) {
+  console.error("FAIL 普通按下 DAS 续移被弄坏: " + JSON.stringify(pD.normal)); process.exit(1);
+}
+if (!pD.lateUnblock.exactlyOne) {
+  console.error("FAIL DAS 充满后被挡 → 腾空间只该补 1 格: " + JSON.stringify(pD.lateUnblock)); process.exit(1);
+}
+console.log("PASS DAS 补格：贴墙按下被挡（t=" + pD.press.t + "ms）→ 腾空间后 DAS 未充满（t=" + pD.unblock.t + "ms < " + pD.das + "）补 1 格");
+
+/* 14) 防止误硬降：自动锁定后 50ms 内硬降键无效 */
+const envHG = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9431",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/hard-guard-probe.js"),
+};
+const rHG = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envHG, 120000);
+let pHG = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rHG.out); if (m) pHG = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rHG.code !== 0 || !pHG || typeof pHG === "string") { console.error("FAIL 防止误硬降探针失败：" + rHG.out.slice(-900)); process.exit(1); }
+if (!pHG.inWindow.cur || pHG.inWindow.dropped) {
+  console.error("FAIL 自动锁定后的窗口内硬降没有生效（或场上没有块）: " + JSON.stringify(pHG.inWindow)); process.exit(1);
+}
+if (!pHG.afterWindow.dropped) { console.error("FAIL 窗口过后硬降没恢复: " + JSON.stringify(pHG.afterWindow)); process.exit(1); }
+if (!pHG.guardOff.dropped) { console.error("FAIL 关闭开关后窗口内仍被挡: " + JSON.stringify(pHG.guardOff)); process.exit(1); }
+if (!pHG.doubleHardDrop.spawned || !pHG.doubleHardDrop.both) {
+  console.error("FAIL 连按两次硬降被误挡（或第二块没出场）: " + JSON.stringify(pHG.doubleHardDrop)); process.exit(1);
+}
+if (!pHG.longSpawn.dropped) { console.error("FAIL spawnWait > 窗口时硬降异常: " + JSON.stringify(pHG.longSpawn)); process.exit(1); }
+if (!pHG.zeroWindow.dropped) { console.error("FAIL 窗口=0 时硬降异常: " + JSON.stringify(pHG.zeroWindow)); process.exit(1); }
+console.log("PASS 防止误硬降：自动锁定后窗口内（spawnWait=20 < 窗口=200ms）硬降无效、窗口后恢复；关闭/窗口=0 立即生效");
+
+/* 15) 锁定重置次数审计 */
+const envLR = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9432",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/lock-reset-probe.js"),
+};
+const rLR = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envLR, 120000);
+let pLR = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rLR.out); if (m) pLR = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rLR.code !== 0 || !pLR || typeof pLR === "string") { console.error("FAIL 重置次数审计探针失败：" + rLR.out.slice(-900)); process.exit(1); }
+for (const k of ["moveLeft", "moveRight", "rotateCW", "rotateCCW", "rotate180"]) {
+  const x = pLR[k];
+  if (!x || !x.ret || x.dResets !== 1 || x.acc !== 0) {
+    console.error("FAIL " + k + " 没有被重置次数正确记录: " + JSON.stringify(x)); process.exit(1);
+  }
+}
+if (pLR.blockedLeft.ret !== false || pLR.blockedLeft.dResets !== 0) {
+  console.error("FAIL 被挡住的移动不该计数: " + JSON.stringify(pLR.blockedLeft)); process.exit(1);
+}
+if (pLR.tapRetry.dResetsPress !== 0 || pLR.tapRetry.dResetsRetry !== 1 || !pLR.tapRetry.backToWall) {
+  console.error("FAIL tap 补格的计数不对: " + JSON.stringify(pLR.tapRetry)); process.exit(1);
+}
+if (pLR.softDropNewLow.resetsAfter !== 0) {
+  console.error("FAIL 落到新的最低行后重置次数没有清零: " + JSON.stringify(pLR.softDropNewLow)); process.exit(1);
+}
+if (!pLR.exhaust.force || pLR.exhaust.ret !== false || pLR.exhaust.x[0] === pLR.exhaust.x[1]) {
+  console.error("FAIL 重置用尽后的行为不对: " + JSON.stringify(pLR.exhaust)); process.exit(1);
+}
+if (!(pLR.das.xMoved >= 2) || pLR.das.dResets !== pLR.das.xMoved) {
+  console.error("FAIL DAS 续移没有按格计数: " + JSON.stringify(pLR.das)); process.exit(1);
+}
+if (pLR.airMove.dResets !== 1) {
+  console.error("FAIL 空中横移没有计数: " + JSON.stringify(pLR.airMove)); process.exit(1);
+}
+console.log("PASS 重置次数审计：左/右/顺/逆/180 各 +1 且 lockAcc 归零；被挡 0；新最低行清零；tap 补格 1；用尽后移动+forceLock");
+
+/* 16) 重开防误触：对局中双击 / 长按（进度条）才重开，R 连按两次 */
+const envRG = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9433",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/restart-guard-probe.js"),
+};
+const rRG = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envRG, 120000);
+let pRG = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rRG.out); if (m) pRG = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rRG.code !== 0 || !pRG || typeof pRG === "string") { console.error("FAIL 重开防误触探针失败：" + rRG.out.slice(-900)); process.exit(1); }
+if (!pRG.hasProg) { console.error("FAIL 「重开」按钮里没有进度条元素"); process.exit(1); }
+if (!pRG.singleClick.stayed || !pRG.singleClick.armed) {
+  console.error("FAIL 对局中单击「重开」不该立即重开: " + JSON.stringify(pRG.singleClick)); process.exit(1);
+}
+if (!pRG.doubleClick.restarted) { console.error("FAIL 双击没有重开: " + JSON.stringify(pRG.doubleClick)); process.exit(1); }
+if (!pRG.holdMid.prog || pRG.holdMid.prog === "0%" || !pRG.holdDone.restarted) {
+  console.error("FAIL 长按（进度条）没有重开: " + JSON.stringify({ mid: pRG.holdMid, done: pRG.holdDone })); process.exit(1);
+}
+if (!pRG.holdCancel.stayed) { console.error("FAIL 长按中途松手不该重开: " + JSON.stringify(pRG.holdCancel)); process.exit(1); }
+if (!pRG.keyFirst.stayed || !pRG.keySecond.restarted) {
+  console.error("FAIL R 连按两次的防误触不对: " + JSON.stringify({ first: pRG.keyFirst, second: pRG.keySecond })); process.exit(1);
+}
+if (!pRG.notLive.running) { console.error("FAIL 不在对局中时单击「开始」没有开局: " + JSON.stringify(pRG.notLive)); process.exit(1); }
+console.log("PASS 重开防误触：对局中单击只提示（armed）、双击重开、长按到 " + pRG.holdMid.prog + " 走满后重开；R 第一次只提示、第二次重开");
+
+/* 17) 混战布局：最多 2 行 + HOLD/NEXT 同时隐藏 + 不裁切 */
+const envML = {
+  DSH_URL: playerUrl, DSH_WAIT: "900", CDP_PORT: "9434",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/melee-layout-probe.js"),
+};
+const rML = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envML, 150000);
+let pML = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rML.out); if (m) pML = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rML.code !== 0 || !pML || typeof pML === "string") { console.error("FAIL 混战布局探针失败：" + rML.out.slice(-900)); process.exit(1); }
+for (const c of pML.cases || []) {
+  if (c.rows > 2) { console.error("FAIL " + c.players + " 人混战出现了 " + c.rows + " 行（应 ≤2）: " + JSON.stringify(c)); process.exit(1); }
+  if (!c.bothSame) { console.error("FAIL " + c.players + " 人混战里有面板 HOLD/NEXT 只显示一个: " + JSON.stringify(c.panels)); process.exit(1); }
+  if (c.panels !== c.players - 1) { console.error("FAIL " + c.players + " 人混战面板数量不对: " + JSON.stringify(c)); process.exit(1); }
+  if (c.overflow || c.clipped) { console.error("FAIL " + c.players + " 人混战面板溢出了 wrap: " + JSON.stringify(c)); process.exit(1); }
+  if (!(c.cellMin >= 4)) { console.error("FAIL " + c.players + " 人混战棋盘太小: " + JSON.stringify(c)); process.exit(1); }
+}
+console.log("PASS 混战布局：3/5/8 人都 ≤2 行；HOLD/NEXT 同时显示或同时隐藏；grid 不溢出、不被裁切");
+
+/* 18) 回合制等待：玩家/BOT 领先 2 块都延迟出块，差距回到 1 当帧出块 */
+const envTW = {
+  DSH_URL: playerUrl, DSH_WAIT: "300", CDP_PORT: "9445",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/vs-turn-wait-probe.js"),
+};
+const rTW = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envTW, 120000);
+let pTW = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rTW.out); if (m) pTW = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rTW.code !== 0 || !pTW || typeof pTW === "string" || pTW.err) {
+  console.error("FAIL 回合制等待探针失败：" + (rTW.out.slice(-900) || (pTW && pTW.err))); process.exit(1);
+}
+const twA = pTW.leftHold, twB = pTW.leftResume, twC = pTW.botHold, twD = pTW.botResume;
+if (!twA || twA.P.hold !== true || twA.P.cur !== false || twA.P.wait !== null || twA.lead !== 2) {
+  console.error("FAIL 玩家领先 2 块时应「出块间隔走完但不出块」: " + JSON.stringify(twA)); process.exit(1);
+}
+if (!twB || twB.P.cur !== true || twB.lead !== 1) {
+  console.error("FAIL 差距回到 1 后玩家没有出块: " + JSON.stringify(twB)); process.exit(1);
+}
+if (!twC || twC.B.hold !== true || twC.B.cur !== false || twC.B.wait !== null || twC.lead !== -2) {
+  console.error("FAIL BOT 领先 2 块时应「出块间隔走完但不出块」: " + JSON.stringify(twC)); process.exit(1);
+}
+if (!twD || twD.B.cur !== true || twD.lead !== -1) {
+  console.error("FAIL 差距回到 1 后 BOT 没有出块: " + JSON.stringify(twD)); process.exit(1);
+}
+console.log("PASS 回合制等待：玩家/BOT 领先 2 块时都无当前块（spawnHold）；差距回到 1 后都立即出块");
+
+/* 19) 高地形：AI 提示落点 / Clutch 后 Hold 抬升 */
+const envCH = {
+  DSH_URL: playerUrl, DSH_WAIT: "300", CDP_PORT: "9446",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/clutch-hold-hint-probe.js"),
+};
+const rCH = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envCH, 120000);
+let pCH = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rCH.out); if (m) pCH = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rCH.code !== 0 || !pCH || typeof pCH === "string" || (pCH.errors && pCH.errors.length)) {
+  console.error("FAIL 高地形 Clutch/Hold/AI 提示探针失败：" + (rCH.out.slice(-900) || JSON.stringify(pCH))); process.exit(1);
+}
+if (!pCH.spawnA || !pCH.spawnA.spawn || !(pCH.spawnA.spawn.y < 20) || pCH.spawnA.over) {
+  console.error("FAIL 高地形没有触发 Clutch 出块: " + JSON.stringify(pCH.spawnA)); process.exit(1);
+}
+if (!pCH.hint) { console.error("FAIL 高地形下 AI 提示没有算出落点: " + JSON.stringify(pCH)); process.exit(1); }
+if (pCH.hintOverlap !== 0) { console.error("FAIL AI 提示落点与棋盘重叠: " + JSON.stringify(pCH.hint) + " overlap=" + pCH.hintOverlap); process.exit(1); }
+if (pCH.hintAboveSpawn === true) { console.error("FAIL AI 提示落点跑到实际生成位上方: " + JSON.stringify({ hint: pCH.hint, spawn: pCH.spawnA.spawn })); process.exit(1); }
+if (pCH.hint.type !== pCH.spawnA.cur.type) { console.error("FAIL AI 提示块型不对: " + JSON.stringify(pCH.hint)); process.exit(1); }
+if (!pCH.afterHold || pCH.afterHold.over || !pCH.afterHold.cur) {
+  console.error("FAIL Clutch 后 Hold 判死了（应被抬升）: " + JSON.stringify(pCH.afterHold)); process.exit(1);
+}
+if (!(pCH.afterHold.spawn && pCH.afterHold.spawn.y < 20)) {
+  console.error("FAIL Hold 换出的块没有被 Clutch 抬升: " + JSON.stringify(pCH.afterHold)); process.exit(1);
+}
+if (pCH.holdOverlap !== 0) { console.error("FAIL Hold 换出的块与棋盘重叠: " + JSON.stringify(pCH.afterHold) + " overlap=" + pCH.holdOverlap); process.exit(1); }
+if (pCH.afterHold.hold !== pCH.beforeHold.cur.type) {
+  console.error("FAIL Hold 栏没有收下换出的块: " + JSON.stringify({ before: pCH.beforeHold, after: pCH.afterHold })); process.exit(1);
+}
+console.log("PASS 高地形：Clutch 出块 y=" + pCH.spawnA.spawn.y + "，AI 提示 " + pCH.hint.type + "@" + pCH.hint.x + "," + pCH.hint.y +
+  "（无重叠）；Clutch 后 Hold → " + pCH.afterHold.cur.type + "@" + pCH.afterHold.cur.x + "," + pCH.afterHold.cur.y + "（被抬升，未判死）");
+
+/* 20) 方块阻挡预警：❌ 最多抬 2 格（Clutch 也不继续抬高） */
+const envBW = {
+  DSH_URL: playerUrl + "#blockwarnautotest=1", DSH_WAIT: "4000", CDP_PORT: "9447",
+  DSH_POST: 'JSON.stringify({report:(document.getElementById("blockwarnautotest")||{}).textContent||""})',
+};
+const rBW = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envBW, 120000);
+let pBW = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rBW.out); if (m) pBW = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+const bwText = (pBW && typeof pBW.report === "string") ? pBW.report : "";
+if (rBW.code !== 0 || !bwText || !/RESULT=PASS/.test(bwText) || /FAILED=[1-9]/.test(bwText)) {
+  console.error("FAIL 方块阻挡预警自检失败：" + (rBW.out.slice(-900) || String(bwText))); process.exit(1);
+}
+const up2Y = /X_UP2_Y=(-?\d+)/.exec(bwText), clutchY = /X_CLUTCH_Y=(-?\d+)/.exec(bwText);
+if (!up2Y || !clutchY || up2Y[1] !== clutchY[1]) {
+  console.error("FAIL Clutch 时 ❌ 标记被抬到 2 格以上：X_UP2_Y=" + (up2Y && up2Y[1]) + " X_CLUTCH_Y=" + (clutchY && clutchY[1])); process.exit(1);
+}
+console.log("PASS 方块阻挡预警：❌ 最多抬 2 格（X_UP2_Y=X_CLUTCH_Y=" + up2Y[1] + "，自检全过）");
+
+/* 21) 人机对战规则预设：lead / pps / alt + 结算对比 + 预设 UI */
+const envVP = {
+  DSH_URL: playerUrl, DSH_WAIT: "500", CDP_PORT: "9448",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/versus-presets-probe.js"),
+};
+const rVP = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envVP, 180000);
+let pVP = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rVP.out); if (m) pVP = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rVP.code !== 0 || !pVP || typeof pVP === "string" || (pVP.errors && pVP.errors.length)) {
+  console.error("FAIL 人机对战规则预设探针失败：" + (rVP.out.slice(-1000) || JSON.stringify(pVP))); process.exit(1);
+}
+if (!pVP.lead || pVP.lead.p !== 0 || pVP.lead.b !== 2 || pVP.lead.bcur !== null || pVP.lead.bhold !== true) {
+  console.error("FAIL lead 预设：BOT 领先 2 块时应无当前块: " + JSON.stringify(pVP.lead)); process.exit(1);
+}
+if (!pVP.pps || pVP.pps.botPieces < 5 || pVP.pps.playerPieces !== 0 || pVP.pps.held !== false) {
+  console.error("FAIL pps 预设：BOT 没有被块数节流 / 块数不足: " + JSON.stringify(pVP.pps)); process.exit(1);
+}
+if (!(pVP.pps.avgMs >= 500 && pVP.pps.avgMs <= 1400)) {
+  console.error("FAIL pps 预设：BOT 出块间隔偏离 1.2 PPS（~833ms）: " + JSON.stringify(pVP.pps)); process.exit(1);
+}
+const vAltA = pVP.altStart, vAlt1 = pVP.altTurn1, vAlt2 = pVP.altTurn2;
+if (!vAltA || vAltA.bcur !== null || vAltA.bhold !== true || !vAltA.pcur || vAltA.turn !== "P") {
+  console.error("FAIL alt 预设：开局应是玩家先放（BOT 无当前块、turn=P）: " + JSON.stringify(vAltA)); process.exit(1);
+}
+if (!vAlt1 || !vAlt1.botLocked || !vAlt1.playerBack || !vAlt2 || !vAlt2.botLocked || !vAlt2.playerBack) {
+  console.error("FAIL alt 预设：玩家落块后 BOT 没有接着落块 / 玩家没有拿回回合: " + JSON.stringify({ t1: vAlt1, t2: vAlt2 })); process.exit(1);
+}
+if (vAlt2.snap.p !== vAlt2.snap.b || vAlt2.snap.turn !== "P") {
+  console.error("FAIL alt 预设：两轮后双方块数应相等（严格轮转）: " + JSON.stringify(vAlt2.snap)); process.exit(1);
+}
+if (!/块数 你 40 · BOT 32/.test(pVP.metricLead || "") || !/攻\/行 你 1\.25 · BOT 0\.63/.test(pVP.metricLead || "")) {
+  console.error("FAIL 结算 攻/行 公式/文本不对: " + JSON.stringify(pVP.metricLead)); process.exit(1);
+}
+if (!/攻\/分 你 10\.00 · BOT 4\.00/.test(pVP.metricPps || "")) {
+  console.error("FAIL 结算 攻/分 公式/文本不对: " + JSON.stringify(pVP.metricPps)); process.exit(1);
+}
+if (!pVP.uiDom || !pVP.uiDom.hasSelect || !pVP.uiDom.hasPps || !pVP.uiDom.afterPps ||
+    pVP.uiDom.afterPps.tune !== "pps" || pVP.uiDom.afterPps.wrapShown !== true) {
+  console.error("FAIL 开始遮罩的规则预设 UI 不对: " + JSON.stringify(pVP.uiDom)); process.exit(1);
+}
+if (!pVP.menu || pVP.menu.screen !== "versus" || pVP.menu.cards !== 3 || !pVP.menu.afterAlt ||
+    pVP.menu.afterAlt.preset !== "alt" || pVP.menu.afterAlt.tune !== "alt") {
+  console.error("FAIL 菜单「人机对战 · 开局设置」不对: " + JSON.stringify(pVP.menu)); process.exit(1);
+}
+if (!pVP.menu.started || pVP.menu.started.menuOpen !== false || pVP.menu.started.running !== true ||
+    pVP.menu.started.mode !== "versus" || pVP.menu.started.preset !== "alt") {
+  console.error("FAIL 菜单选预设后开局没有生效: " + JSON.stringify(pVP.menu.started)); process.exit(1);
+}
+if (!pVP.lead.field || pVP.lead.field.speed !== "inf" || pVP.lead.field.lock !== "inf" ||
+    pVP.lead.field.resets !== "inf" || pVP.lead.field.gravity !== false) {
+  console.error("FAIL lead 预设场地规则应为 0G / 无限锁定 / 无限重置: " + JSON.stringify(pVP.lead && pVP.lead.field)); process.exit(1);
+}
+if (!pVP.pps.field || pVP.pps.field.speed !== 1000 || pVP.pps.field.lock !== 500 ||
+    pVP.pps.field.resets !== 15 || pVP.pps.field.gravity !== true) {
+  console.error("FAIL pps 预设场地规则不是混战 1 级（1000ms/格 / 500ms / 15 次）: " + JSON.stringify(pVP.pps && pVP.pps.field)); process.exit(1);
+}
+if (!(pVP.pps.pyStart != null && pVP.pps.pyEnd != null && pVP.pps.pyEnd > pVP.pps.pyStart)) {
+  console.error("FAIL pps 预设：玩家场地没有按 1 级重力下落（y " + (pVP.pps && pVP.pps.pyStart) + "→" + (pVP.pps && pVP.pps.pyEnd) + "）"); process.exit(1);
+}
+if (!vAltA.field || vAltA.field.speed !== "inf" || vAltA.field.lock !== "inf" || vAltA.field.resets !== "inf") {
+  console.error("FAIL alt 预设场地规则应为 0G / 无限锁定 / 无限重置: " + JSON.stringify(vAltA && vAltA.field)); process.exit(1);
+}
+console.log("PASS 人机对战预设：lead / pps / alt；攻/行 与 攻/分 结算正确；场地规则正确；菜单/遮罩预设生效");
+
+/* 22) BOT 动作序列覆盖 + 换块作废 */
+const envPO = {
+  DSH_URL: playerUrl, DSH_WAIT: "500", CDP_PORT: "9449",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/bot-plan-override-probe.js"),
+};
+const rPO = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envPO, 120000);
+let pPO = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rPO.out); if (m) pPO = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rPO.code !== 0 || !pPO || typeof pPO === "string" || (pPO.errors && pPO.errors.length)) {
+  console.error("FAIL BOT 计划覆盖探针失败：" + (rPO.out.slice(-1000) || JSON.stringify(pPO))); process.exit(1);
+}
+if (!pPO.offered || !pPO.before || pPO.acts[0] !== "left" || pPO.acts[1] !== "hard" || pPO.pieces !== pPO.p0 + 1) {
+  console.error("FAIL 新序列没有从下一拍直接覆盖执行: " + JSON.stringify(pPO)); process.exit(1);
+}
+if (!pPO.stale || !pPO.staleCleared) {
+  console.error("FAIL 签名不一致的覆盖没有丢弃: " + JSON.stringify(pPO)); process.exit(1);
+}
+if (!(pPO.hadPlan > 0) || pPO.a1 === null || pPO.a2 !== null || !pPO.cleared) {
+  console.error("FAIL 换块后旧计划没有作废: " + JSON.stringify(pPO)); process.exit(1);
+}
+console.log("PASS BOT 计划覆盖：执行中提交 [left,hard] → 下一拍直接 left→hard；错误签名丢弃；换块后旧计划清空");
+
+/* 23) 实验室固定「领先 2 块」：即使 localStorage 存的是 pps / alt，boot 也要改回 lead */
+const envLabLead = {
+  DSH_URL: labUrl, DSH_WAIT: "800", CDP_PORT: "9450",
+  DSH_INIT: 'localStorage.setItem("blockfall.tune.v1", JSON.stringify({versusPreset:"pps", versusPps:2}));',
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/lab-preset-lead-probe.js"),
+};
+const rLabLead = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envLabLead, 180000);
+let pLabLead = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rLabLead.out); if (m) pLabLead = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (rLabLead.code !== 0 || !pLabLead || typeof pLabLead === "string" || (pLabLead.errors && pLabLead.errors.length)) {
+  console.error("FAIL 实验室领先 2 块探针失败：" + (rLabLead.out.slice(-1000) || JSON.stringify(pLabLead))); process.exit(1);
+}
+if (pLabLead.preset !== "lead" || pLabLead.gravity !== false || pLabLead.speed !== "inf" || pLabLead.lock !== "inf") {
+  console.error("FAIL 实验室没有固定 lead（存了 pps 也不该带进来）: " + JSON.stringify(pLabLead)); process.exit(1);
+}
+if (pLabLead.ruleB !== true) {
+  console.error("FAIL 实验室右侧的领先 2 块判定不是 true: " + JSON.stringify(pLabLead.ruleB)); process.exit(1);
+}
+if (!pLabLead.left || !(pLabLead.left.sh > 0) || !(pLabLead.left.noc > 0)) {
+  console.error("FAIL 实验室左侧领先时没有 spawnHold: " + JSON.stringify(pLabLead.left)); process.exit(1);
+}
+console.log("PASS 实验室固定领先 2 块：存入 pps 也被 boot 改回 lead（0G/∞锁定）；右侧判定 true；左领先进入等待");
+

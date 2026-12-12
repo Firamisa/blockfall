@@ -1,24 +1,23 @@
-/* 对战 BOT 的挖掘搜索回归测试
+/* 对战 BOT 深搜规划回归测试（位棋盘深搜版）
    ----------------------------------------------------------------------------
-   验证：
-   1) DIG 卡死盘面上，对战 BOT 会启动挖掘 beam 搜索（window.__lastDigInfo 有值）；
-   2) 搜索不再读思考时间预算：state.thinkMs（旧接口）传 0/40/400 结果完全一致；
-   3) 搜索深度用满可见信息（当前块 + HOLD + 5 NEXT，最多 7 块），不按 ms 折算层数；
-   4) 同局面重复规划完全可复现（确定性，不用墙钟截断）。
+   验证新 DeepSeek-Quad 的搜索：
+   1) 在「高堆 + 多洞」的卡死盘面上能给出合法的根动作计划（末尾 hard）；
+   2) 同一局面重复规划 3 次结果完全一致（确定性，不读墙钟 / 不依赖时间预算）；
+   3) 在真实 Field 里执行 30 块不抛异常（planErrors 为 0）；
+   4) 不支持旧版 thinkMs 时间预算接口——传不同值结果一致。
    exit: 0 通过；1 失败。 */
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, makeBotSandbox } from "../tools/sim/sandbox.mjs";
+import { makeEngineBox, SharedSeq, Field, xorshift32 } from "../tools/sim/lib.mjs";
 
-const base = fs.readFileSync(path.join(ROOT, "src/shared/deepseek-quad.js"), "utf8");
-const inject = "  try{ globalThis.__battleDigTest = { digSearchPlan: digSearchPlan, digLast: digLast, ctxOf: ctxOf, boardStats: boardStats }; }catch(e){}\n";
-const text = base.replace("  try { window.aiASimplePlan = aiASimplePlan; }", inject + "  try { window.aiASimplePlan = aiASimplePlan; }");
-if (!text.includes("__battleDigTest")) { console.error("FAIL 无法注入测试出口"); process.exit(1); }
-const box = makeBotSandbox({ plannerText: text });
-const plan = box.api.eval("aiASimplePlan");
+const src = fs.readFileSync(path.join(ROOT, "src/shared/deepseek-quad.js"), "utf8");
+const box = makeBotSandbox({ plannerText: src });
+const planFn = box.api.eval("aiASimplePlan");
+const AXES = ["left", "right", "cw", "ccw", "soft", "hard", "hold"];
 
 function rng(seed) { let s = seed >>> 0 || 1; return function () { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
-/* 与探针一致：种子 3 会生成一个「高堆 + 大量洞」的卡死盘面，触发挖掘救援 */
+/* 高堆 + 大量洞的卡死盘面 */
 function mkBoard() {
   const TOT = 40, COLS = 10, r = rng(3 * 104729 + 7);
   const rows = 4 + Math.floor(r() * 5), start = TOT - rows;
@@ -30,34 +29,42 @@ function makeState(extra) {
   const types = ["I", "J", "L", "O", "S", "T", "Z"], r = rng(3 * 7919 + 13);
   const q = []; for (let i = 0; i < 8; i++) q.push(types[Math.floor(r() * 7)]);
   const board = mkBoard();
-  return Object.assign({ board, cur: { type: q[0], rot: 0, x: q[0] === "O" ? 4 : 3, y: 20 }, hold: null, canHold: true, next: q.slice(1), pieces: 0, b2b: false, combo: -1, garbage: 0, vs: true }, extra || {});
+  return Object.assign({
+    board, cur: { type: q[0], rot: 0, x: q[0] === "O" ? 4 : 3, y: 20 },
+    hold: null, canHold: true, next: q.slice(1), pieces: 0, b2b: false, combo: -1, garbage: 0, vs: true,
+  }, extra || {});
 }
-function run(extra) {
-  box.api.eval("window.__lastDigInfo = null");
-  const p = plan(makeState(extra));
-  return { plan: JSON.stringify(p), info: box.api.eval("window.__lastDigInfo || null") };
+function legal(p) {
+  return Array.isArray(p) && p.length > 0 && p.every((a) => AXES.includes(a)) && p[p.length - 1] === "hard";
 }
 
-/* 1) 卡死盘面：一定启动挖掘搜索，且用满可见 7 块的信息边界 */
-const on = run({});
-if (!on.info) { console.error("FAIL 卡死盘面没有启动挖掘搜索"); process.exit(1); }
-if (!(on.info.depth >= 1 && on.info.depth <= 7)) { console.error("FAIL depth 超出可见 7 块边界: " + on.info.depth); process.exit(1); }
-if (on.info.depth < 6) { console.error("FAIL 可见 NEXT=5 时 depth 应接近 7，实际 " + on.info.depth); process.exit(1); }
-if (!(on.info.expands > 0)) { console.error("FAIL 展开数为 0"); process.exit(1); }
-console.log("PASS 卡死盘面启动挖掘搜索：depth=" + on.info.depth + " expands=" + on.info.expands + " solved=" + on.info.solved + " plan=" + on.plan);
+/* 1) 卡死盘面：计划合法 */
+const st = makeState();
+const p1 = planFn(st);
+if (!legal(p1)) { console.error("FAIL 卡死盘面的计划非法: " + JSON.stringify(p1)); process.exit(1); }
+console.log("PASS 卡死盘面给出合法计划: " + JSON.stringify(p1.slice(0, 10)) + (p1.length > 10 ? "…(" + p1.length + ")" : ""));
 
-/* 2) 旧 thinkMs 预算接口已失效：0/40/400 结果必须完全一致 */
-const a0 = run({ thinkMs: 0 }), a40 = run({ thinkMs: 40 }), a400 = run({ thinkMs: 400 });
-if (a0.plan !== a40.plan || a40.plan !== a400.plan) {
-  console.error("FAIL thinkMs 仍在影响结果: 0=" + a0.plan + " 40=" + a40.plan + " 400=" + a400.plan);
-  process.exit(1);
-}
-console.log("PASS 旧 thinkMs 预算已不参与决策（0/40/400ms 计划一致）");
-
-/* 3) 同局面重复规划 3 次完全一致 */
-const runs = [run({}), run({}), run({})];
-if (runs.some((r) => r.plan !== runs[0].plan || r.info.expands !== runs[0].info.expands)) {
+/* 2) 同局面 3 次规划完全一致 */
+const runs = [planFn(makeState()), planFn(makeState()), planFn(makeState())];
+if (runs.some((r) => JSON.stringify(r) !== JSON.stringify(runs[0]))) {
   console.error("FAIL 同局面多次规划不一致");
   process.exit(1);
 }
 console.log("PASS 同局面 3 次规划一致（deterministic，no wall-clock truncation）");
+
+/* 3) 旧 thinkMs 时间预算接口已失效：不同 thinkMs 结果一致 */
+const a0 = JSON.stringify(planFn(makeState({ thinkMs: 0 })));
+const a40 = JSON.stringify(planFn(makeState({ thinkMs: 40 })));
+const a400 = JSON.stringify(planFn(makeState({ thinkMs: 400 })));
+if (a0 !== a40 || a40 !== a400) { console.error("FAIL thinkMs 仍在影响结果: " + a0 + " / " + a40 + " / " + a400); process.exit(1); }
+console.log("PASS 旧 thinkMs 预算已不参与决策（0/40/400ms 计划一致）");
+
+/* 4) 真实 Field 里执行 30 块不抛异常 */
+const eng = makeEngineBox();
+const seq = new SharedSeq(1568026501);
+const garbRng = xorshift32(((1568026501 ^ 0x9E3779B9) >>> 0) || 1);
+const F = new Field("A", seq, garbRng, { plan(s) { const r = planFn(s); return (r && r.length) ? r : ["hard"]; } }, eng);
+let guard = 0;
+while (!F.dead && F.pieces < 30 && guard++ < 200) F.stepPiece(null, { sideFlag: "A", vs: true });
+if (F.planErrors.length) { console.error("FAIL 规划抛异常: " + F.planErrors[0]); process.exit(1); }
+console.log("PASS 真实 Field 执行 " + F.pieces + " 块无异常（planErrors=0）");

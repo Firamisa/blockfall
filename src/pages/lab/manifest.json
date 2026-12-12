@@ -14,6 +14,7 @@
     "../../shared/deepseek-quad.js",
     "../../shared/hydrogen-tspin.js",
     "../../shared/quiz/quiz-data.js",
-    "script-5.js"
+    "script-5.js",
+    "../../shared/menu.js"
   ]
 }

@@ -1,89 +1,90 @@
-# DeepSeek-Quad 描述文件（2026-12-06）
+# DeepSeek-Quad 现状说明（2026-12-09 · 位棋盘深搜重写版）
 
-> 本文件是「当前 DeepSeek-Quad 到底是什么、怎么工作、现在什么水平、还差什么」的现状总结。
+> 本文是「当前 DeepSeek-Quad 到底是什么、怎么工作、现在什么水平、还差什么」的现状总结。
 > 源码：`src/shared/deepseek-quad.js`；可导入导出：`bots/DeepSeek-Quad.js`（由 `node tools/gen-bots.mjs` 生成）。
-> 结构细节见 [BOT-STRUCTURE.md](BOT-STRUCTURE.md)，逐轮实验记录见 [STATUS.md](STATUS.md)。
+> 本轮换实现的完整过程/证伪清单/[下一件事]见 `docs/交接/HANDOFF-20261209-bot-rewrite.md`；
+> 引擎与 BOT 模块结构见 [BOT-STRUCTURE.md](BOT-STRUCTURE.md)，逐轮实验记录见 [STATUS.md](STATUS.md)。
 
 ## 1. 定位
 
 - 玩家页「人机对战」的对手 AI（下拉里叫 **DeepSeek-Quad**）、实验室页左侧 **AI-A**、
   以及「导入 BOT」用的 `bots/DeepSeek-Quad.js`，三者同一份源码。
-- 纯手写评估 + 浅层 beam 搜索，无神经网络、无外部数据依赖；对外接口 `window.aiASimplePlan(state)`
-  （历史函数名保留），返回动作数组，末尾一定是 `"hard"`。
+- **纯手写、纯搜索**：无神经网络、无外部数据依赖。对外接口 `window.aiASimplePlan(state)`
+  （历史函数名保留），返回动作数组，最后一项一定是 `"hard"`。
+- 与 Hydrogen-TSpin（`src/shared/hydrogen-tspin.js`）并存：Quad 是**稳定四消/保守档**，
+  Hydrogen 是主动 T-Spin 的高攻档。
 - 单人 6-3 堆叠不用本文件（走 `src/shared/bot/` 经典规划器）。
 
-## 2. 策略：一井四消
+## 2. 策略：稳定四消
 
-- 留 1 列宽的**完全空列**当井（深度 ≥4 才能四消），I 块竖放 → 四消（4 行攻 + B2B 1 行 = 5 攻）；
-- 垃圾波的缺口列天然就是井：波抬起后缺口列若仍为空列，优先拿它做四消（免费深度）；
-- I 没到位时把 I 存进 HOLD 等井深够了再用，并对「换出来的块落点 → 下一块换回 I 立即四消」做 2 步前瞻；
-- 模式自动切换：
-  - **ATTACK**：无被埋洞 → 维护井、铺底部 4 行、攒四消；
-  - **DIG**：有被埋洞 / maxH≥16 / 洞≥3（或 12 行以上且有洞）→ 优先填洞、消行降压；
-  - **RECOVER / REPAIR**：默认关闭（`RECOVER_ON=0` / `REPAIR_ON=0`，历史实验未通过随机种子验证）。
+- 留 1 列宽的**完全空列**当井（I 必须能从正上方垂直落进 4 格），I 竖放 → 四消
+  （4 行攻击 + B2B 1 行 = 5 行攻击）。
+- I 没到位时把 I 存进 HOLD（能多留一块）；井不够深时优先铺底部 4 行、保持表面平。
+- 垃圾波到来时：**能被攻击抵消就抵消；要吃就吃，但场上已有未清垃圾时不再叠吃**
+  （叠成「千层饼」= 挖不动 = 死亡）；有含垃圾的行能清就清（挖）。
+- 不做主动 T-Spin（本轮实测 T-Spin 路线会让 A 批存活退步，按用户口径回退稳定四消）。
 
 ## 3. 搜索架构（当前默认）
 
 | 层 | 做法 |
 |---|---|
-| 可达落点 | 从生成位做 BFS：left/right/cw/ccw/soft，含踢墙；枚举全部可达静止落点（含软降 tuck 进凹槽），硬降到底的落点优先最短计划 |
-| 根候选 | 当前块所有可达落点 + HOLD 分支（换出来的块）；hold-I 分支带「换回 I 四消」前瞻奖励 |
-| 主搜索 | 堆叠 beam：`STACK_DEPTH=4`、`STACK_BEAM=8`、`STACK_ROOT_KEEP=8`；每层枚举硬降落点，按「累计攻击×100 + 落完 scoreBoard」保留 8 条路线 |
-| 垃圾兜底 | 有垃圾待受时（`STACK_OLD_FALLBACK=1`）退回旧 `beamSearch`（当前块+下 1 块，beam 8），它在垃圾局更保守 |
-| 挖掘救援 | 只在「高堆/洞多 + 这一手消不到行 + 洞没减少」时触发；信息边界 = 当前块 + HOLD + 5 NEXT（最多 7 块），硬降 beam（`DIG_BEAM=8`）、**无时间预算**、确定性 |
-| 顶出安全 | 每个候选模拟「0 消行 → 吃下最老一波 → 下一块出块前抬起」后还能否出块；会顶出的落点 `SPAWN_SAFE_PENALTY=1e6` 重罚（去掉旧的 MAX_H 硬过滤，避免高地形无候选） |
+| 棋盘表示 | 40 行 × 10 位的整行位掩码；落点/消行/高度全部位运算；几何/踢墙/位表预计算 |
+| 根层 | 从当前块真实姿态 BFS（left/right/cw/ccw/soft + 踢墙），枚举全部可达落点并记录最短动作路径（含软降钻洞/屋檐下 tuck）；另有「HOLD 换块」根分支 |
+| 深层 | 按「当前块 + next[0..3]」推进（总视野 5 块），beam 每层保留 18 条；深层也支持换牌（hold 有块换出 / 当前 I 且 hold 空先存 I） |
+| 节点值 | 沿途攻击 × 100 + 棋面评估 + 根层垃圾奖励/吃垃圾风险/取消攻击奖励 |
+| 安全性 | 每个候选都要过「下一块能否生成（SPAWN_UP + Clutch）」硬检查；吃垃圾按抬升行数判顶出；返回前根计划用引擎同款规则完整重放校验 |
+| 垃圾 | 0 消行吃最老一波并在下一块出块前整波抬起：搜索里记成 `rise` 高度偏移（不实物压入棋盘，缺口列下一拍才知道；实物压入会高估免费井） |
+| 挖垃圾 | 根落点清掉「含垃圾的行」→ +200/行；场上已有未清垃圾时再吃一波 → −250 |
+| 确定性 | 不读墙钟、无时间预算，同局面重复规划逐字节一致 |
 
-## 4. 评估函数（scoreBoard，1 行攻击 = 100 分）
-
-当前默认权重：
+## 4. 评估函数（1 行攻击 = 100 分）
 
 | 项 | 权重 | 说明 |
 |---|---|---|
-| 攻击 atk | +100/行 | 引擎 attackLines 原口径（四消/T-Spin/B2B/combo/全消） |
-| 洞 holes | −20/格 | 2026-12-06 按用户方向下调，洞数不再主导 |
-| cover | −2 | **口径 = 每列「最上方洞」埋深（截断 6）**，`COVER_TOPMOST=1`；旧口径「每个洞埋深求和」可设 0 回退 |
-| 崎岖 bump | −1 | 相邻列高差 |
-| 高度 | −30/行（maxH>15）、−200/行（maxH≥16）、maxH≥19 再 −200000 | 危险高度 |
-| 非四消占井列 | −1000 | 有垃圾待受时可用紧急权重（默认同值） |
-| 四消进度 | run 16/行（上限 4）、fill 12/格（底部 4 行除井列） | |
-| 断 B2B | −0 | 默认放开，允许 Combo |
-| 有垃圾待受消行奖励 | 攻击×160×gScale（gScale=min(3,1+garbage/6)） | `W_GARBAGE_CANCEL=1`：直接按**消行产生的攻击**给奖励，单消 0 攻击不奖励 |
-| 存 I | +600 | 井深不够时 |
-| hold-I 四消前瞻 | +50 | 换出来的块落点若能让「换回 I」立即四消（且清垃圾行） |
-| DIG 模式 | 只算洞/cover/高度/崎岖 + 每行 60 | 不再算井列/填充项，避免危险局面被四消幻想拖住 |
+| 攻击 atk | +100/行 | 引擎 attackLines 原口径（四消 4 / B2B +1 / combo 附加 / 全消 +5） |
+| 取消待受垃圾 | +5×超出7的高度/行（重压 +20） | 消行抵消掉的待受行数越多越值 |
+| B2B / Combo | +115 / +34×级（封顶 5） | 保持攻击链 |
+| HOLD 里的 I | +80（低堆）/ +12（高堆） | 四消弹药 |
+| 井就绪行 | +26/行 | 底部连续「只缺井列一格」的行；井列必须完全空 I 才能垂直进入，被埋只算 0.35 |
+| 井深 | +14（封顶 4） | 相邻列最小高度 − 本列高度 |
+| 非井深坑 | −16（pit≥3） | 意外深坑难挖 |
+| 洞 / 洞深 / 含洞行 | −34/格；−9/格 −3/格²；−13/行 | 洞深 = 洞上方实心格数（封顶 8） |
+| 行/列跳变 | −3.5 / −5 | 表面粗糙度 |
+| 台阶 | −6/差 −1.5×差²（封顶 5，井两侧豁免） | 平表面 |
+| 平均高度 / 最大高度 | −2.5/行；maxH>13: −20d−6d²；≥16: −30d²；≥19: −260d−70d² | 危险高度 |
+| I 浪费 | 1/2/3 消 −55/−45/−35 | 仅低压力、干净局面 |
 
-**2026-12-06 cover 口径修正**：旧 cover 对同列每个洞累加同一摞实心格（多行垃圾封死时会到 200+），
-改为「每列只看最上方洞的埋深、截断 6」后：44 seeds 随机垃圾存活 **68.2%→81.8%**、固定垃圾 **63.6%→86.4%**。
+## 5. 实测水平（口径见交接文档 §6）
 
-## 5. 当前水平（2026-12-06 实测）
+- 双批 16 seeds × 400 块：**400/400 零死亡**，攻/块 **0.584 / 0.563**，四消 **39.3 / 38.3**
+  （每 400 块 ≈ 39 次四消），终局洞 0.3 / 1.5，终局 maxH 6.4 / 6.8；
+- 第三批 16×400（另一批种子）：400/400 零死亡，攻/块 0.585；
+- 加压 8 seeds × 800 块（每 8 块 6 行）：存活 318.8，7 死（仍是短板）；
+- 对 Cold Clear 12 局：4 胜 6 负 2 平（旧版 0 胜 12 负）；
+- 决策耗时：p50 **3.0ms**、p95 4.8ms（旧版 44~48ms；页面预算 60ms）。
 
-- **随机种子单人固定垃圾（150 块）**：44 seeds/口径 随机垃圾 81.8%、固定垃圾 86.4%
-  （4 行起每 6 波 +1 行，封顶 6 行；piece seed 随机、垃圾缺口随机/固定两种口径）。
-- **对 Cold Clear（minNodes=2000，200 块上限，6 seeds）**：0 胜 4 负 2 平；2/6 能撑到 200 块上限，
-  平均存活 165.5 块；**攻击仍明显低于 CC**（atkSent 48.8 vs 87.2）。
-- **单人无垃圾**：回归里 150~300 块可稳定堆四消（golden 见 `tests/golden/`）。
-- 规划耗时：p50 约 28~35ms（堆叠 beam 深度 4；有垃圾走旧 beam 时更高）。
+## 6. 文件与命令
 
-## 6. 已知局限（这一轮已经证伪的方向）
+- 源码：`src/shared/deepseek-quad.js`（ES5 单 IIFE，不 import、不抛异常，只依赖引擎注入的
+  `TOT/COLS/BUF/SPAWN_UP/SHAPES/kickTable`）。
+- 生成可导入版：`node tools/gen-bots.mjs`（`--check` 校验是否过期）。
+- 改完 BOT 的流程：`node tests/run.mjs` → `--standard` → `--full`（`--full` 含 share 构建 +
+  浏览器冒烟；**需要脱离 workspace-write 沙箱**，runner 用 child_process 管道 stdio）。
+- 本轮离线评估工具（比旧 arena 信息全，见 `_debug/bot-opt/lead-v2/README.md`）：
 
-- 静态地形项继续加权重基本到顶：洞数/高度/cover 大幅调整都在种子噪声内或更差；
-- 照搬 CC 的静态特征（capped-square cover、burn rows、gap seal）**全部让随机垃圾存活变差**；
-- 「跨列最上方洞」作为状态罚分有反向激励（填掉最容易的洞会让指标变差 → BOT 不填洞，存活 15~30%），
-  作为候选奖励又会牺牲四消节奏（随机垃圾 45~50%）；
-- 7 块硬降挖掘够不到「垃圾抬升后缺口列被旧堆封死」的洞，这是当前主要死因；
-- 与 CC 的差距是架构级：CC 是 MCTS + 30+ 特征 + 深搜，本 BOT 是手写评估 + 4 层 beam。
+```powershell
+$node="C:\Users\Firamisa\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
+& $node _debug/bot-opt/lead-v2/eval.mjs <候选.js> --seeds 16 --pieces 400          # 口径 A
+& $node _debug/bot-opt/lead-v2/eval.mjs <候选.js> --stress                        # 加压
+& $node _debug/bot-opt/lead-v2/eval.mjs <候选.js> --cc 12                         # 对 CC
+& $node _debug/bot-opt/lead-v2/death.mjs <候选.js> --seed <seed> --tail 30         # 死亡复盘
+```
 
-## 7. 开关与实验项（全部默认关/保持生产行为）
+## 7. 下一件事
 
-- 已上线默认：`COVER_TOPMOST=1`、`STACK_BEAM_ON=1`、`STACK_OLD_FALLBACK=1`、`W_GARBAGE_CANCEL=1`；
-- 保留但默认关：`W_COVER_SQ`、`W_BURN`、`W_GAP_SEAL`、`W_COVER_TOP`、`W_MIN_HOLE`、`DIG_MIN_HOLE`、
-  `W_FILL_SHALLOW`、`W_FILL_DEEP`、`W_DIG_COST`、`RECOVER_ON`、`REPAIR_ON`、`RECOVERY_ON`、
-  `DIG_GARBAGE_TRIGGER`、`DIG_RESCUE_V2`、`EFF_H_GARBAGE`、`W_RISE_HOLE` 等（见文件顶部常量区）。
-
-## 8. 文件与回归
-
-- 源码：`src/shared/deepseek-quad.js`；导出：`bots/DeepSeek-Quad.js`（`node tools/gen-bots.mjs`）。
-- 相关测试：`tests/hold-i-quad.test.mjs`（hold-I 截图局面）、`tests/stack-beam.test.mjs`（beam 可执行/确定性）、
-  `tests/battle-dig.test.mjs`（7 块无预算挖掘）、`tests/soft-landing.test.mjs`（tuck 落点）、`tests/simple.test.mjs`（同门对打 golden）。
-- 一键回归：`node tests/run.mjs`（fast 10 套件，约 8~10s）；行为改动后 `node tests/run.mjs --update` 更新 golden；
-- 构建：开发版页面外链 `src/shared/deepseek-quad.js`，改完刷新页面即可；分享版需 `node tools/build.mjs --share`。
+1. **垃圾几何规划**：把「垃圾格位棋盘」带进搜索节点，显式评估「缺口列能否进入 / 垃圾层数」，
+   并让吃垃圾后的物理抬升按缺口列枚举 + 继续搜索（本轮只在叶节点建模，丢掉了纵深）；
+2. **7-bag 尾部推理**：用同袋已见块推断 I 还有多远；
+3. **Combo 链规划**：剩余攻击差距主要来自 1~3 消 + combo；
+4. **T-Spin 重做**（可选）：需要 T 槽识别 + 主动搭建 + 只在低风险局面搜索旋转落点，
+   并用双批 A/B + 加压双口径验证；做不到就保持稳定四消。

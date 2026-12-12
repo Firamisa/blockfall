@@ -6,7 +6,7 @@
 <title>方块狂潮 BLOCKFALL</title>
 <style>{{STYLE}}</style>
 </head>
-<body>
+<body data-page="player">
 
 <!-- SECTION: topbar markup -->
 <header class="topbar">
@@ -65,6 +65,30 @@
         <button class="btn on" id="ovModeMarathon">马拉松模式</button>
         <button class="btn" id="ovModePractice">练习模式</button>
         <button class="btn" id="ovModeVersus">人机对战</button>
+        <select class="btn versus-preset" id="ovVersusPreset" title="人机对战规则预设：领先 2 块（BOT 先放）/ PPS 控速 / 玩家先放（绝对回合制）。攻击、消行、0G 规则一致，只改出块与 BOT 输入节奏">
+          <option value="lead">领先 2 块</option>
+          <option value="pps">PPS 控速</option>
+          <option value="alt">玩家先放</option>
+        </select>
+        <label class="melee-pps-wrap" id="ovVersusPpsWrap" title="PPS 控速：BOT 每秒放下的块数（混战同规则：只延迟下一块的输入，不延迟出块 / 消行）">
+          <span>BOT</span>
+          <input class="btn melee-pps" id="ovVersusPps" type="number" min="0.2" max="8" step="0.1" value="1.2">
+          <span>块/秒</span>
+        </label>
+        <button class="btn" id="ovModeMelee" title="3~8 人混战：你 + 若干 BOT，攻击随机打给存活对手，被顶出即淘汰">混战</button>
+        <select class="btn melee-count" id="ovMeleeCount" title="混战人数（含你自己）">
+          <option value="3">3 人</option>
+          <option value="4" selected>4 人</option>
+          <option value="5">5 人</option>
+          <option value="6">6 人</option>
+          <option value="7">7 人</option>
+          <option value="8">8 人</option>
+        </select>
+        <label class="melee-pps-wrap" title="其他玩家的速度（块/秒）：每放下一块按平均 PPS 对比，超速只延迟下一块的输入（不延迟出块）">
+          <span>其他玩家</span>
+          <input class="btn melee-pps" id="ovMeleePps" type="number" min="0.2" max="8" step="0.1" value="1.2">
+          <span>块/秒</span>
+        </label>
         <button class="btn" id="ovModeBackfire">反噬练习</button>
         <button class="btn" id="ovModeNuke">核弹练习</button>
         <button class="btn" id="ovModeGarbage" title="单人固定波次垃圾（第10块后每12块4行，每6波+1行、封顶6行）；消行可抵消，0消行下一块完整抬起——无高度上限/不做高度保护，顶死即结束">垃圾训练</button>
@@ -94,6 +118,21 @@
     <div class="card">
       <h3>NEXT</h3>
       <div class="mini-wrap"><canvas id="cvNext" width="130" height="360"></canvas></div>
+    </div>
+    <!-- 练习模式 · AI 提示：只显示当前块的落点轮廓（不画井列 / 最高洞 / 文字）。
+         操作区放在玩家 NEXT 下方；默认延迟 1000ms，可换 DeepSeek-Quad / Hydrogen-TSpin / DeepSeek-Zero。 -->
+    <div class="card ai-hint-card" id="aiHintCard">
+      <h3>AI 提示<i>练习模式</i></h3>
+      <label class="ai-hint-row"><input type="checkbox" id="aiHintOn"><span>显示落点</span></label>
+      <label class="ai-hint-row"><span>AI</span>
+        <select id="aiHintBot">
+          <option value="quad">DeepSeek-Quad</option>
+          <option value="h2">Hydrogen-TSpin</option>
+          <option value="zero">DeepSeek-Zero</option>
+        </select>
+      </label>
+      <label class="ai-hint-row"><span>延迟</span><input type="number" id="aiHintDelay" min="0" max="10000" step="100" value="1000"><span>ms</span></label>
+      <div class="ai-hint-state" id="aiHintState">—</div>
     </div>
   </div>
   <div class="col side bot-side" id="botHoldCol">
@@ -134,6 +173,12 @@
       <label class="bot-imp-row" style="cursor:pointer"><input type="checkbox" id="botAsyncCb"><span>异步规划</span></label>
       <div class="bot-imp-name" id="botCcNote" style="font-size:10px;opacity:.7">Cold Clear：© MinusKelvin · MPL-2.0 · <a href="https://github.com/MinusKelvin/cold-clear" target="_blank" rel="noopener">源码</a></div>
     </div>
+  </div>
+
+  <!-- 3~8 人混战：你自己的场地仍是左边那块（尺寸与单人一致），其余玩家排在这里的网格里。
+       每块面板 = 棋盘 + HOLD + NEXT + 名字（名字在场地下方）；人数太多时才隐藏其他人的 HOLD/NEXT。 -->
+  <div class="melee-wrap" id="meleeWrap">
+    <div class="melee-grid" id="meleeGrid"></div>
   </div>
 
 </main>
@@ -220,6 +265,15 @@
           <label>出块间隔 SPAWN<i>方块锁定到下一块出现之间的过渡时长，也是预输入的窗口</i></label>
           <input type="range" id="inSpawn" min="0" max="300" step="10">
           <output id="outSpawn"></output>
+        </div>
+        <div class="field">
+          <label>防止误硬降<i>自动锁定后的一小段时间内，按硬降键不生效：避免「这一块刚自己锁上、下一块刚出场就被连打的硬降键秒落」。只有当「出块间隔」比下面的窗口短时才看得出来</i></label>
+          <div class="switch" id="swHardGuard" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>防误硬降窗口<i>自动锁定后多久内的硬降键忽略，默认 50ms；设为 0 = 关闭</i></label>
+          <input type="range" id="inHardGuardMs" min="0" max="200" step="10">
+          <output id="outHardGuardMs"></output>
         </div>
         <div class="field">
           <label>消行延迟 CLEAR<i>消行到塌落之间的停顿；测试时可以调 0（立刻塌落，整体更快）</i></label>
@@ -330,7 +384,7 @@
         <div class="rule"><b>暂存 HOLD</b><span>马拉松模式每个方块只能暂存一次，可与暂存位互换；练习模式不限次数。暂存不重置锁定延迟。</span></div>
         <div class="rule"><b>速度 · 20G</b><span>下落间隔由标准公式直接算出：每格秒数 = (0.8 − (Level−1)×0.007)^(Level−1)，18 级约 1.48ms（≈11G），19 级约 0.82ms（≈20G），之后由每帧 20 格的上限封顶。1G 以下（13 级及以前）界面用「ms/格」显示重力，14 级起达到 1G 以上改用 G。锁定延迟在 19 级前直接用设置滑块；20 级起把高阶锁定表的 M1 映射到 20 级、M2 到 21 级……一直到 M21 对应 40 级（491.6ms → 91.6ms），并取滑块值与表值中的较小值。</span></div>
         <div class="rule"><b>Lock Delay</b><span>方块触地后仍保留可操作窗口，移动或旋转会重置计时，重置次数有上限。次数用尽时不会直接锁死：先以最高重力把方块下压，逐格检测碰撞、不会穿过已有方块，落到重置高度以下后刷新重置次数与重置高度；下方连一格空间都没有才原地立即锁定。</span></div>
-        <div class="rule"><b>DAS / ARR</b><span>按住方向键先等待首次重复延迟，之后按间隔连续移动，间隔为 0 时一步到边。</span></div>
+        <div class="rule"><b>DAS / ARR</b><span>按住方向键先等待首次重复延迟，之后按间隔连续移动，间隔为 0 时一步到边。按下那一刻的那 1 格如果被墙 / 方块挡住，不会丢：只要局面重新有空间（下落一格、旋转、左右移动、出块都会触发），立刻补上这 1 格，不必等 DAS 充满；补上之后 DAS 的计时不变，后续仍按原来节奏续移。</span></div>
         <div class="rule"><b>软降 / 硬降</b><span>软降加速下落并逐格加分，SDF 设为 0 时按住即一步到底（速度封顶 20G = 1200 格/秒，逐格检测、不会穿模）；硬降立即落底并锁定，两者优先级高于重力。</span></div>
         <div class="rule"><b>T-Spin 判定</b><span>由旋转造成的落位（最后一步是旋转）+ T 中心四角至少 3 格被占据；两个"正面角"都占为完整 T-Spin，否则为 Mini，使用末段大偏移踢墙时按完整计。</span></div>
         <div class="rule"><b>Back-to-Back</b><span>四行消除、T-Spin 消除与全消（Perfect Clear）视为"困难线"，连续出现时后续困难线得分 ×1.5 并额外响一记镲声，普通单双三行消除会中断连击。</span></div>
@@ -379,5 +433,7 @@
 <script>{{SCRIPT7}}</script>
 <script>{{SCRIPT8}}</script>
 <script>{{SCRIPT9}}</script>
+<script>{{SCRIPT10}}</script>
+<script>{{SCRIPT11}}</script>
 </body>
 </html>

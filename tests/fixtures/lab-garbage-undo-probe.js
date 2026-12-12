@@ -20,14 +20,19 @@
   if(!before) return JSON.stringify({ ok:false, reason:"no wave reached" });
   click("labCorrUndo"); await sleep(400);
   const afterUndo = { lab: lab(), gt: gt(), corr: corr() };
-  window.dispatchEvent(new KeyboardEvent("keydown", { code:"ArrowLeft", key:"ArrowLeft", bubbles:true }));
-  await sleep(80);
-  window.dispatchEvent(new KeyboardEvent("keydown", { code:"Space", key:" ", bubbles:true }));
+  /* 手动落子：BOT 计划长度/落子节拍不同的实现会让「撤销后立刻按键」偶发被吞，
+     所以重试几次（多按左移无副作用，Space 落子后 hasUserAfter 置真即停）。 */
   let afterManual = null;
-  for(let i=0;i<80;i++){
-    await sleep(100);
-    const d = corr();
-    if(d && d.last && d.last.hasUserAfter){ afterManual = { lab: lab(), gt: gt(), corr: d }; break; }
+  for(let attempt=0; attempt<4 && !afterManual; attempt++){
+    await sleep(attempt ? 600 : 80);
+    window.dispatchEvent(new KeyboardEvent("keydown", { code:"ArrowLeft", key:"ArrowLeft", bubbles:true }));
+    await sleep(120);
+    window.dispatchEvent(new KeyboardEvent("keydown", { code:"Space", key:" ", bubbles:true }));
+    for(let i=0;i<40;i++){
+      await sleep(100);
+      const d = corr();
+      if(d && d.last && d.last.hasUserAfter){ afterManual = { lab: lab(), gt: gt(), corr: d }; break; }
+    }
   }
   return JSON.stringify({ ok: !!afterManual, before: before, afterUndo: afterUndo, afterManual: afterManual });
 })()

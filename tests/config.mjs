@@ -1,4 +1,4 @@
-/* 快速回归测试套件配置
+﻿/* 快速回归测试套件配置
    ----------------------------------------------------------------------------
    改完 BOT 代码（src/shared/bot/ 模块 / deepseek-quad.js / 引擎里 BOT 区）后：
      node tests/run.mjs            # fast（默认，~15 秒，语法 + 固定种子 golden）
@@ -43,6 +43,14 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "simrules",
+    sim: "node",
+    title: "模拟器规则对齐（0 消行 T-Spin：吃垃圾 + combo=-1）",
+    args: ["tests/sim-rules.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
     id: "softland",
     sim: "node",
     title: "对战 BOT 搜索支持软降落点（屋檐下 tuck）",
@@ -53,7 +61,7 @@ export const SUITES = [
   {
     id: "battledig",
     sim: "node",
-    title: "对战 BOT 挖掘救援（可见 7 块、无时间预算）",
+    title: "对战 BOT 卡死盘面：计划合法 + 确定性 + 无 planErrors",
     args: ["tests/battle-dig.test.mjs"],
     timeoutMs: 120000,
     modes: ["fast", "standard", "full"],
@@ -61,7 +69,7 @@ export const SUITES = [
   {
     id: "holdiquad",
     sim: "node",
-    title: "对战 BOT hold-I 两步四消前瞻（截图局面）",
+    title: "对战 BOT hold-I 前瞻（截图局面：先把 I 存起来）",
     args: ["tests/hold-i-quad.test.mjs"],
     timeoutMs: 60000,
     modes: ["fast", "standard", "full"],
@@ -69,7 +77,7 @@ export const SUITES = [
   {
     id: "stackbeam",
     sim: "node",
-    title: "堆叠 beam 规划（DeepSeek-Quad）可执行 + 确定性",
+    title: "对战 BOT 深搜规划：根计划可执行 + 确定性",
     args: ["tests/stack-beam.test.mjs"],
     timeoutMs: 120000,
     modes: ["fast", "standard", "full"],
@@ -88,6 +96,22 @@ export const SUITES = [
     title: "DeepSeek-Zero 模块（激活/版本/确定性/页面内联同步）",
     args: ["tests/zero-module.test.mjs"],
     timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
+    id: "botsfx",
+    sim: "node",
+    title: "BOT 侧音效 / 等待对齐（右侧 B2B 镲声 + 单步只冻动作不冻场地）",
+    args: ["tests/bot-sfx-wait.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
+    id: "online",
+    sim: "node",
+    title: "本地联机服务器：加入 / 落块 / 攻击延迟 / 无伤害穿透",
+    args: ["tools/server/test-online.mjs"],
+    timeoutMs: 120000,
     modes: ["fast", "standard", "full"],
   },
   {

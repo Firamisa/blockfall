@@ -3,21 +3,21 @@
  "id": "backfire",
  "mode": "standard",
  "args": [
-  "C:\\Users\\Firamisa\\OneDrive\\文档\\deepseek-harness\\方块狂潮-20261122-121123\\_debug\\lab-sim.mjs",
+  "C:\\Users\\Firamisa\\OneDrive\\文档\\deepseek-harness\\方块狂潮-20261122-121123\\tools\\sim\\lab-sim.mjs",
   "--seeds=1,2",
   "--n=100",
   "--json",
   "--trace",
   "--backfire"
  ],
- "createdAt": "2026-12-02T01:46:00.847Z",
+ "createdAt": "2026-12-09T05:53:20.154Z",
  "source": {
-  "planner": "src\\shared\\bot-planner.js",
+  "planner": "src/shared/bot/ (模块拼接)",
   "engine": "src\\shared\\engine.js",
-  "plannerSha": "e71d66ee7144",
-  "plannerBytes": 368154,
-  "engineSha": "7d7df0103f4f",
-  "engineBytes": 509023,
+  "plannerSha": "a09b1ec7d223",
+  "plannerBytes": 371249,
+  "engineSha": "2362dcddbf20",
+  "engineBytes": 527865,
   "flags": {
    "BOT_MAX_DEPTH": 3
   },

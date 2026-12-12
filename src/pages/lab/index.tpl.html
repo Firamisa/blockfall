@@ -6,7 +6,7 @@
 <title>方块狂潮 BLOCKFALL</title>
 <style>{{STYLE}}</style>
 </head>
-<body>
+<body data-page="lab">
 
 <!-- SECTION: topbar markup -->
 <header class="topbar">
@@ -189,6 +189,15 @@
           <output id="outSpawn"></output>
         </div>
         <div class="field">
+          <label>防止误硬降<i>自动锁定后的一小段时间内，按硬降键不生效：避免「这一块刚自己锁上、下一块刚出场就被连打的硬降键秒落」。只有当「出块间隔」比下面的窗口短时才看得出来</i></label>
+          <div class="switch" id="swHardGuard" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
+          <label>防误硬降窗口<i>自动锁定后多久内的硬降键忽略，默认 50ms；设为 0 = 关闭</i></label>
+          <input type="range" id="inHardGuardMs" min="0" max="200" step="10">
+          <output id="outHardGuardMs"></output>
+        </div>
+        <div class="field">
           <label>消行延迟 CLEAR<i>消行到塌落之间的停顿；测试时可以调 0（立刻塌落，整体更快）</i></label>
           <input type="range" id="inClear" min="0" max="600" step="10">
           <output id="outClear"></output>
@@ -317,5 +326,6 @@
 <script>{{SCRIPT8}}</script>
 <script>{{SCRIPT9}}</script>
 <script>{{SCRIPT10}}</script>
+<script>{{SCRIPT11}}</script>
 </body>
 </html>

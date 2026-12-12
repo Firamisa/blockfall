@@ -3,5 +3,5 @@
   "source": "挖掘挑战.html",
   "engine": "../../shared/engine.js",
   "styles": ["style.css"],
-  "scripts": ["puzzle.js", "dig.js"]
+  "scripts": ["puzzle.js", "dig.js", "../../shared/menu.js"]
 }

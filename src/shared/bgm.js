@@ -1,10 +1,11 @@
 /* ============================================================
-   方块狂潮 · 背景音乐（J-Trance v12 · 160 小节完整作品）
+   方块狂潮 · 背景音乐（J-Trance v14 混合版 · 176 小节）
    ------------------------------------------------------------
-   • F# 小调 / 140 BPM / 4-4 / 16 分网格；整曲 160 小节 ≈ 4:37
-   • 完整曲式：Intro 16 → Verse 24 → Build 8 → Drop1 32 →
-               Break 24 → Build2 8 → Drop2 32 → Outro 16
-     （全部为 8 小节乐句的整数倍，段落长度 8/16/24/32，无零碎小节）
+   • v13.16 骨架 + v12 的 Build/Drop 编曲（见 part1b-hybrid.js）
+   • F# 小调 / 140 BPM / 4-4 / 16 分网格；整曲 176 小节 ≈ 5:05
+   • 完整曲式：Intro 16 → Verse 16 → VerseB 16 → Build1 16 →
+               Drop1 32 → Break 16 → Build2 16 → Drop2 32 → Outro 16
+     （全部为 8 小节乐句的整数倍，段落长度 16/32，无零碎小节）
    • 多旋律重叠递进：
        M1 星轨电光  v7 Electro / Wide Saw 主旋律   Drop1 主奏 / Drop2 M1c 升华
        M2 回声      Crystal FM 钟琴对位             Drop1 后半进入，与 M1 做 16 分 hocket
@@ -21,7 +22,7 @@
 (function(){
 "use strict";
 
-var API = { version: 12 };
+var API = { version: 14, rev: "14.0-hybrid" };
 
 /* ============================================================
    1. 时间 / 音高基础
@@ -30,9 +31,9 @@ var BPM = 140;
 var STEPS_PER_BAR = 16;
 var STEP_DUR = 60 / BPM / 4;               // 16 分 = 107.142857ms
 var BAR_DUR = STEP_DUR * STEPS_PER_BAR;    // 小节 = 1714.2857ms
-var TOTAL_BARS = 200;                      // 16+16+16+8+32+16+16+32+32+16
+var TOTAL_BARS = 176;                      // 16+16+16+16+32+16+16+32+16
 var TAIL = 3.2;                            // 结尾混响余韵
-var FULL_SONG_SEC = Math.round((TOTAL_BARS * BAR_DUR + TAIL) * 10) / 10; // ≈346.1s ≈ 5:46
+var FULL_SONG_SEC = Math.round((TOTAL_BARS * BAR_DUR + TAIL) * 10) / 10; // 176 小节
 var LOOKAHEAD = 0.50;                      // 实时排程前瞻：容忍约 0.5s 主线程卡顿
 var TICK_MS = 25;
 var STALL_MS = 400;                        // 超过这个间隔判定为「排程前瞻快被吃光」的卡顿
@@ -121,11 +122,24 @@ var BANK_A3 = [CH7["F#m9"], CH7["Dmaj9"], CH7["Aadd9/C#"], CH7["E6"],
                CH7["Dmaj7"], CH7["Eadd9"], CH7["C#7"], CH7["F#m9"]]; // cyber 的 E# 导音和声
 var BANK_B = [CH["Dmaj9"], CH["E7"], CH["C#m7"], CH["F#m7"],
               CH["Dmaj9"], CH["E7"], CH["Aadd9"], CH["C#7sus4"]];      // 保留兼容（verse 已改用主段和声）
+/* v13.4：主歌 B 第 2 乐句的后 4 小节换成 Bm9 · C#7 · Dmaj9 · Eadd9（ii–V7–VI–VII），
+   作为进入 Build 1 前的“转向”；前 4 小节保持 BANK_B2 不变。 */
+var BANK_B2C = [CH7["Dmaj9"], CH["E7"], CH7["C#m7"], CH7["F#m9"],
+                CH7["Bm9"], CH7["C#7"], CH7["Dmaj9"], CH7["Eadd9"]];
+
+/* v13.2 Verse B 新走向（IV–V–iii–vi | ii–V9–III–V7sus）：比 v12 的重复 D–E 多出 F#m9/Bm9 两个色彩级，
+   第 8 小节 C#7sus4 仍解决到 C#7（E# 导音）；钢琴 M3 主题的强拍全部匹配。 */
+var BANK_B2 = [CH7["Dmaj9"], CH["E7"], CH7["C#m7"], CH7["F#m9"],
+               CH7["Bm9"], CH7["Eadd9"], CH["Aadd9"], CH7["C#7sus4"]];
 var BANK_C = [CH7["Dmaj9"], CH7["Eadd9"], CH7["F#m11"], CH7["Aadd9/C#"],
               CH7["Bm9"], CH7["C#m7"], CH7["Dmaj9"], CH7["C#7sus4"]];
 var BANK_INTRO = BANK_A.slice();
 var BANK_OUTRO = [CH7["F#m9"], CH7["Dmaj9"], CH7["Aadd9/C#"], CH7["E6"],
                   CH7["Dmaj7"], CH7["Eadd9"], CH7["C#7sus4"], CH7["F#m9"]];
+/* v13 新终章和声：IV–V–vi–III | IV–V–V7–i（王道進行感），与主段 CH_A 完全不同，
+   给第三座高潮（终章）一个“换和声不换调”的新鲜色彩；第 7 小节 C#7 提供 E# 导音。 */
+var BANK_FINAL = [CH7["Dmaj9"], CH7["Eadd9"], CH7["F#m9"], CH7["Aadd9/C#"],
+                  CH7["Dmaj9"], CH7["Eadd9"], CH7["C#7"], CH7["F#m9"]];
 
 /* ============================================================
    3. 旋律库（16 分网格；[pos, 音名, 时值(16分), 重音?]）
@@ -182,6 +196,187 @@ var M1C = compileMelody([
   [[0,"F#6",6,1],[6,"E6",2],[8,"C#6",4],[12,"A5",2],[14,"B5",2]]
 ]);
 
+/* ============================================================
+   v13 新增旋律：多主旋律融合 + 反重复变奏
+   ------------------------------------------------------------
+   设计原则：
+   · 每条 8 小节表要么是“新主题”，要么是“保留前 4 小节动机的变奏”；
+   · 强拍（0/4/8/12）全部落在当小节和弦音或 9/11/13 色彩音；
+   · 高音线 76–93 / 中音线 60–88 / 低音线 43–64 分工，避免同音区堆叠；
+   · 同一张表在同段内最多字面出现 2 次，且每次的对位伙伴/音色/八度不同。
+   ============================================================ */
+
+/* M1D 星轨电光 · P3 变奏：保留 M1 前 4 小节动机，后半句改写为上升句 + 开放终止（Dmaj7→Eadd9→C#m7→F#m9）。 */
+var M1D = compileMelody([
+  [[0,"C#5",3,1],[3,"E5",3],[6,"F#5",2],[8,"G#5",2,1],[10,"A5",3],[13,"E5",3]],
+  [[0,"F#5",4,1],[4,"E5",2],[6,"C#5",2],[8,"A4",3,1],[11,"E5",3],[14,"F#5",2]],
+  [[0,"E5",3,1],[3,"B4",3],[6,"C#5",2],[8,"E5",3,1],[11,"A5",3],[14,"G#5",2]],
+  [[0,"F#5",3],[3,"E5",3],[6,"B4",4,1],[10,"E5",2],[12,"G#5",2],[14,"B5",2]],
+  [[0,"A5",3,1],[3,"C#6",3],[6,"F#5",2],[8,"D5",2,1],[10,"E6",2],[13,"C#6",3]],
+  [[0,"G#5",3,1],[3,"B5",3],[6,"E6",2],[8,"F#6",4,1],[12,"B5",2],[14,"G#5",2]],
+  [[0,"C#6",3,1],[3,"B5",2],[5,"G#5",3],[8,"E6",4,1],[12,"B5",2],[14,"G#5",2]],
+  [[0,"A5",4,1],[4,"C#6",2],[6,"E6",2],[8,"F#6",4,1],[12,"C#6",4,1]]
+]);
+
+/* M1E 星轨电光 · P4 变奏：前 4 小节同 M1，后半句密度加大、第 8 小节交给 M1END 收 A。 */
+var M1E = compileMelody([
+  [[0,"C#5",3,1],[3,"E5",3],[6,"F#5",2],[8,"G#5",2,1],[10,"A5",3],[13,"E5",3]],
+  [[0,"F#5",4,1],[4,"E5",2],[6,"C#5",2],[8,"A4",3,1],[11,"E5",3],[14,"F#5",2]],
+  [[0,"E5",3,1],[3,"B4",3],[6,"C#5",2],[8,"E5",3,1],[11,"A5",3],[14,"G#5",2]],
+  [[0,"F#5",3],[3,"E5",3],[6,"B4",4,1],[10,"E5",2],[12,"G#5",2],[14,"B5",2]],
+  [[0,"A5",2,1],[2,"C#6",3,1],[5,"E6",3],[8,"A5",3,1],[11,"C#6",3],[14,"E6",2]],
+  [[0,"B5",4,1],[4,"G#5",2],[6,"B5",2],[8,"E6",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"C#6",3,1],[3,"G#5",2],[6,"E6",3],[8,"G#5",3,1],[11,"B5",3],[14,"C#6",2]],
+  [[0,"C#6",4,1],[4,"A5",2],[6,"F#5",2],[8,"G#5",4,1],[12,"B5",2],[14,"C#6",2]]
+]);
+
+/* M1CB 升华 · 变奏（Drop2 P3 主音B / 终章 P2 主音B）：保留 M1C 前 4 小节，后半句改写为高音区推进。 */
+var M1CB = compileMelody([
+  [[0,"F#5",3,1],[3,"A5",3],[6,"C#6",2],[8,"E6",4,1],[12,"C#6",2],[14,"B5",2]],
+  [[0,"A5",4,1],[4,"F#5",2],[6,"E5",2],[8,"F#5",3,1],[11,"A5",3],[14,"C#6",2]],
+  [[0,"B5",3,1],[3,"A5",3],[6,"E5",2],[8,"A5",3,1],[11,"C#6",3],[14,"E6",2]],
+  [[0,"G#5",4,1],[4,"B5",2],[6,"E6",4,1],[10,"B5",2],[12,"G#5",2],[14,"E5",2]],
+  [[0,"A5",3,1],[3,"C#6",3],[6,"E6",2],[8,"E6",4,1],[12,"E6",2],[14,"C#6",2]],
+  [[0,"B5",3,1],[3,"E6",3],[6,"F#6",2],[8,"F#6",4,1],[12,"E6",2],[14,"B5",2]],
+  [[0,"C#6",4,1],[4,"G#5",2],[6,"B5",2],[8,"E6",4,1],[12,"C#6",2],[14,"B5",2]],
+  [[0,"A5",3,1],[3,"F#5",3],[6,"C#6",2],[8,"E6",4,1],[12,"E6",2],[14,"C#6",2]]
+]);
+
+/* M1CC 终章版主音 B（配 BANK_FINAL）：保留 M1C 的高音区气质，但每小节和弦音改配王道進行。 */
+var M1CC = compileMelody([
+  [[0,"A5",3,1],[3,"F#5",3],[6,"A5",2],[8,"C#6",4,1],[12,"E6",2],[14,"A5",2]],
+  [[0,"B5",3,1],[3,"G#5",3],[6,"B5",2],[8,"E6",4,1],[12,"F#6",2],[14,"B5",2]],
+  [[0,"C#6",3,1],[3,"A5",3],[6,"C#6",2],[8,"F#6",4,1],[12,"E6",2],[14,"C#6",2]],
+  [[0,"E6",3,1],[3,"C#6",3],[6,"E6",2],[8,"E6",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"F#6",3,1],[3,"A5",3],[6,"D6",2],[8,"A5",3,1],[11,"F#6",3],[14,"E6",2]],
+  [[0,"G#6",3,1],[3,"B5",3],[6,"E6",2],[8,"B5",3,1],[11,"G#6",3],[14,"F#6",2]],
+  [[0,"E#6",3,1],[3,"G#5",3],[6,"C#6",2],[8,"G#5",4,1],[12,"B5",2],[14,"G#5",2]],
+  [[0,"C#6",4,1],[4,"A5",2],[6,"F#5",2],[8,"C#6",4,1],[12,"A5",2],[14,"F#5",2]]
+]);
+
+/* M1CD 终章版主音 B · 变奏：后半句改成 16 分推进，用在终章 P3。 */
+var M1CD = compileMelody([
+  [[0,"A5",3,1],[3,"F#5",3],[6,"A5",2],[8,"C#6",4,1],[12,"E6",2],[14,"A5",2]],
+  [[0,"B5",3,1],[3,"G#5",3],[6,"B5",2],[8,"E6",4,1],[12,"F#6",2],[14,"B5",2]],
+  [[0,"C#6",3,1],[3,"A5",3],[6,"C#6",2],[8,"F#6",4,1],[12,"E6",2],[14,"C#6",2]],
+  [[0,"E6",3,1],[3,"C#6",3],[6,"E6",2],[8,"E6",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"A5",2,1],[2,"D6",2],[4,"F#6",3,1],[8,"E6",2],[10,"A5",2],[12,"D6",3,1],[15,"F#6",2]],
+  [[0,"B5",2,1],[2,"E6",2],[4,"G#6",3,1],[8,"F#6",2],[10,"B5",2],[12,"E6",3,1],[15,"G#6",2]],
+  [[0,"G#5",2,1],[2,"C#6",2],[4,"E#6",3,1],[8,"G#6",2],[10,"E#6",2],[12,"B5",3,1],[15,"G#5",2]],
+  [[0,"A5",3,1],[3,"C#6",3],[6,"F#6",2],[8,"C#6",4,1],[12,"A5",4,1]]
+]);
+
+/* M9 银翼（新主题 1，高音区）：与 M1 做 16 分 hocket，Drop1 P2 由主音 B 进入；
+   第 7 小节只用 C#/G#/B（同时兼容 CH_A 的 C#m7 与 CH_A3 的 C#7，不含三音）。 */
+/* M2D 回声 · v13.1 稀疏对位（钟琴）：每小节 2–3 个长音，配 BANK_A / A3；
+   与 M1/M10 的密集 16 分形成「一密一疏」，只做明显的高音答句，不再用 16 分 plink。 */
+/* M2D 回声 · v13.3 正拍稀疏对位（钟琴）：Drop1 P3/P4、Drop2 P1/P2；
+   每小节 2 个正拍长音，与钢琴 B 错开音高。 */
+var M2D = compileMelody([
+  [[0,"F#5",8],[8,"A5",8]],
+  [[4,"A5",8],[12,"F#5",4]],
+  [[0,"C#6",8],[8,"E5",8]],
+  [[4,"G#5",8],[12,"B5",4]],
+  [[0,"F#5",8],[8,"A5",8]],
+  [[4,"B5",8],[12,"G#5",4]],
+  [[0,"G#5",8],[8,"E5",8]],
+  [[4,"A5",8],[12,"F#5",4]]
+]);
+
+/* M9 银翼 · v13.1 稀疏版（主音 B，Drop1 P2 / Drop2 P1–P2）：每小节 2–3 个长音，
+   与 M1/M10 的密集 16 分形成「一密一疏」；强拍落在和弦音，长音只在 A 的空隙处起音。 */
+/* M9 银翼 · v13.3 正拍稀疏版（Drop1 P2–P4，钢琴）：每小节 2 个长音、起音全在正拍，
+   与 M1 的切分 16 分互补；长音避让 M1 的同格长音。 */
+var M9 = compileMelody([
+  [[0,"A5",8],[8,"C#6",8]],
+  [[4,"A5",8],[12,"F#5",4]],
+  [[0,"A5",8],[8,"C#6",8]],
+  [[4,"B5",8],[12,"G#5",4]],
+  [[0,"E5",8],[8,"A5",8]],
+  [[4,"B5",8],[12,"G#5",4]],
+  [[0,"E5",8],[8,"G#5",8]],
+  [[4,"C#6",8],[12,"A5",4]]
+]);
+
+/* M9B 银翼 · 变奏（Drop1 P3–P4 主音 B / Drop2 P4 钟琴对位）：前 4 小节同 M9，后半句换高音答句。 */
+/* M9B 银翼 · 稀疏变奏（Drop1 P3–P4、Drop2 P3–P4）：换强拍落点，避免与 M9 一模一样。 */
+/* M9B 银翼 · v13.3 正拍变奏（Drop1 P3–P4）：换一组正拍落点，避免与 M9 一模一样。 */
+var M9B = compileMelody([
+  [[4,"C#6",8],[12,"A5",4]],
+  [[0,"C#5",8],[8,"A5",8]],
+  [[4,"C#6",8],[12,"E5",4]],
+  [[0,"B5",8],[8,"G#5",8]],
+  [[4,"A5",8],[12,"D6",4]],
+  [[0,"E5",8],[8,"B5",8]],
+  [[4,"B5",8],[12,"E5",4]],
+  [[0,"A5",8],[8,"C#6",8]]
+]);
+
+/* M9C 银翼 · 终章版（配 BANK_FINAL：Dmaj9/Eadd9/F#m9/Aadd9/C#/Dmaj9/Eadd9/C#7/F#m9）；
+   第 7 小节 C#7 上使用 E#6 导音，是全曲少数允许的半音色彩。 */
+/* M9C 银翼 · 终章稀疏版（配 BANK_FINAL）：第 7 小节 C#7 只用 G#/B，避开 E 与 E#。 */
+/* M9C 银翼 · 终章正拍稀疏版（配 BANK_FINAL）：每小节 2 个正拍长音，第 7 小节 C#7 用 G#/B。 */
+var M9C = compileMelody([
+  [[0,"A5",8],[8,"E6",8]],
+  [[4,"B5",8],[12,"E6",4]],
+  [[0,"C#6",8],[8,"C#6",8]],
+  [[4,"E6",8],[12,"C#6",4]],
+  [[0,"A5",8],[8,"A5",8]],
+  [[4,"B5",8],[12,"E6",4]],
+  [[4,"B5",8],[12,"G#5",4]],
+  [[0,"A5",8],[8,"C#6",8]]
+]);
+
+/* M10 逆流（新主题 2，中音区 Wide Saw）：Drop2 P1 登场；动机为“上行四度 + 下行级进”，
+   第 7 小节只用 C#/G#/B 以兼容 CH_A3 的 C#7 与 CH_A2 的 C#m7。 */
+var M10 = compileMelody([
+  [[0,"A5",3,1],[3,"F#5",2],[5,"C#5",2],[8,"E5",4,1],[12,"C#5",2],[14,"E5",2]],
+  [[0,"F#5",4,1],[4,"E5",2],[6,"C#5",2],[8,"D5",4,1],[12,"F#5",2],[14,"A5",2]],
+  [[0,"C#5",3,1],[3,"E5",2],[5,"A5",2],[8,"B4",4,1],[12,"E5",2],[14,"A5",2]],
+  [[0,"B4",3,1],[3,"E5",3],[6,"G#5",2],[8,"C#5",4,1],[12,"G#5",2],[14,"B5",2]],
+  [[0,"A5",4,1],[4,"F#5",2],[6,"D5",4,1],[10,"A5",2],[12,"C#6",4,1]],
+  [[0,"G#5",4,1],[4,"E5",2],[6,"B4",4,1],[10,"E5",2],[12,"F#5",4,1]],
+  [[0,"C#5",2,1],[2,"G#5",2],[4,"B5",3,1],[8,"C#6",2],[10,"G#5",2],[12,"B5",3,1],[15,"G#5",2]],
+  [[0,"A5",4,1],[4,"C#5",2],[6,"F#5",2],[8,"E5",4,1],[12,"C#5",2],[14,"A4",2]]
+]);
+
+/* M10B 逆流 · 变奏（Drop2 P3，CH_A2）：前 4 小节同 M10 动机的高八度化，后半句加密。 */
+var M10B = compileMelody([
+  [[0,"C#6",2,1],[2,"A5",2],[4,"F#5",3,1],[8,"A5",2],[10,"C#6",2],[12,"E6",3,1],[15,"C#6",2]],
+  [[0,"A5",2,1],[2,"F#5",2],[4,"E5",3,1],[8,"F#5",2],[10,"A5",2],[12,"C#6",3,1],[15,"A5",2]],
+  [[0,"E5",2,1],[2,"C#6",2],[4,"A5",3,1],[8,"C#6",2],[10,"E6",2],[12,"B5",3,1],[15,"A5",2]],
+  [[0,"B5",2,1],[2,"G#5",2],[4,"E6",3,1],[8,"B5",2],[10,"G#5",2],[12,"C#6",3,1],[15,"B5",2]],
+  [[0,"A5",3,1],[3,"C#6",3],[6,"F#6",2],[8,"E6",4,1],[12,"D6",2],[14,"A5",2]],
+  [[0,"B5",3,1],[3,"E6",3],[6,"G#6",2],[8,"F#6",4,1],[12,"E6",2],[14,"B5",2]],
+  [[0,"G#5",3,1],[3,"C#6",3],[6,"E6",2],[8,"G#5",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"A5",4,1],[4,"F#5",2],[6,"C#6",2],[8,"E6",4,1],[12,"C#6",2],[14,"A5",2]]
+]);
+
+/* M10C 逆流 · 终局变奏（Drop2 P4 全奏）：琶音式上升，把主题推到最高点。 */
+var M10C = compileMelody([
+  [[0,"F#6",2,1],[2,"C#6",2],[4,"A5",3,1],[8,"C#6",2],[10,"F#6",2],[12,"E6",3,1],[15,"C#6",2]],
+  [[0,"E6",2,1],[2,"D6",2],[4,"A5",3,1],[8,"C#6",2],[10,"E6",2],[12,"A5",3,1],[15,"F#5",2]],
+  [[0,"E6",2,1],[2,"C#6",2],[4,"A5",3,1],[8,"C#6",2],[10,"E6",2],[12,"E6",3,1],[15,"C#6",2]],
+  [[0,"E6",2,1],[2,"B5",2],[4,"G#5",3,1],[8,"B5",2],[10,"E6",2],[12,"C#6",3,1],[15,"B5",2]],
+  [[0,"F#6",2,1],[2,"D6",2],[4,"A5",3,1],[8,"F#6",2],[10,"E6",2],[12,"A5",3,1],[15,"C#6",2]],
+  [[0,"G#6",2,1],[2,"E6",2],[4,"B5",3,1],[8,"G#6",2],[10,"F#6",2],[12,"E6",3,1],[15,"B5",2]],
+  [[0,"E6",2,1],[2,"C#6",2],[4,"G#5",3,1],[8,"B5",2],[10,"E6",2],[12,"G#5",3,1],[15,"B5",2]],
+  [[0,"C#6",4,1],[4,"A5",2],[6,"F#5",2],[8,"E6",4,1],[12,"C#6",2],[14,"F#5",2]]
+]);
+
+/* M11 暗涌（新主题 3，低音区旋律线）：8 分/切分移动的低音线条，替代 v12 里静止的 M6 长音，
+   只在 Drop 段提供“会走动的低音旋律”。第 7 小节只用 C#/G#/B（兼容 C#m7/C#7）。 */
+var M11 = compileMelody([
+  [[0,"F#3",4,1],[4,"A3",2],[6,"C#4",2],[8,"E4",4,1],[12,"C#4",2],[14,"A3",2]],
+  [[0,"D4",4,1],[4,"F#3",2],[6,"A3",2],[8,"C#4",4,1],[12,"A3",2],[14,"F#3",2]],
+  [[0,"C#4",4,1],[4,"E4",2],[6,"A3",2],[8,"B3",4,1],[12,"E4",2],[14,"C#4",2]],
+  [[0,"E4",4,1],[4,"B3",2],[6,"G#3",2],[8,"C#4",4,1],[12,"B3",2],[14,"G#3",2]],
+  [[0,"D4",4,1],[4,"A3",2],[6,"F#3",2],[8,"C#4",4,1],[12,"A3",2],[14,"D4",2]],
+  [[0,"E4",4,1],[4,"B3",2],[6,"G#3",2],[8,"F#3",4,1],[12,"G#3",2],[14,"B3",2]],
+  [[0,"C#4",4,1],[4,"G#3",2],[6,"B3",2],[8,"G#3",2],[10,"C#4",2],[12,"B3",3,1],[15,"G#3",2]],
+  [[0,"F#3",4,1],[4,"A3",2],[6,"C#4",2],[8,"E4",4,1],[12,"C#3",2],[14,"F#3",2]]
+]);
+
 /* M2 回声（Qwen 3.8 Omni Flash）：FM 钟琴对位旋律，恒不占强拍，与主旋律错位。 */
 var M2 = compileMelody([
   [[5,"E5",1],[6,"F#5",2],[9,"G#5",1],[10,"E5",1],[11,"C#5",1],[15,"A4",1]],
@@ -194,6 +389,30 @@ var M2 = compileMelody([
   [[5,"C#5",1],[6,"B4",1],[7,"C#5",1],[9,"F#5",1],[10,"C#5",1],[11,"B4",1],[15,"G#4",1]]
 ]);
 
+/* M2B 回声 · Drop 版变奏：比 M2 更主动的上升/下行序列对位，仍让开强拍；Drop1 P3–P4 与 Drop2 P3–P4 使用。 */
+var M2B = compileMelody([
+  [[3,"C#6",1],[5,"A5",1],[6,"C#6",2],[10,"E5",1],[11,"G#5",1],[15,"C#5",1]],
+  [[3,"F#5",1],[5,"A5",1],[6,"C#6",2],[10,"D5",1],[11,"F#5",1],[15,"A5",1]],
+  [[3,"E5",1],[5,"A5",1],[6,"C#6",2],[10,"C#5",1],[11,"E5",1],[15,"B4",1]],
+  [[3,"B5",1],[5,"G#5",1],[6,"E5",2],[10,"B4",1],[11,"C#5",1],[15,"G#4",1]],
+  [[3,"A5",1],[5,"F#5",1],[6,"C#6",2],[10,"D5",1],[11,"A5",1],[15,"F#5",1]],
+  [[3,"B5",1],[5,"G#5",1],[6,"E6",2],[10,"F#5",1],[11,"B5",1],[15,"G#5",1]],
+  [[3,"C#6",1],[5,"G#5",1],[6,"B5",2],[10,"E5",1],[11,"C#6",1],[15,"G#5",1]],
+  [[3,"A5",1],[5,"C#6",1],[6,"E6",2],[10,"C#5",1],[11,"A5",1],[15,"F#5",1]]
+]);
+
+/* M2C 回声 · Break 版：长音对位，配 CH_C；整段只有 3 个音/小节，用来呼吸而不是抢戏。 */
+var M2C = compileMelody([
+  [[0,"F#5",6,1],[6,"A5",6],[12,"E5",4]],
+  [[0,"G#5",6,1],[6,"B5",6],[12,"F#5",4]],
+  [[0,"C#6",6,1],[6,"A5",4],[10,"E5",6]],
+  [[0,"E5",6,1],[6,"A5",6],[12,"C#6",4]],
+  [[0,"F#5",6,1],[6,"A5",6],[12,"D5",4]],
+  [[0,"G#5",6,1],[6,"B5",6],[12,"E5",4]],
+  [[0,"F#5",6,1],[6,"A5",6],[12,"C#6",4]],
+  [[0,"G#5",6,1],[6,"B5",4],[10,"F#5",6]]
+]);
+
 /* M3 苍穹残响 · Breakdown（v7 LEAD_BREAK）：Break 钢琴主题 / Intro 钟琴前兆 / Outro 钢琴。 */
 var M3 = compileMelody([
   [[0,"A5",6],[6,"F#5",6],[12,"E5",4]],
@@ -204,6 +423,20 @@ var M3 = compileMelody([
   [[0,"G#5",6],[6,"B5",6],[12,"E5",4]],
   [[0,"F#5",6],[6,"A5",6],[12,"C#6",4]],
   [[0,"B5",8],[8,"G#5",4],[12,"E#5",4]]
+]);
+
+/* M3B 苍穹残响 · v13.4 主歌 B P2 改编版：前 4 小节同 M3，
+   后 4 小节按 BANK_B2C（Bm9 · C#7 · Dmaj9 · Eadd9）微调：
+   第 6 小节导音 E#5 从前一小节 B 解决过来，末小节改成 C#6 收束（Eadd9 的 13 音）。 */
+var M3B = compileMelody([
+  [[0,"A5",6],[6,"F#5",6],[12,"E5",4]],
+  [[0,"G#5",6],[6,"B5",6],[12,"E5",4]],
+  [[0,"C#6",6],[6,"B5",4],[10,"A5",6]],
+  [[0,"E5",6],[6,"A5",6],[12,"B5",4]],
+  [[0,"C#6",6],[6,"A5",6],[12,"F#5",4]],
+  [[0,"G#5",6],[6,"B5",6],[12,"E#5",4]],
+  [[0,"F#5",6],[6,"A5",6],[12,"C#6",4]],
+  [[0,"B5",8],[8,"G#5",4],[12,"C#6",4]]
 ]);
 
 /* M3T 苍穹残响（v7 taishi）：Outro 钟琴的宏大长线条。 */
@@ -230,6 +463,36 @@ var M7 = compileMelody([
   [[0,"A5",6,1],[6,"G#5",2],[8,"F#5",4],[12,"G#5",2],[14,"A5",2]]
 ]);
 
+/* M12 霓虹（新主题 4，终章段主旋律）：配 BANK_FINAL 的 IV–V–vi–III 王道進行，
+   大跳 + 长音，情绪比 Drop1/Drop2 更“歌”；第 7 小节 C#7 用 E#6 导音。 */
+/* M12 霓虹（终章主主题，v13.5 优化）：比 v13.2 更明确的“句子”：
+   第 1–4 小节是 IV–V–vi–III 的 4 小节问句（每小节 2 个音头 + 长音尾），
+   第 5–8 小节向上冲到 F#6/G#6，再在 C#7(E# 导音) 拉一下、落到 F#m9 的 A。 */
+var M12 = compileMelody([
+  [[0,"F#5",4,1],[4,"E5",2],[6,"C#5",2],[8,"D5",4,1],[12,"E5",4,1]],
+  [[0,"G#5",4,1],[4,"F#5",2],[6,"E5",2],[8,"B5",4,1],[12,"G#5",4,1]],
+  [[0,"C#6",4,1],[4,"A5",2],[6,"F#5",2],[8,"G#5",4,1],[12,"E5",4,1]],
+  [[0,"E6",4,1],[4,"C#6",2],[6,"A5",2],[8,"B5",4,1],[12,"E6",4,1]],
+  [[0,"F#6",6,1],[6,"E6",2],[8,"D6",4,1],[12,"A5",2],[14,"D6",2]],
+  [[0,"G#6",6,1],[6,"F#6",2],[8,"E6",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"E#6",4,1],[4,"G#6",2],[6,"E#6",2],[8,"B5",4,1],[12,"G#5",4,1]],
+  [[0,"A5",4,1],[4,"C#6",2],[6,"F#6",2],[8,"C#6",4,1],[12,"F#5",4,1]]
+]);
+
+/* M12B 霓虹 · 变奏（终章 P3–P4）：前半同 M12，后半改成 16 分推进 + 更强的终止。 */
+/* M12B 霓虹 · 变奏（终章 P3/P4）：前 4 小节换高音区答句，后半保持上扬，
+   让 P3/P4 与 P2 的 M12 有清晰区别，而不是同一句重复。 */
+var M12B = compileMelody([
+  [[0,"A5",4,1],[4,"F#5",2],[6,"E5",2],[8,"F#5",4,1],[12,"A5",4,1]],
+  [[0,"B5",4,1],[4,"G#5",2],[6,"F#5",2],[8,"G#5",4,1],[12,"B5",4,1]],
+  [[0,"C#6",4,1],[4,"A5",2],[6,"G#5",2],[8,"A5",4,1],[12,"C#6",4,1]],
+  [[0,"E6",4,1],[4,"C#6",2],[6,"B5",2],[8,"C#6",4,1],[12,"E6",4,1]],
+  [[0,"F#6",6,1],[6,"E6",2],[8,"D6",4,1],[12,"A5",2],[14,"D6",2]],
+  [[0,"G#6",6,1],[6,"F#6",2],[8,"E6",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"E#6",4,1],[4,"G#6",2],[6,"E#6",2],[8,"B5",4,1],[12,"G#6",4,1]],
+  [[0,"A5",4,1],[4,"C#6",2],[6,"F#6",2],[8,"C#6",4,1],[12,"A5",4,1]]
+]);
+
 /* M6 低音对位：中低音区（48–62 / C3–D4）长线条，填补 Drop 里 45–64 的空档。 */
 var M6 = compileMelody([
   [[0,"F#3",8],[8,"A3",8]],
@@ -246,6 +509,31 @@ var M6 = compileMelody([
 var M8 = compileMelody([
   [[0,"A5",12]], [[0,"F#5",12]], [[0,"E5",12]], [[0,"B5",12]],
   [[0,"C#6",12]], [[0,"A5",12]], [[0,"F#5",12]], [[0,"G#5",12]]
+]);
+
+/* M8B 圣咏 · v13 变奏（配主段 CH_A）：每小节两个长音，比 M8 的单长音更有内部流动；
+   合唱/弦乐用，Drop1 P4 与 Drop2 P2–P4 使用。 */
+var M8B = compileMelody([
+  [[0,"A5",8],[8,"F#5",8]],
+  [[0,"F#5",8],[8,"A5",8]],
+  [[0,"E5",8],[8,"C#6",8]],
+  [[0,"B5",8],[8,"G#5",8]],
+  [[0,"A5",8],[8,"C#6",8]],
+  [[0,"G#5",8],[8,"B5",8]],
+  [[0,"G#5",8],[8,"B5",8]],
+  [[0,"F#5",8],[8,"A5",8]]
+]);
+
+/* M8C 圣咏 · 终章变奏（配 BANK_FINAL）：第 7 小节 C#7 上只用 G#/B，避免与 E# 打架。 */
+var M8C = compileMelody([
+  [[0,"F#5",8],[8,"A5",8]],
+  [[0,"G#5",8],[8,"B5",8]],
+  [[0,"A5",8],[8,"C#6",8]],
+  [[0,"E5",8],[8,"C#6",8]],
+  [[0,"F#5",8],[8,"A5",8]],
+  [[0,"G#5",8],[8,"B5",8]],
+  [[0,"G#5",8],[8,"B5",8]],
+  [[0,"A5",8],[8,"F#5",8]]
 ]);
 
 /* M3END 终止：Outro 159–160 小节的钢琴收束（C#7sus4 → F#m9，强拍全部和弦音）。 */
@@ -273,9 +561,38 @@ var M1CEND = compileMelody([
   [], [], [], [], [], [], [],
   [[0,"F#6",6,1],[6,"E6",2],[8,"C#6",8,1]]
 ]);
+/* v13.8：Drop1 P4 倒数第 2 小节的导句（C#7 上走 G#/E#/B），最后一小节仍由 M1END 收 A。 */
+var M1END2 = compileMelody([
+  [], [], [], [], [], [],
+  [[0,"G#5",4,1],[4,"E5",2],[6,"G#5",2],[8,"B5",4,1],[12,"G#5",4,1]],
+  []
+]);
+/* v13.8：Drop2 P4 倒数第 2 小节的导句；bar7 仍由 M1CEND 收 C#。 */
+var M1CEND2 = compileMelody([
+  [], [], [], [], [], [],
+  [[0,"G#5",4,1],[4,"E5",2],[6,"G#5",2],[8,"B5",4,1],[12,"G#5",4,1]],
+  []
+]);
+/* v13.8：终章 P4 专用变奏（前 6 小节同 M12B；末两小节改成 G#6→E#6→C#6 的下行终止，不再与 Drop1 共用 M1END）。 */
+var M12C = compileMelody([
+  [[0,"A5",4,1],[4,"F#5",2],[6,"E5",2],[8,"F#5",4,1],[12,"A5",4,1]],
+  [[0,"B5",4,1],[4,"G#5",2],[6,"F#5",2],[8,"G#5",4,1],[12,"B5",4,1]],
+  [[0,"C#6",4,1],[4,"A5",2],[6,"G#5",2],[8,"A5",4,1],[12,"C#6",4,1]],
+  [[0,"E6",4,1],[4,"C#6",2],[6,"B5",2],[8,"C#6",4,1],[12,"E6",4,1]],
+  [[0,"F#6",6,1],[6,"E6",2],[8,"D6",4,1],[12,"A5",2],[14,"D6",2]],
+  [[0,"G#6",6,1],[6,"F#6",2],[8,"E6",4,1],[12,"B5",2],[14,"E6",2]],
+  [[0,"G#6",4,1],[4,"E#6",2],[6,"C#6",2],[8,"B5",4,1],[12,"C#6",4,1]],
+  [[0,"E6",4,1],[4,"C#6",2],[6,"G#5",2],[8,"C#6",4,1],[12,"F#5",4,1]]
+]);
 
 var MELODIES = { M1: M1, M1b: M1B, M1c: M1C, M1END: M1END, M1CEND: M1CEND,
-                 M2: M2, M3: M3, M3END: M3END, M3T: M3T, M6: M6, M7: M7, M8: M8 };
+                 M2: M2, M3: M3, M3END: M3END, M3B: M3B, M3T: M3T, M6: M6, M7: M7, M8: M8,
+                 /* v13 新增：反重复变奏 + 多主旋律主题 */
+                 M1D: M1D, M1E: M1E, M1CB: M1CB, M1CC: M1CC, M1CD: M1CD, M1END2: M1END2, M1CEND2: M1CEND2,
+                 M9: M9, M9B: M9B, M9C: M9C,
+                 M10: M10, M10B: M10B, M10C: M10C,
+                 M11: M11, M12: M12, M12B: M12B, M12C: M12C,
+                 M2B: M2B, M2C: M2C, M2D: M2D, M8B: M8B, M8C: M8C };
 
 /* 16 分 Pluck 琶音的序列（相对和弦 arp 数组下标） */
 var ARP_SEQ = [0,1,2,3, 4,5,6,7, 6,5,4,3, 2,1,0,1];
@@ -297,6 +614,8 @@ var DRUMS_BASE = {
   clap: false, clapAmp: 0.5, snare: false, snareAmp: 0.30,
   ride: false, shaker: false,
   snareRoll: 0,          // 0 无 / 1 八分 / 2 十六分 / 3 加速
+  snareKind: "default", snareTune: null,
+  ghost: false, ghostAmp: null,
   crash: false, fill: false
 };
 function D(o){ var d = {}, k; for(k in DRUMS_BASE) d[k] = DRUMS_BASE[k]; if(o) for(k in o) d[k] = o[k]; return d; }
@@ -313,6 +632,7 @@ function ph(cfg){
     stab: cfg.stab || null,
     arp: cfg.arp || null,
     lead: cfg.lead || null,
+    lead2: cfg.lead2 || null,
     counter: cfg.counter || null,
     descant: cfg.descant || null,
     piano: cfg.piano || null,
@@ -323,6 +643,7 @@ function ph(cfg){
     crescendo: cfg.crescendo || null,
     lowCounter: cfg.lowCounter || null,
     pedal: cfg.pedal || null,
+    noStopFx: !!cfg.noStopFx,
     barPatches: cfg.barPatches || null
   };
   return out;
@@ -358,6 +679,19 @@ function cfgForBar(phraseCfg, barInPhrase){
   }
   return out;
 }
+
+/* v13.10 鼓组 16 步 mask（1=该步触发） */
+var K_HALF = [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0];
+var K_SYNC = [1,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0];
+var K_FOUR = [1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0];
+var K_CUT  = [1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0];
+var S_BACK = [0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0];
+var C_BACK = [0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0];
+var S_CUT  = [0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0];
+var C_CUT  = [0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0];
+var G_PRE  = [0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1];
+var G_DROP = [0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1];
+var G_DROP2= [0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1];
 
 var SECTION_SPECS = [
   /* ---------- Intro（16 小节）：Kick/Hat 由闷到亮 → 暗 Pad 渗入 → Sub/Arp 浮现 → 无缝进 Verse ---------- */
@@ -437,7 +771,7 @@ var SECTION_SPECS = [
     phrases: [
       ph({
         /* P1：sync kick 0/6/10 + half-time snare + rim，钢琴 M3 主题，M2 钟琴对位 */
-        bank: BANK_B, decor: 2,
+        bank: BANK_B2, decor: 2,
         pad: { amp: 0.13, cut: 2400, gate: 0.30 },
         drums: D({ kick: "four", kickAmp: 0.68, kickCut: 1500, hat: "16", hatAmp: 0.12, open: true, shaker: true, clap: true, clapAmp: 0.30, snare: true, snareAmp: 0.16 }),
         bass: { mode: "off", amp: 0.18, cut: 1300 },
@@ -445,125 +779,156 @@ var SECTION_SPECS = [
         stab: { amp: 0.05, mask: "soft" },
         arp: { amp: 0.05, pat: "up", oct: 12 },
         piano: { mode: "theme", table: "M3", amp: 0.16 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.045, fromBar: 2 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.04, fromBar: 2 },
         midBass: { amp: 0.026, mode: "16th", fromBar: 4 }
       }),
       ph({
         /* P2：钢琴 M3 加厚，M2/M6 进入，碎拍鼓组继续 */
-        bank: BANK_B, decor: 2,
+        bank: BANK_B2C, decor: 2,
         pad: { amp: 0.14, cut: 2900, gate: 0.34 },
         drums: D({ kick: "four", kickAmp: 0.70, kickCut: 1550, hat: "16", hatAmp: 0.13, open: true, shaker: true, clap: true, clapAmp: 0.34, snare: true, snareAmp: 0.18 }),
         bass: { mode: "off", amp: 0.22, cut: 1400 },
         sub: { amp: 0.10 },
         stab: { amp: 0.06, mask: "soft" },
         arp: { amp: 0.055, pat: "up", oct: 12 },
-        piano: { mode: "theme", table: "M3", amp: 0.18 },
+        piano: { mode: "theme", table: "M3B", amp: 0.18 },
         strings: { amp: 0.03 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.055 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.048 },
         midBass: { amp: 0.032, mode: "16th" }
       })
     ]
   },
-  /* ---------- Build 1（8 小节）：紧凑高密度爬升，直接接 Drop 1 ---------- */
+  /* ---------- Build 1（16 小节，v13.12）：标准 Trance 渐进：Kick 全程 four，层次靠 Hat/Clap/Snare/Roll 进入 ---------- */
   {
-    id: "build1", cn: "铺垫 1", from: 48, bars: 8,
+    id: "build1", cn: "铺垫 1", from: 48, bars: 16,
     phrases: [
       ph({
-        bank: BANK_A, decor: 3,
-        pad: { amp: 0.14, cut: 4600, gate: 0.85 },
-        drums: D({ kick: "four", kickAmp: 0.68, kickCut: 1600, hat: "16", hatAmp: 0.12, open: true, shaker: true, clap: true, clapAmp: 0.32, snareRoll: 2 }),
-        bass: { mode: "off", amp: 0.20, cut: 1800 },
-        sub: { amp: 0.09 },
-        stab: { amp: 0.07, mask: "soft" },
-        arp: { amp: 0.055, pat: "up", oct: 12 },
-        piano: { mode: "arp", amp: 0.06 },
-        strings: { amp: 0.045 },
-        crescendo: { bars: 8, strings: [0.25, 1.0] },
-        lead: { table: "M1", voice: "wide", oct: 0, amp: 0.24, cut: 5200 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.055, fromBar: 2 },
-        midBass: { amp: 0.028, mode: "16th" },
+        /* P1（49–56）：kick four + 2/4 Clap/Snare(tight) + 8 分 Hat + open；
+           b4 只升 Hat 到 16 分并补 sub/stab/midBass/counter；b7 句末 roll1+fill。 */
+        bank: BANK_A, decor: 2,
+        pad: { amp: 0.13, cut: 2600, gate: 0.62 },
+        drums: D({ kick: "four", kickAmp: 0.64, kickCut: 1450, hat: "8", hatAmp: 0.09, open: true, clap: true, clapAmp: 0.24, snare: true, snareAmp: 0.16, snareKind: "tight" }),
+        bass: { mode: "off", amp: 0.14, cut: 1300 },
+        sub: null, stab: null,
+        arp: { amp: 0.030, pat: "up", oct: 12 },
+        piano: { mode: "arp", amp: 0.045 },
+        strings: { amp: 0.040 },
+        lead: { table: "M1", voice: "wide", oct: 0, amp: 0.12, cut: 2600, fromBar: 2, toBar: 8 },
+        crescendo: { bars: 16, strings: [0.20, 1.02] },
         barPatches: {
-          1: { drums: D({ kick: "four", kickAmp: 0.70, kickCut: 1650, hat: "16", hatAmp: 0.13, open: true, shaker: true, clap: true, clapAmp: 0.34, snareRoll: 2 }) },
-          2: { drums: D({ kick: "four", kickAmp: 0.70, kickCut: 1700, hat: "16", hatAmp: 0.13, open: true, shaker: true, clap: true, clapAmp: 0.36, snareRoll: 2 }) },
-          3: { drums: D({ kick: "four", kickAmp: 0.72, kickCut: 1750, hat: "16", hatAmp: 0.13, open: true, shaker: true, clap: true, clapAmp: 0.38, snareRoll: 3 }) },
-          4: { pad: { cut: 5200, gate: 0.88 }, drums: D({ kick: "four", kickAmp: 0.72, kickCut: 1800, hat: "16", hatAmp: 0.14, open: true, shaker: true, clap: true, clapAmp: 0.40, snareRoll: 3 }), lead: { table: "M1", voice: "wide", oct: 0, amp: 0.26, cut: 6000 } },
-          5: { pad: { cut: 5800, gate: 0.92 }, drums: D({ kick: "four", kickAmp: 0.74, kickCut: 1850, hat: "16", hatAmp: 0.14, open: true, shaker: true, clap: true, clapAmp: 0.42, snareRoll: 3 }), lead: { table: "M1", voice: "wide", oct: 0, amp: 0.28, cut: 6800 } },
-          6: { pad: { cut: 6400, gate: 0.96 }, drums: D({ kick: "four", kickAmp: 0.74, kickCut: 1900, hat: "16", hatAmp: 0.14, open: true, shaker: true, clap: true, clapAmp: 0.44, snareRoll: 3 }), lead: { table: "M1", voice: "wide", oct: 0, amp: 0.30, cut: 7600 } },
-          7: { pad: { cut: 7200, gate: 1.0 }, drums: D({ kick: "four", kickAmp: 0.74, kickCut: 1950, hat: "16", hatAmp: 0.14, open: true, shaker: true, clap: true, clapAmp: 0.46, snareRoll: 3, fill: true }), lead: { table: "M1", voice: "wide", oct: 0, amp: 0.30, cut: 8400 } }
+          4: { drums: D({ kick: "four", kickAmp: 0.66, kickCut: 1550, hat: "16", hatAmp: 0.10, open: true, clap: true, clapAmp: 0.28, snare: true, snareAmp: 0.18, snareKind: "tight" }), sub: { amp: 0.08 }, stab: { amp: 0.03, mask: "soft" }, midBass: { amp: 0.020, mode: "16th" }, counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.030, fromBar: 4 }, lead: { table: "M1", voice: "wide", oct: 0, amp: 0.18, cut: 3600, fromBar: 2, toBar: 8 } },
+          7: { drums: D({ kick: "four", kickAmp: 0.68, kickCut: 1650, hat: "16", hatAmp: 0.11, open: true, clap: true, clapAmp: 0.30, snare: true, snareAmp: 0.18, snareKind: "tight", snareRoll: 1, fill: true }), bass: { mode: "off", amp: 0.18, cut: 1600 }, lead: { table: "M1", voice: "wide", oct: 0, amp: 0.22, cut: 4400, fromBar: 2, toBar: 8 } }
+        }
+      }),
+      ph({
+        /* P2（57–64）：满密度 16 分 Hat + Shaker + 2/4 Clap/Snare；b6 roll2；b7 roll3+fill；
+           仅 b7 清空 sub/bass 给 Drop 留超低频口气，pad/lead/arp 保持。 */
+        bank: BANK_A, decor: 3,
+        pad: { amp: 0.155, cut: 7600, gate: 0.92 },
+        drums: D({ kick: "four", kickAmp: 0.74, kickCut: 2000, hat: "16", hatAmp: 0.15, open: true, shaker: true, clap: true, clapAmp: 0.46, snare: true, snareAmp: 0.24, snareKind: "tight" }),
+        bass: { mode: "off", amp: 0.28, cut: 2000 },
+        sub: { amp: 0.13 },
+        stab: { amp: 0.075, mask: "soft" },
+        arp: { amp: 0.062, pat: "up", oct: 12 },
+        piano: { mode: "arp", amp: 0.065 },
+        strings: { amp: 0.070 },
+        choir: { amp: 0.050 },
+        lead: { table: "M1", voice: "wide", oct: 0, amp: 0.31, cut: 8800 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.050, fromBar: 2 },
+        midBass: { amp: 0.034, mode: "16th" },
+        barPatches: {
+          4: { pad: { cut: 8200, gate: 0.94 }, drums: D({ kick: "four", kickAmp: 0.75, kickCut: 2050, hat: "16", hatAmp: 0.16, open: true, shaker: true, clap: true, clapAmp: 0.48, snare: true, snareAmp: 0.24, snareKind: "tight" }), lead: { table: "M1", voice: "wide", oct: 0, amp: 0.33, cut: 9400 } },
+          6: { pad: { cut: 8800, gate: 0.96 }, drums: D({ kick: "four", kickAmp: 0.76, kickCut: 2100, hat: "16", hatAmp: 0.16, open: true, shaker: true, clap: true, clapAmp: 0.50, snare: true, snareAmp: 0.26, snareKind: "tight", snareRoll: 2 }), lead: { table: "M1", voice: "wide", oct: 0, amp: 0.34, cut: 9800 } },
+          7: { pad: { cut: 9200, gate: 0.98 }, drums: D({ kick: "four", kickAmp: 0.76, kickCut: 2150, hat: "16", hatAmp: 0.17, open: true, shaker: true, clap: true, clapAmp: 0.52, snare: true, snareAmp: 0.28, snareKind: "tight", snareRoll: 3, fill: true }), sub: null, bass: null, lead: { table: "M1", voice: "wide", oct: 0, amp: 0.35, cut: 10200 } }
         }
       })
     ]
   },
-  /* ---------- Drop 1（32 小节）：逐 8 小节加层 ---------- */
+  /* ---------- Drop 1（32 小节）：单主旋律 → 双主旋律 → 三线融合 → 五线全奏（v13 逐层融合） ---------- */
   {
-    id: "drop1", cn: "高潮 1", from: 56, bars: 32,
+    id: "drop1", cn: "高潮 1", from: 64, bars: 32,
     phrases: [
-      /* P1：M1 主旋律单线 + 基础全套律动 */
+      /* P1（57–64）：M1 主旋律单线 + 基础律动；最后 2 小节 M9 以极轻音量预告，作为下一乐句入口。 */
       ph({
         bank: BANK_A, decor: 3,
         pad: { amp: 0.14, cut: 3400, gate: 0.80 },
-        drums: D({ kick: "four", kickAmp: 0.86, hat: "16", hatAmp: 0.16, clap: true, clapAmp: 0.52, crash: true, fill: true }),
-        bass: { mode: "off", amp: 0.46, cut: 1800 },
-        sub: { amp: 0.13 },
-        stab: { amp: 0.085, mask: "drop" },
+        drums: D({ kick: "four", kickAmp: 0.90, kickCut: 1900, hat: "8", hatAmp: 0.16, clap: true, clapAmp: 0.54, snare: true, snareAmp: 0.32, snareKind: "crack" }),
+        bass: { mode: "off", amp: 0.52, cut: 2000 },
+        sub: { amp: 0.16 },
+        stab: { amp: 0.095, mask: "drop" },
         arp: { amp: 0.058, pat: "oct", oct: 12 },
         piano: { mode: "arp", amp: 0.06 },
-        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.30, cut: 6200 }
-      }),
-      /* P2：加入 M2 钟琴对位（hocket） */
+        strings: { amp: 0.05 },
+        midBass: { amp: 0.040, mode: "16th" },
+        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.34, cut: 6200, octave: true },
+        lead2: { table: "M9", voice: "piano", oct: 0, amp: 0.3, fromBar: 6 } }),
+      /* P2（65–72）：主音 B（M9 银翼）正式进入，M1 与 M9 双主旋律并行；M2 钟琴做第三线。 */
       ph({
         bank: BANK_A, decor: 3,
         pad: { amp: 0.14, cut: 3800, gate: 0.85 },
-        drums: D({ kick: "four", kickAmp: 0.87, hat: "16", hatAmp: 0.17, open: true, clap: true, clapAmp: 0.54, snare: true, snareAmp: 0.24, crash: true, fill: true }),
-        bass: { mode: "off", amp: 0.47, cut: 2000 },
+        drums: D({ kick: "four", kickAmp: 0.92, kickCut: 2050, hat: "16", hatAmp: 0.17, clap: true, clapAmp: 0.56, snare: true, snareAmp: 0.34, snareKind: "crack" }),
+        bass: { mode: "off", amp: 0.53, cut: 2200 },
         sub: { amp: 0.13 },
         stab: { amp: 0.09, mask: "drop" },
         arp: { amp: 0.06, pat: "oct", oct: 12 },
         piano: { mode: "arp", amp: 0.06 },
-        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.30, cut: 6600 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.105 },
+        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.35, cut: 6600, octave: true },
+        lead2: { table: "M9", voice: "piano", oct: 0, amp: 0.38 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.088 },
         lowCounter: { table: "M6", amp: 0.045 },
-        midBass: { amp: 0.037, mode: "16th" }
+        midBass: { amp: 0.037, mode: "16th" },
+        barPatches: {
+          4: { counter: null, lowCounter: { table: "M6", amp: 0.048 }, lead2: { table: "M9", voice: "piano", oct: 0, amp: 0.35 } }
+        }
       }),
-      /* P3：主音高八度加厚 + 钢琴织体加密 */
+      /* P3（73–80）：M1 变奏 M1D + M9 变奏 M9B + M2B 对位 + M8B 圣咏长音，四条旋律线并行。 */
       ph({
         bank: BANK_A, decor: 3,
         pad: { amp: 0.145, cut: 4200, gate: 0.88 },
-        drums: D({ kick: "four", kickAmp: 0.88, hat: "16", hatAmp: 0.18, open: true, clap: true, clapAmp: 0.56, snare: true, snareAmp: 0.27, ride: true, shaker: true, crash: true, fill: true }),
+        drums: D({ kick: "four", kickAmp: 0.93, kickCut: 2200, hat: "16", hatAmp: 0.18, clap: true, clapAmp: 0.58, snare: true, snareAmp: 0.36, snareKind: "crack", ghostAmp: 0.075 }),
         bass: { mode: "off", amp: 0.48, cut: 2200 },
         sub: { amp: 0.135 },
         stab: { amp: 0.095, mask: "dense" },
         arp: { amp: 0.062, pat: "oct", oct: 12 },
         piano: { mode: "chords", amp: 0.065, pattern: [0,3,6,10] },
-        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.31, cut: 7000, octave: true, harmony: true },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.11 },
+        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.35, cut: 7000, octave: true, harmony: true },
+        lead2: { table: "M9B", voice: "piano", oct: 0, amp: 0.37 },
+        counter: { table: "M2D", voice: "bell", oct: 0, cut: 4600, amp: 0.075 },
         lowCounter: { table: "M6", amp: 0.050 },
-        midBass: { amp: 0.040, mode: "16th" }
+        descant: { table: "M8B", voice: "choir", amp: 0.035, fromBar: 4 },
+        midBass: { amp: 0.040, mode: "16th" },
+        barPatches: {
+          6: { drums: D({ kick: "four", kickAmp: 0.94, kickCut: 2300, hat: "16", hatAmp: 0.19, clap: true, clapAmp: 0.60, snare: true, snareAmp: 0.37, snareKind: "crack", ghostAmp: 0.075 }) }
+        }
       }),
-      /* P4：M2 升八度答句 + 单小节 Mid-Bass 预告，把能量托给 Break（M1c 保留给 Drop 2） */
+      /* P4（81–88）：五线融合——M1E + M9B + M2B + M8B(三度) + M11 低音旋律；最后一小节收 M1END 到 A。 */
       ph({
         bank: BANK_A, decor: 3,
         pad: { amp: 0.15, cut: 4600, gate: 0.90 },
-        drums: D({ kick: "four", kickAmp: 0.90, hat: "16", hatAmp: 0.19, open: true, clap: true, clapAmp: 0.58, snare: true, snareAmp: 0.28, ride: true, shaker: true, crash: true, fill: true }),
+        drums: D({ kick: "four", kickAmp: 0.94, kickCut: 2400, hat: "16", hatAmp: 0.19, clap: true, clapAmp: 0.60, snare: true, snareAmp: 0.38, snareKind: "crack", ghostAmp: 0.078 }),
         bass: { mode: "off", amp: 0.50, cut: 2400 },
         sub: { amp: 0.14 },
         stab: { amp: 0.10, mask: "dense" },
         arp: { amp: 0.066, pat: "oct", oct: 12 },
         piano: { mode: "chords", amp: 0.070, pattern: [0,3,6,10] },
-        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.31, cut: 7400, octave: true, harmony: true },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.115 },
-        lowCounter: { table: "M6", amp: 0.055 },
-        descant: { table: "M8", voice: "choir", amp: 0.03, fromBar: 4 },
+        lead: { table: "M1", voice: "saw", oct: 0, amp: 0.36, cut: 7400, octave: true, harmony: true },
+        lead2: { table: "M9B", voice: "piano", oct: 0, amp: 0.37 },
+        counter: { table: "M2D", voice: "bell", oct: 0, cut: 4600, amp: 0.08 },
+        lowCounter: { table: "M11", amp: 0.050 },
+        descant: { table: "M8B", voice: "choir", amp: 0.050, third: true },
+        chip: { table: "M2B", amp: 0.018, oct: -12 },
         midBass: { amp: 0.043, mode: "16th" },
         barPatches: {
-          7: { midBass: null, descant: null, counter: null, lead: { table: "M1END", voice: "saw", oct: 0, amp: 0.30, cut: 7400, octave: true } }
+          7: { midBass: null, descant: null, counter: null, lead2: null, lowCounter: null, chip: null,
+               drums: D({ kick: "four", kickAmp: 0.92, kickCut: 2600, hat: "16", hatAmp: 0.16, clap: true, clapAmp: 0.55, snare: true, snareAmp: 0.34, snareKind: "crack" }),
+               lead: { table: "M1END", voice: "saw", oct: 0, amp: 0.30, cut: 7400, octave: true } }
         }
       })
     ]
   },
   /* ---------- Break（16 小节）：钢琴 + 弦乐 + 合唱，两乐句渐强 ---------- */
   {
-    id: "break", cn: "间奏", from: 88, bars: 16,
+    id: "break", cn: "间奏", from: 96, bars: 16,
     phrases: [
       ph({
         bank: BANK_C, decor: 1,
@@ -576,7 +941,7 @@ var SECTION_SPECS = [
         strings: { amp: 0.085 },
         choir: { amp: 0.060 },
         crescendo: { bars: 16, strings: [0.55, 1.45], choir: [0.50, 1.40] },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.042, fromBar: 4 }
+        counter: { table: "M2C", voice: "bell", oct: 0, cut: 4600, amp: 0.04, fromBar: 4 }
       }),
       ph({
         bank: BANK_C, decor: 2,
@@ -588,14 +953,14 @@ var SECTION_SPECS = [
         piano: { mode: "theme", table: "M3", amp: 0.18 },
         strings: { amp: 0.085 },
         choir: { amp: 0.060 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.050 },
+        counter: { table: "M2C", voice: "bell", oct: 0, cut: 4600, amp: 0.046 },
         midBass: { amp: 0.025, mode: "16th" }
       })
     ]
   },
   /* ---------- Build 2（16 小节）：两段式大爬升（P1 前半铺开，P2 高密度收尾） ---------- */
   {
-    id: "build2", cn: "铺垫 2", from: 104, bars: 16,
+    id: "build2", cn: "铺垫 2", from: 112, bars: 16,
     phrases: [
       ph({
         bank: BANK_A, decor: 2,
@@ -609,7 +974,7 @@ var SECTION_SPECS = [
         strings: { amp: 0.060 },
         choir: { amp: 0.050 },
         lead: { table: "M1", voice: "wide", oct: 0, amp: 0.12, cut: 2000, fromBar: 2, toBar: 8 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.040, fromBar: 4 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.035, fromBar: 4 },
         midBass: { amp: 0.026, mode: "16th", fromBar: 4 },
         barPatches: {
           2: { drums: D({ kick: "four", kickAmp: 0.62, kickCut: 1400, hat: "8", hatAmp: 0.09, open: true, clap: true, clapAmp: 0.26, snareRoll: 1 }) },
@@ -632,7 +997,8 @@ var SECTION_SPECS = [
         strings: { amp: 0.078 },
         choir: { amp: 0.062 },
         lead: { table: "M1", voice: "wide", oct: 0, amp: 0.24, cut: 5200 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.045, fromBar: 2 },
+        lead2: { table: "M10", voice: "piano", oct: 0, amp: 0.3, fromBar: 4 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.04, fromBar: 2 },
         midBass: { amp: 0.031, mode: "16th" },
         barPatches: {
           1: { drums: D({ kick: "four", kickAmp: 0.70, kickCut: 1600, hat: "16", hatAmp: 0.13, open: true, shaker: true, clap: true, clapAmp: 0.36, snareRoll: 3 }) },
@@ -648,13 +1014,13 @@ var SECTION_SPECS = [
   },
   /* ---------- Drop 2 / Climax（32 小节）：全轨叠加，多旋律重叠 ---------- */
   {
-    id: "drop2", cn: "高潮 2 · 终局", from: 120, bars: 32,
+    id: "drop2", cn: "高潮 2 · 终局", from: 128, bars: 32,
     phrases: [
       /* P1 全栈回归：M1 + M2 + 和弦织体 + Chip（M2 低八度）+ Mid-Bass；M8 暂不进入 */
       ph({
         bank: BANK_A3, decor: 4,
         pad: { amp: 0.155, cut: 4800, gate: 0.92 },
-        drums: D({ kick: "four", kickAmp: 0.90, hat: "16", hatAmp: 0.19, open: true, clap: true, clapAmp: 0.60, snare: true, snareAmp: 0.30, ride: false, shaker: true, crash: true, fill: true }),
+        drums: D({ kick: "four", kickAmp: 0.90, hat: "16", hatAmp: 0.19, clap: true, clapAmp: 0.60, snare: true, snareAmp: 0.30, fill: false }),
         bass: { mode: "off", amp: 0.50, cut: 2400 },
         sub: { amp: 0.145 },
         stab: { amp: 0.10, mask: "dense" },
@@ -672,7 +1038,7 @@ var SECTION_SPECS = [
       ph({
         bank: BANK_A3, decor: 4,
         pad: { amp: 0.16, cut: 5200, gate: 0.95 },
-        drums: D({ kick: "four", kickAmp: 0.91, hat: "16", hatAmp: 0.20, open: true, clap: true, clapAmp: 0.62, snare: true, snareAmp: 0.31, ride: false, shaker: true, crash: true, fill: true }),
+        drums: D({ kick: "four", kickAmp: 0.91, hat: "16", hatAmp: 0.20, clap: true, clapAmp: 0.62, snare: true, snareAmp: 0.31, fill: false }),
         bass: { mode: "off", amp: 0.51, cut: 2600 },
         sub: { amp: 0.15 },
         stab: { amp: 0.105, mask: "dense" },
@@ -692,7 +1058,7 @@ var SECTION_SPECS = [
       ph({
         bank: BANK_A2, decor: 4,
         pad: { amp: 0.165, cut: 5600, gate: 0.96 },
-        drums: D({ kick: "four", kickAmp: 0.92, hat: "16", hatAmp: 0.20, open: true, clap: true, clapAmp: 0.63, snare: true, snareAmp: 0.32, ride: true, shaker: true, crash: true, fill: true }),
+        drums: D({ kick: "four", kickAmp: 0.92, hat: "16", hatAmp: 0.20, clap: true, clapAmp: 0.63, snare: true, snareAmp: 0.32, fill: false }),
         bass: { mode: "off", amp: 0.52, cut: 2800 },
         sub: { amp: 0.15 },
         stab: { amp: 0.11, mask: "dense" },
@@ -711,7 +1077,7 @@ var SECTION_SPECS = [
       ph({
         bank: BANK_A2, decor: 4,
         pad: { amp: 0.17, cut: 6000, gate: 0.98 },
-        drums: D({ kick: "four", kickAmp: 0.92, hat: "16", hatAmp: 0.21, open: true, clap: true, clapAmp: 0.64, snare: true, snareAmp: 0.33, ride: true, shaker: true, crash: true, fill: true }),
+        drums: D({ kick: "four", kickAmp: 0.92, hat: "16", hatAmp: 0.21, clap: true, clapAmp: 0.64, snare: true, snareAmp: 0.33, fill: false }),
         bass: { mode: "off", amp: 0.52, cut: 3000 },
         sub: { amp: 0.155 },
         stab: { amp: 0.115, mask: "dense" },
@@ -727,98 +1093,14 @@ var SECTION_SPECS = [
         chip: { table: "M2", amp: 0.035, oct: -12 },
         midBass: { amp: 0.050, mode: "16th" },
         barPatches: {
-          7: { drums: D({ kick: "none", hat: "16", hatAmp: 0.06, snareRoll: 3, fill: true }), bass: null, sub: null, lead: { table: "M1CEND", voice: "wide", oct: 0, amp: 0.30, cut: 8600 }, counter: null, descant: { table: "M8", voice: "choir", amp: 0.05, third: true }, chip: null, midBass: null }
-        }
-      })
-    ]
-  },
-  /* ---------- Climax（32 小节）：全曲最高峰，M1c + M8 + M2 总融合；前 8 小节 half-time 假撤退 ---------- */
-  {
-    id: "climax", cn: "终极高潮", from: 152, bars: 32,
-    phrases: [
-      ph({
-        /* P1 1–8：half-time 假撤退，底层心跳 + M1c 预告 + M8 长音，给后面 24 小节留爆发空间 */
-        bank: BANK_A2, decor: 4,
-        pad: { amp: 0.16, cut: 3600, gate: 0.55 },
-        drums: D({ kick: "four", kickAmp: 0.82, kickCut: 1800, hat: "16", hatAmp: 0.12, open: true, shaker: true, clap: true, clapAmp: 0.34, snare: true, snareAmp: 0.18, ride: "off" }),
-        bass: { mode: "off", amp: 0.35, cut: 1800 },
-        sub: { amp: 0.12 },
-        stab: { amp: 0.08, mask: "dense" },
-        arp: { amp: 0.06, pat: "up", oct: 12 },
-        piano: { mode: "chords", amp: 0.08 },
-        strings: { amp: 0.08 },
-        choir: { amp: 0.05 },
-        lead: { table: "M1c", voice: "wide", oct: 0, amp: 0.14, cut: 3000, fromBar: 4 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.06, fromBar: 4 },
-        lowCounter: { table: "M6", voice: "low", amp: 0.045, fromBar: 2 },
-        midBass: { amp: 0.04, mode: "16th" },
-        pedal: { amp: 0.012, fromBar: 4 }
-      }),
-      ph({
-        /* P2：全速释放，M1c + M2 + M8；ride 反拍 */
-        bank: BANK_A2, decor: 4,
-        pad: { amp: 0.16, cut: 5200, gate: 0.85 },
-        drums: D({ kick: "four", kickAmp: 0.90, kickCut: 2200, hat: "16", hatAmp: 0.18, open: true, clap: true, clapAmp: 0.55, snare: true, snareAmp: 0.28, ghost: true, shaker: true, ride: "off" }),
-        bass: { mode: "off", amp: 0.48, cut: 2600 },
-        sub: { amp: 0.15 },
-        stab: { amp: 0.10, mask: "dense" },
-        arp: { amp: 0.07, pat: "oct", oct: 12 },
-        piano: { mode: "chords", amp: 0.10 },
-        strings: { amp: 0.10 },
-        choir: { amp: 0.06 },
-        lead: { table: "M1c", voice: "wide", oct: 0, amp: 0.28, cut: 6000, harmony: true, octave: true },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.07 },
-        descant: { table: "M8", voice: "choir", amp: 0.05, fromBar: 4 },
-        lowCounter: { table: "M6", voice: "low", amp: 0.05 },
-        midBass: { amp: 0.045, mode: "16th" },
-        pedal: { amp: 0.014 }
-      }),
-      ph({
-        /* P3：ride 改 8 分双打，M8 全程 */
-        bank: BANK_A2, decor: 4,
-        pad: { amp: 0.16, cut: 5800, gate: 0.92 },
-        drums: D({ kick: "four", kickAmp: 0.92, kickCut: 2300, hat: "16", hatAmp: 0.19, open: true, clap: true, clapAmp: 0.58, snare: true, snareAmp: 0.30, ghost: true, shaker: true, ride: "8" }),
-        bass: { mode: "off", amp: 0.50, cut: 2800 },
-        sub: { amp: 0.155 },
-        stab: { amp: 0.105, mask: "dense" },
-        arp: { amp: 0.072, pat: "oct", oct: 12 },
-        piano: { mode: "chords", amp: 0.11 },
-        strings: { amp: 0.11 },
-        choir: { amp: 0.07 },
-        lead: { table: "M1c", voice: "wide", oct: 0, amp: 0.30, cut: 6800, harmony: true, octave: true },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.075 },
-        descant: { table: "M8", voice: "choir", amp: 0.06 },
-        lowCounter: { table: "M6", voice: "low", amp: 0.052 },
-        midBass: { amp: 0.047, mode: "16th" },
-        pedal: { amp: 0.015 }
-      }),
-      ph({
-        /* P4：终局全开，最后小节 fill 后直接落 Outro */
-        bank: BANK_A2, decor: 4,
-        pad: { amp: 0.165, cut: 6400, gate: 0.96 },
-        drums: D({ kick: "four", kickAmp: 0.92, kickCut: 2400, hat: "16", hatAmp: 0.19, open: true, clap: true, clapAmp: 0.60, snare: true, snareAmp: 0.30, ghost: true, shaker: true, ride: "8" }),
-        bass: { mode: "off", amp: 0.50, cut: 3000 },
-        sub: { amp: 0.16 },
-        stab: { amp: 0.105, mask: "dense" },
-        arp: { amp: 0.072, pat: "oct", oct: 12 },
-        piano: { mode: "chords", amp: 0.11 },
-        strings: { amp: 0.12 },
-        choir: { amp: 0.08 },
-        lead: { table: "M1c", voice: "wide", oct: 0, amp: 0.30, cut: 7200, harmony: true, octave: true },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.075 },
-        descant: { table: "M8", voice: "choir", amp: 0.07 },
-        lowCounter: { table: "M6", voice: "low", amp: 0.052 },
-        midBass: { amp: 0.047, mode: "16th" },
-        pedal: { amp: 0.015 },
-        barPatches: {
-          7: { drums: D({ kick: "four", kickAmp: 0.92, kickCut: 2400, hat: "16", hatAmp: 0.19, open: true, clap: true, clapAmp: 0.60, snare: true, snareAmp: 0.30, ghost: true, shaker: true, ride: "8", fill: true }) }
+          7: { drums: D({ kick: "none", hat: "16", hatAmp: 0.06, fill: false }), bass: null, sub: null, lead: { table: "M1CEND", voice: "wide", oct: 0, amp: 0.30, cut: 8600 }, counter: null, descant: { table: "M8", voice: "choir", amp: 0.05, third: true }, chip: null, midBass: null }
         }
       })
     ]
   },
   /* ---------- Outro（16 小节）：钢琴/钟琴再现 → M2/M8 融合 → F#m9 终止 ---------- */
   {
-    id: "outro", cn: "尾奏", from: 184, bars: 16,
+    id: "outro", cn: "尾奏", from: 160, bars: 16,
     phrases: [
       ph({
         bank: BANK_OUTRO, decor: 1,
@@ -849,7 +1131,7 @@ var SECTION_SPECS = [
         strings: { amp: 0.055 },
         choir: { amp: 0.045 },
         lead: { table: "M3T", voice: "bell", oct: 0, amp: 0.05, fromBar: 0, toBar: 5 },
-        counter: { table: "M2", voice: "bell", oct: 0, amp: 0.035 },
+        counter: { table: "M2", voice: "bell", oct: 0, cut: 4600, amp: 0.031 },
         midBass: { amp: 0.025, mode: "16th" },
         descant: { table: "M8", voice: "choir", amp: 0.025, fromBar: 4 },
         barPatches: {
@@ -867,8 +1149,8 @@ var SECTION_SPECS = [
    Break/Outro 是呼吸段，必须明显低于 Drop；Build 略低；Drop 抬起约 +1.7dB。 */
 (function applySectionTrims(){
   var TRIMS = {
-    intro: 0.92, verse: 0.95, verseB: 0.97, build1: 1.00, drop1: 1.10,
-    break: 0.64, build2: 1.00, drop2: 1.12, climax: 1.15, outro: 0.62
+    intro: 0.92, verse: 0.95, verseB: 0.97, build1: 0.94, drop1: 1.16,
+    break: 0.64, build2: 0.97, drop2: 1.16, outro: 0.74
   };
   for(var i = 0; i < SECTION_SPECS.length; i++){
     var sec = SECTION_SPECS[i];
@@ -878,6 +1160,260 @@ var SECTION_SPECS = [
 })();
 
 /* 每小节预计算：段落 / 乐句 / 乐句内小节 / 和弦 / 生效配置 */
+/* v14 原型：用 v12 的 Build 编曲覆盖 v13.16（试听用；合并通过后删除本文件） */
+(function(){
+  var V12 = {"build1":[{"bank":[{"name":"F#m9","root":42,"sub":30,"pad":[54,61,64,68,69],"arp":[69,73,76,80,81,80,76,73],"bass":42},{"name":"Dmaj9","root":38,"sub":26,"pad":[50,57,61,64,66],"arp":[66,69,73,76,78,76,73,69],"bass":38},{"name":"Aadd9/C#","root":37,"sub":25,"pad":[52,57,59,64,69],"arp":[69,71,76,81,83,81,76,71],"bass":37},{"name":"E6","root":40,"sub":28,"pad":[52,59,61,64,68],"arp":[68,71,73,76,80,76,73,71],"bass":40},{"name":"Dmaj7","root":38,"sub":26,"pad":[50,57,61,66],"arp":[66,69,73,78,81,78,73,69],"bass":38},{"name":"Eadd9","root":40,"sub":28,"pad":[52,59,64,66,68],"arp":[68,71,76,78,80,78,76,71],"bass":40},{"name":"C#m7","root":37,"sub":25,"pad":[49,56,59,64,68],"arp":[64,68,71,76,80,76,71,68],"bass":37},{"name":"F#m9","root":42,"sub":30,"pad":[54,61,64,68,69],"arp":[69,73,76,80,81,80,76,73],"bass":42}],"trim":1,"decor":3,"pad":{"amp":0.14,"cut":4600,"gate":0.85},"drums":{"kick":"four","kickAmp":0.68,"kickCut":1600,"hat":"16","hatAmp":0.12,"open":true,"clap":true,"clapAmp":0.32,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":2,"crash":false,"fill":false},"bass":{"mode":"off","amp":0.2,"cut":1800},"sub":{"amp":0.09},"stab":{"amp":0.07,"mask":"soft"},"arp":{"amp":0.055,"pat":"up","oct":12},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.24,"cut":5200},"counter":{"table":"M2","voice":"bell","oct":0,"amp":0.055,"fromBar":2},"descant":null,"piano":{"mode":"arp","amp":0.06},"strings":{"amp":0.045},"choir":null,"chip":null,"midBass":{"amp":0.028,"mode":"16th"},"crescendo":{"bars":8,"strings":[0.25,1]},"lowCounter":null,"pedal":null,"barPatches":{"1":{"drums":{"kick":"four","kickAmp":0.7,"kickCut":1650,"hat":"16","hatAmp":0.13,"open":true,"clap":true,"clapAmp":0.34,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":2,"crash":false,"fill":false}},"2":{"drums":{"kick":"four","kickAmp":0.7,"kickCut":1700,"hat":"16","hatAmp":0.13,"open":true,"clap":true,"clapAmp":0.36,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":2,"crash":false,"fill":false}},"3":{"drums":{"kick":"four","kickAmp":0.72,"kickCut":1750,"hat":"16","hatAmp":0.13,"open":true,"clap":true,"clapAmp":0.38,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false}},"4":{"pad":{"cut":5200,"gate":0.88},"drums":{"kick":"four","kickAmp":0.72,"kickCut":1800,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.4,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.26,"cut":6000}},"5":{"pad":{"cut":5800,"gate":0.92},"drums":{"kick":"four","kickAmp":0.74,"kickCut":1850,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.42,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.28,"cut":6800}},"6":{"pad":{"cut":6400,"gate":0.96},"drums":{"kick":"four","kickAmp":0.74,"kickCut":1900,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.44,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.3,"cut":7600}},"7":{"pad":{"cut":7200,"gate":1},"drums":{"kick":"four","kickAmp":0.74,"kickCut":1950,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.46,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":true},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.3,"cut":8400}}}}],"build2":[{"bank":[{"name":"F#m9","root":42,"sub":30,"pad":[54,61,64,68,69],"arp":[69,73,76,80,81,80,76,73],"bass":42},{"name":"Dmaj9","root":38,"sub":26,"pad":[50,57,61,64,66],"arp":[66,69,73,76,78,76,73,69],"bass":38},{"name":"Aadd9/C#","root":37,"sub":25,"pad":[52,57,59,64,69],"arp":[69,71,76,81,83,81,76,71],"bass":37},{"name":"E6","root":40,"sub":28,"pad":[52,59,61,64,68],"arp":[68,71,73,76,80,76,73,71],"bass":40},{"name":"Dmaj7","root":38,"sub":26,"pad":[50,57,61,66],"arp":[66,69,73,78,81,78,73,69],"bass":38},{"name":"Eadd9","root":40,"sub":28,"pad":[52,59,64,66,68],"arp":[68,71,76,78,80,78,76,71],"bass":40},{"name":"C#m7","root":37,"sub":25,"pad":[49,56,59,64,68],"arp":[64,68,71,76,80,76,71,68],"bass":37},{"name":"F#m9","root":42,"sub":30,"pad":[54,61,64,68,69],"arp":[69,73,76,80,81,80,76,73],"bass":42}],"trim":1,"decor":2,"pad":{"amp":0.15,"cut":3200,"gate":0.65},"drums":{"kick":"four","kickAmp":0.6,"kickCut":1300,"hat":"8","hatAmp":0.09,"open":true,"clap":true,"clapAmp":0.24,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":1,"crash":false,"fill":false},"bass":{"mode":"off","amp":0.16,"cut":1400},"sub":{"amp":0.09},"stab":{"amp":0.035,"mask":"soft"},"arp":{"amp":0.045,"pat":"up","oct":12},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.12,"cut":2000,"fromBar":2,"toBar":8},"counter":{"table":"M2","voice":"bell","oct":0,"amp":0.04,"fromBar":4},"descant":null,"piano":{"mode":"arp","amp":0.06},"strings":{"amp":0.06},"choir":{"amp":0.05},"chip":null,"midBass":{"amp":0.026,"mode":"16th","fromBar":4},"crescendo":null,"lowCounter":null,"pedal":null,"barPatches":{"2":{"drums":{"kick":"four","kickAmp":0.62,"kickCut":1400,"hat":"8","hatAmp":0.09,"open":true,"clap":true,"clapAmp":0.26,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":1,"crash":false,"fill":false}},"3":{"drums":{"kick":"four","kickAmp":0.63,"kickCut":1450,"hat":"8","hatAmp":0.1,"open":true,"clap":true,"clapAmp":0.27,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":2,"crash":false,"fill":false}},"4":{"pad":{"cut":4200,"gate":0.76},"drums":{"kick":"four","kickAmp":0.64,"kickCut":1500,"hat":"16","hatAmp":0.1,"open":true,"clap":true,"clapAmp":0.28,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":2,"crash":false,"fill":false},"bass":{"mode":"off","amp":0.2,"cut":1500},"sub":{"amp":0.1},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.16,"fromBar":4,"toBar":8,"cut":3500}},"5":{"pad":{"cut":4800,"gate":0.82},"drums":{"kick":"four","kickAmp":0.66,"kickCut":1550,"hat":"16","hatAmp":0.11,"open":true,"clap":true,"clapAmp":0.3,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":2,"crash":false,"fill":false},"bass":{"mode":"off","amp":0.22,"cut":1600},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.18,"fromBar":4,"toBar":8,"cut":4200}},"6":{"pad":{"cut":5000,"gate":0.85},"drums":{"kick":"four","kickAmp":0.67,"kickCut":1600,"hat":"16","hatAmp":0.12,"open":true,"clap":true,"clapAmp":0.32,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":3,"crash":false,"fill":false},"bass":{"mode":"off","amp":0.24,"cut":1700},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.2,"fromBar":4,"toBar":8,"cut":5000}},"7":{"pad":{"cut":5200,"gate":0.88},"drums":{"kick":"four","kickAmp":0.68,"kickCut":1600,"hat":"16","hatAmp":0.12,"open":true,"clap":true,"clapAmp":0.34,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.22,"fromBar":4,"toBar":8,"cut":5200}}}},{"bank":[{"name":"F#m9","root":42,"sub":30,"pad":[54,61,64,68,69],"arp":[69,73,76,80,81,80,76,73],"bass":42},{"name":"Dmaj9","root":38,"sub":26,"pad":[50,57,61,64,66],"arp":[66,69,73,76,78,76,73,69],"bass":38},{"name":"Aadd9/C#","root":37,"sub":25,"pad":[52,57,59,64,69],"arp":[69,71,76,81,83,81,76,71],"bass":37},{"name":"E6","root":40,"sub":28,"pad":[52,59,61,64,68],"arp":[68,71,73,76,80,76,73,71],"bass":40},{"name":"Dmaj7","root":38,"sub":26,"pad":[50,57,61,66],"arp":[66,69,73,78,81,78,73,69],"bass":38},{"name":"Eadd9","root":40,"sub":28,"pad":[52,59,64,66,68],"arp":[68,71,76,78,80,78,76,71],"bass":40},{"name":"C#m7","root":37,"sub":25,"pad":[49,56,59,64,68],"arp":[64,68,71,76,80,76,71,68],"bass":37},{"name":"F#m9","root":42,"sub":30,"pad":[54,61,64,68,69],"arp":[69,73,76,80,81,80,76,73],"bass":42}],"trim":1,"decor":3,"pad":{"amp":0.16,"cut":5200,"gate":0.88},"drums":{"kick":"four","kickAmp":0.68,"kickCut":1550,"hat":"16","hatAmp":0.12,"open":true,"clap":true,"clapAmp":0.34,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"bass":{"mode":"off","amp":0.26,"cut":1800},"sub":{"amp":0.12},"stab":{"amp":0.04,"mask":"soft"},"arp":{"amp":0.045,"pat":"up","oct":12},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.24,"cut":5200},"counter":{"table":"M2","voice":"bell","oct":0,"amp":0.045,"fromBar":2},"descant":null,"piano":{"mode":"arp","amp":0.07},"strings":{"amp":0.078},"choir":{"amp":0.062},"chip":null,"midBass":{"amp":0.031,"mode":"16th"},"crescendo":null,"lowCounter":null,"pedal":null,"barPatches":{"1":{"drums":{"kick":"four","kickAmp":0.7,"kickCut":1600,"hat":"16","hatAmp":0.13,"open":true,"clap":true,"clapAmp":0.36,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false}},"2":{"drums":{"kick":"four","kickAmp":0.72,"kickCut":1650,"hat":"16","hatAmp":0.13,"open":true,"clap":true,"clapAmp":0.38,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false}},"3":{"drums":{"kick":"four","kickAmp":0.72,"kickCut":1700,"hat":"16","hatAmp":0.13,"open":true,"clap":true,"clapAmp":0.4,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false}},"4":{"pad":{"cut":5800,"gate":0.92},"drums":{"kick":"four","kickAmp":0.72,"kickCut":1750,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.42,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.26,"cut":6000}},"5":{"pad":{"cut":6400,"gate":0.96},"drums":{"kick":"four","kickAmp":0.74,"kickCut":1800,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.44,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.28,"cut":7000}},"6":{"pad":{"cut":7000,"gate":1},"drums":{"kick":"four","kickAmp":0.74,"kickCut":1850,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.46,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":false},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.3,"cut":7800}},"7":{"pad":{"cut":7600,"gate":1},"drums":{"kick":"four","kickAmp":0.74,"kickCut":1900,"hat":"16","hatAmp":0.14,"open":true,"clap":true,"clapAmp":0.46,"snare":false,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":3,"crash":false,"fill":true},"lead":{"table":"M1","voice":"wide","oct":0,"amp":0.3,"cut":8600}}}}]};
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    var s = SECTION_SPECS[i], p = V12[s.id];
+    if(!p) continue;
+    if(s.id === "build1") s.phrases[0] = p[0];   /* Build1 保持 16 小节：只换前 8 小节 */
+    else s.phrases = p;                          /* Build2 整段 v12 */
+  }
+})();
+
+/* v14 原型：Drop 保留 v13.16 的编曲/音色，只把鼓组（含 barPatches 的鼓）换成 v12。
+   由 build-v14.mjs 在 BAR_INFO 构建前插入。 */
+(function(){
+  var V12 = {"drop1":[{"drums":{"kick":"four","kickAmp":0.9,"kickCut":1900,"hat":"16","hatAmp":0.18,"open":true,"clap":true,"clapAmp":0.52,"snare":true,"snareAmp":0.3,"ride":true,"shaker":true,"snareRoll":0,"crash":true,"fill":true},"barDrums":{}},{"drums":{"kick":"four","kickAmp":0.92,"kickCut":2050,"hat":"16","hatAmp":0.19,"open":true,"clap":true,"clapAmp":0.54,"snare":true,"snareAmp":0.28,"ride":true,"shaker":true,"snareRoll":0,"crash":true,"fill":true},"barDrums":{}},{"drums":{"kick":"four","kickAmp":0.88,"kickCut":20000,"hat":"16","hatAmp":0.18,"open":true,"clap":true,"clapAmp":0.56,"snare":true,"snareAmp":0.3,"ride":true,"shaker":true,"snareRoll":0,"crash":true,"fill":true,"snareKind":"snap","snareTune":196},"barDrums":{}},{"drums":{"kick":"four","kickAmp":0.9,"kickCut":20000,"hat":"16","hatAmp":0.19,"open":true,"clap":true,"clapAmp":0.58,"snare":true,"snareAmp":0.31,"ride":true,"shaker":true,"snareRoll":0,"crash":true,"fill":true,"snareKind":"snap","snareTune":196},"barDrums":{}}],"drop2":[{"drums":{"kick":"four","kickAmp":0.9,"kickCut":20000,"hat":"16","hatAmp":0.19,"open":true,"clap":true,"clapAmp":0.6,"snare":true,"snareAmp":0.3,"ride":false,"shaker":true,"snareRoll":0,"crash":true,"fill":true},"barDrums":{}},{"drums":{"kick":"four","kickAmp":0.91,"kickCut":20000,"hat":"16","hatAmp":0.2,"open":true,"clap":true,"clapAmp":0.62,"snare":true,"snareAmp":0.31,"ride":false,"shaker":true,"snareRoll":0,"crash":true,"fill":true},"barDrums":{}},{"drums":{"kick":"four","kickAmp":0.92,"kickCut":20000,"hat":"16","hatAmp":0.2,"open":true,"clap":true,"clapAmp":0.63,"snare":true,"snareAmp":0.32,"ride":true,"shaker":true,"snareRoll":0,"crash":true,"fill":true},"barDrums":{}},{"drums":{"kick":"four","kickAmp":0.92,"kickCut":20000,"hat":"16","hatAmp":0.21,"open":true,"clap":true,"clapAmp":0.64,"snare":true,"snareAmp":0.33,"ride":true,"shaker":true,"snareRoll":0,"crash":true,"fill":true},"barDrums":{"7":{"kick":"none","kickAmp":0.78,"kickCut":20000,"hat":"16","hatAmp":0.06,"open":false,"clap":false,"clapAmp":0.5,"snare":false,"snareAmp":0.3,"ride":false,"shaker":false,"snareRoll":3,"crash":false,"fill":true}}}]};
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    var s = SECTION_SPECS[i], v = V12[s.id];
+    if(!v) continue;
+    for(var j = 0; j < s.phrases.length; j++){
+      var p = s.phrases[j], src = v[j];
+      if(!p || !src) continue;
+      p.drums = src.drums;
+      if(p.barPatches){
+        for(var k in p.barPatches){ if(p.barPatches[k]) delete p.barPatches[k].drums; }
+      }
+      if(src.barDrums){
+        if(!p.barPatches) p.barPatches = {};
+        for(var b in src.barDrums){
+          if(!p.barPatches[b]) p.barPatches[b] = {};
+          p.barPatches[b].drums = src.barDrums[b];
+        }
+      }
+    }
+  }
+})();
+
+/* v14.2 尾奏：干净版（结合 MiniMax M4 审阅）
+   - 总线 1500Hz 低通已改 16k（part3-scheduler）；
+   - P1：无 kick，只留 hat/clap/反拍 bass + M1c 独奏；b5 起逐层收；
+   - P2：钢琴 M1c 独奏 coda，strings 降八度，不再叠钟琴同旋律、不再加 counter；
+   - trim 显式 0.80/0.72（ph 默认 1.0 会冲掉 applySectionTrims 的 0.74）；
+   - b16 钢琴 M1END + sub 锚住 F#m9。 */
+(function(){
+  var o = null;
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    if(SECTION_SPECS[i].id === "outro"){ o = SECTION_SPECS[i]; break; }
+  }
+  if(!o) return;
+  o.bars = 16;
+  o.phrases = [
+    /* P1（1–8，bar 160–167）：无 kick 的 Drop 余温。M1c 独奏，hat/clap/bass 逐小节减；
+       b5 起收 ride/shaker（这里直接不再给），b7 只留 pad + M1CEND。 */
+    ph({
+      bank: BANK_A2, decor: 3, trim: 0.80,
+      pad: { amp: 0.14, cut: 4200, gate: 0.80 },
+      drums: D({ kick: "none", hat: "16", hatAmp: 0.11, clap: true, clapAmp: 0.40 }),
+      bass: { mode: "off", amp: 0.36, cut: 1800 },
+      sub: { amp: 0.07 },
+      stab: null,
+      arp: { amp: 0.045, pat: "oct", oct: 12, cut: 3200 },
+      piano: { mode: "chords", amp: 0.06, pattern: [0,8] },
+      lead: { table: "M1c", voice: "wide", oct: 0, amp: 0.28, cut: 7000 },
+      descant: { table: "M8", voice: "choir", amp: 0.035, fromBar: 4 },
+      barPatches: {
+        2: { drums: D({ kick: "none", hat: "8", hatAmp: 0.09, clap: true, clapAmp: 0.34 }) },
+        4: { drums: D({ kick: "none", hat: "8", hatAmp: 0.06, clap: true, clapAmp: 0.24 }),
+             bass: { mode: "off", amp: 0.28, cut: 1400 }, sub: null, piano: null,
+             arp: { amp: 0.032, cut: 2200 }, pad: { cut: 3000, gate: 0.60 },
+             lead: { table: "M1c", voice: "wide", oct: 0, amp: 0.24, cut: 5200 } },
+        6: { drums: D({ kick: "none", hat: "off" }),
+             bass: { mode: "off", amp: 0.24, cut: 1200 }, pad: { cut: 2400, gate: 0.40 } },
+        7: { drums: D({ kick: "none", hat: "off" }), bass: null, arp: null, descant: null,
+             pad: { cut: 2000, gate: 0.25 },
+             lead: { table: "M1CEND", voice: "wide", oct: 0, amp: 0.22, cut: 4600 } }
+      }
+    }),
+    /* P2（9–16，bar 168–175）：钢琴 coda。只留钢琴 M1c + pad/strings（低八度）/choir；b16 M1END + sub。 */
+    ph({
+      bank: BANK_A2, decor: 1, trim: 0.72, noStopFx: true,
+      pad: { amp: 0.13, cut: 2000, gate: 0.10, attack: 0.25 },
+      drums: D({}),
+      bass: null, sub: null, stab: null, arp: null,
+      piano: { mode: "theme", table: "M1c", amp: 0.15 },
+      strings: { amp: 0.055, oct: 0 },
+      choir: { amp: 0.030 },
+      barPatches: {
+        7: { piano: { mode: "theme", table: "M1END", amp: 0.15 },
+             strings: { amp: 0.070, oct: 0 },
+             choir: { amp: 0.040 },
+             pad: { cut: 1600, amp: 0.14 },
+             sub: { amp: 0.070 } }
+      }
+    })
+  ];
+})();
+
+/* v14：
+   - 全曲 Hats 换成 v7 音色（hatKind = "v7"）；
+   - 全曲 MidBass 换成 v7 Bass 音色（kind = "v7"），全曲保持 16 分写法；
+   - Drop1 前 16 小节（P1/P2）关掉 Clap；后 16 小节（P3/P4）Clap 用 v7 音色。
+   由 build-v14.mjs 在 BAR_INFO 构建前插入。 */
+(function(){
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    var s = SECTION_SPECS[i];
+    var isDrop1 = s.id === "drop1";
+    for(var j = 0; j < s.phrases.length; j++){
+      var p = s.phrases[j];
+      if(p.drums) p.drums.hatKind = "v7";
+      if(p.barPatches){
+        for(var k in p.barPatches){
+          var bp = p.barPatches[k];
+          if(bp && bp.drums) bp.drums.hatKind = "v7";
+        }
+      }
+      if(p.midBass){
+        p.midBass.kind = "v7";   /* v14：MidBass 全曲保持 16 分写法，不再 offbeat */
+      }
+      if(s.id === "drop2"){
+        /* v14：Drop2 的 Clap 也统一成 v7 */
+        if(p.drums) p.drums.clapKind = "v7";
+        if(p.barPatches){
+          for(var k4 in p.barPatches){
+            var bp4 = p.barPatches[k4];
+            if(bp4 && bp4.drums) bp4.drums.clapKind = "v7";
+          }
+        }
+      }
+      if(isDrop1){
+        if(j < 2){
+          /* 前 16 小节先不要 Clap */
+          if(p.drums) p.drums.clap = false;
+          if(p.barPatches){
+            for(var k2 in p.barPatches){
+              var bp2 = p.barPatches[k2];
+              if(bp2 && bp2.drums) bp2.drums.clap = false;
+            }
+          }
+        } else {
+          if(p.drums) p.drums.clapKind = "v7";
+          if(p.barPatches){
+            for(var k3 in p.barPatches){
+              var bp3 = p.barPatches[k3];
+              if(bp3 && bp3.drums) bp3.drums.clapKind = "v7";
+            }
+          }
+        }
+      }
+    }
+  }
+})();
+
+/* v14.11：Crystal 节奏改为「第 2、4 拍的反拍」= 16 分步 6 / 14；
+   音高改为跟 Bass 走向（chord.root）+ 4 个八度（+48），落在 85–90（C#6–F#6）。
+   稀疏到 2 音/小节，所以 amp 比原来 4–8 音/小节时略高。 */
+(function(){
+  function setC(secId, idx, c){
+    for(var i = 0; i < SECTION_SPECS.length; i++){
+      var s = SECTION_SPECS[i];
+      if(s.id !== secId) continue;
+      var p = s.phrases[idx];
+      if(!p) return;
+      p.crystal = c;
+      /* 有 crystal 的乐句把 piano:arp 的顶八度关掉，避免高音钢琴叠层 */
+      if(p.piano) p.piano.hiOct = false;
+      return;
+    }
+  }
+  var BASE = { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2 };
+  setC("drop1", 0, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2, amp: 0.124 });
+  setC("drop1", 1, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2, amp: 0.143 });
+  setC("drop1", 2, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2, amp: 0.156 });
+  setC("drop1", 3, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2, amp: 0.166 });
+  setC("drop2", 0, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2, amp: 0.111 });
+  setC("drop2", 1, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5200, width: 0.45, dur: 2, amp: 0.117 });
+  setC("drop2", 2, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5000, width: 0.50, dur: 2, amp: 0.104 });
+  setC("drop2", 3, { pattern: [6,14], mode: "bass", root: true, oct: 48, cut: 5000, width: 0.50, dur: 2, amp: 0.111 });
+})();
+
+/* v14.9：Drop1 前 16 小节 Piano 改成与后 16 小节相同的 chords 写法，
+   并把四句 piano 统一到与主音（lead）相近的音量（实测 solo RMS 对齐）。
+   - piano:arp / piano:chords 抬 ~30%；
+   - lead2 的钢琴主音（M9/M9B）抬 ~15–18%；
+   - crystal 的 amp 在 part1g 里同步抬高。 */
+(function(){
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    var s = SECTION_SPECS[i];
+    if(s.id !== "drop1") continue;
+    var pAmp = [0.118, 0.118, 0.118, 0.118];
+    var lAmp = [0.36, 0.44, 0.43, 0.43];
+    for(var j = 0; j < s.phrases.length && j < 4; j++){
+      var p = s.phrases[j];
+      if(p.piano){
+        p.piano.mode = "chords";
+        p.piano.pattern = [0,3,6,10];
+        p.piano.amp = pAmp[j];
+      }
+      if(p.lead2) p.lead2.amp = lAmp[j];
+    }
+    return;
+  }
+})();
+
+/* v14.10：用户要求 Drop 段 Bass 音量与其它段同步。
+   其它段（Verse/Build）的 bass.amp 约 0.18–0.26；Drop 原来 0.48–0.53。
+   这里把 Drop1/Drop2 所有乐句的 bass.amp 统一到 Verse 的 0.24，节奏仍保持 off。 */
+(function(){
+  var TARGET = 0.24;
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    var s = SECTION_SPECS[i];
+    if(s.id !== "drop1" && s.id !== "drop2") continue;
+    for(var j = 0; j < s.phrases.length; j++){
+      var p = s.phrases[j];
+      if(p.bass) p.bass.amp = TARGET;
+      if(p.barPatches){
+        for(var b in p.barPatches){
+          var bp = p.barPatches[b];
+          if(bp && bp.bass && bp.bass.amp != null) bp.bass.amp = TARGET;
+        }
+      }
+    }
+  }
+})();
+/* v14：不用 Choir（音色不好，且与 Strings 定位重叠）。
+   全曲所有段落的 choir 层直接置空；descant M8 仍保留（它是高音旋律线，不是 choir pad）。 */
+(function(){
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    var s = SECTION_SPECS[i];
+    for(var j = 0; j < s.phrases.length; j++){
+      var p = s.phrases[j];
+      p.choir = null;
+      if(p.barPatches){
+        for(var k in p.barPatches){
+          var bp = p.barPatches[k];
+          if(bp) bp.choir = null;
+        }
+      }
+    }
+  }
+})();
+
+/* v14：Intro 头 4 小节原本只有 kick/hat（循环点落进来接近空白），
+   加一层极暗的 pad 铺底（amp 0.03 / cut 800 / attack 0.6），不抢后面的正式 pad。 */
+(function(){
+  var s = null;
+  for(var i = 0; i < SECTION_SPECS.length; i++){
+    if(SECTION_SPECS[i].id === "intro"){ s = SECTION_SPECS[i]; break; }
+  }
+  if(!s || !s.phrases.length) return;
+  var p = s.phrases[0];
+  if(!p.barPatches) p.barPatches = {};
+  var b0 = p.barPatches[0] || (p.barPatches[0] = {});
+  b0.pad = { amp: 0.030, cut: 800, gate: 0.06, attack: 0.60 };
+})();
+
 var BAR_INFO = [];(function buildBarMap(){
   for(var si = 0; si < SECTION_SPECS.length; si++){
     var sec = SECTION_SPECS[si];
@@ -909,7 +1445,6 @@ var LEAD_HARMONY_AMP = 0.30;
 var LEAD_OCTAVE_AMP = 0.20;
 var BELL_RATIO = 2.01;                             // FM 钟琴调制比
 var CHIP_DUTY = 0.25;
-
 /* ============================================================
    makeEngine：音频引擎本体（总线 / 音色 / 调度器 / 离线渲染）
    ============================================================ */
@@ -937,6 +1472,32 @@ function makeEngine(ctx, opt){
   var sr = ctx.sampleRate;
   var isOffline = !!opt.offline;
 
+  /* v13.7.1：记录“调度期”创建的音频源，stop/seek 时硬杀，避免残留音与重播叠音。 */
+  var liveSources = [];
+  var trackSources = false;
+  (function(){
+    var _osc = ctx.createOscillator.bind(ctx);
+    var _buf = ctx.createBufferSource.bind(ctx);
+    ctx.createOscillator = function(){ var n = _osc(); if(trackSources) liveSources.push({ n: n, t: ctx.currentTime }); return n; };
+    ctx.createBufferSource = function(){ var n = _buf(); if(trackSources) liveSources.push({ n: n, t: ctx.currentTime }); return n; };
+  })();
+  /* 只保留最近 3 秒的源，避免 long session 里数组无限增长造成 GC 卡顿 */
+  function pruneLiveSources(){
+    var cutoff = ctx.currentTime - 3.0;
+    for(var i = liveSources.length - 1; i >= 0; i--){
+      if(liveSources[i].t < cutoff) liveSources.splice(i, 1);
+    }
+    if(liveSources.length > 4000) liveSources.splice(0, liveSources.length - 4000);
+  }
+  function killLiveSources(){
+    for(var i = 0; i < liveSources.length; i++){
+      var s = liveSources[i].n;
+      try{ s.stop(0); }catch(e){}
+      try{ s.disconnect(); }catch(e){}
+    }
+    liveSources.length = 0;
+  }
+
   var st = {
     playing: false, enabled: true, paused: false, dynamic: true,
     fullSong: !!opt.fullSong,
@@ -948,6 +1509,10 @@ function makeEngine(ctx, opt){
     cfg: null, chord: null, decor: 1,
     tier: 0, risk: 0, forcedTier: -1, forcedSection: null,
     mute: { choir: true }, voiceCount: 0,
+    /* v13：每条主音线各自记住上一个音，滑音不串线（lead / lead2 独立） */
+    leadTrack: { lead: { midi: 0, endStep: -99 }, lead2: { midi: 0, endStep: -99 } },
+    /* 编辑器 Pattern override（仅编辑器试听页使用；游戏/试听页为 null） */
+    editorOv: null,
     lastLeadMidi: 0, lastLeadEndStep: -99,
     macroOpen: 0.4,
     outroStopped: false,
@@ -1015,7 +1580,9 @@ function makeEngine(ctx, opt){
   }
 
   var NOISE = (function(){
-    var len = Math.max(1, Math.floor(sr * 2.4));
+    /* v14.6：2.4s → 4.0s。percNoiseBar 的 offset 最大 1.2s，open hat 请求约 1.98s；
+       2.4s 缓冲会让约 51% 的小节在末尾被提前截断（最多 0.614s）。4.0s 足够覆盖。 */
+    var len = Math.max(1, Math.floor(sr * 4.0));
     var b = ctx.createBuffer(1, len, sr);
     var d = b.getChannelData(0);
     for(var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
@@ -1108,7 +1675,7 @@ function makeEngine(ctx, opt){
   bus.limiter = ctx.createDynamicsCompressor();
   bus.limiter.threshold.value = -1.5; bus.limiter.knee.value = 0;
   bus.limiter.ratio.value = 20; bus.limiter.attack.value = 0.0015; bus.limiter.release.value = 0.06;
-  bus.makeup = gainNode(1.12);
+  bus.makeup = gainNode(1.50);   /* v14：preClip 0.72 后补回整体电平（post-limiter，不推 soft clip） */
   bus.outGain = gainNode(0);
 
   var hp = bq("highpass", 28, 0.7);
@@ -1124,7 +1691,10 @@ function makeEngine(ctx, opt){
   bus.outroLP.connect(hp);
   hp.connect(subShelf); subShelf.connect(mud); mud.connect(presence);
   presence.connect(air); air.connect(bus.comp);
-  bus.comp.connect(masterClip);
+  /* v14：MiniMax 审阅——Web Audio 压缩器自带 makeup（comp ≈+3.1dB、limiter ≈+0.85dB），
+     再叠显式 makeup 1.12 会把 soft clip 推过头；在 comp → clip 之间收 0.72。 */
+  var preClipGain = gainNode(0.72);
+  bus.comp.connect(preClipGain); preClipGain.connect(masterClip);
   masterClip.connect(bus.limiter);
   bus.limiter.connect(bus.makeup);
   bus.makeup.connect(bus.outGain);
@@ -1173,7 +1743,7 @@ function makeEngine(ctx, opt){
     }
     conv.buffer = ir;
   })();
-  var revOut = gainNode(0.8);
+  var revOut = gainNode(0.76);
   revIn.connect(revHP); revHP.connect(revLP); revLP.connect(conv);
   conv.connect(revOut); revOut.connect(bus.wetIn);
 
@@ -1195,10 +1765,10 @@ function makeEngine(ctx, opt){
   dlyOut.connect(bus.wetIn);
 
   makeSend("pad", 0.34, revIn);
-  makeSend("lead", 0.30, revIn);
-  makeSend("leadDly", 0.24, dlyIn);
-  makeSend("bell", 0.40, revIn);
-  makeSend("bellDly", 0.30, dlyIn);
+  makeSend("lead", 0.26, revIn);
+  makeSend("leadDly", 0.20, dlyIn);
+  makeSend("bell", 0.34, revIn);
+  makeSend("bellDly", 0.24, dlyIn);
   makeSend("arp", 0.24, revIn);
   makeSend("arpDly", 0.28, dlyIn);
   makeSend("piano", 0.52, revIn);
@@ -1208,6 +1778,8 @@ function makeEngine(ctx, opt){
   makeSend("choir", 0.50, revIn);
   makeSend("chip", 0.10, revIn);
   makeSend("chipDly", 0.16, dlyIn);
+  makeSend("crystal", 0.26, revIn);
+  makeSend("crystalDly", 0.32, dlyIn);
   makeSend("midBass", 0.12, revIn);
   makeSend("fx", 0.55, revIn);
 
@@ -1259,15 +1831,15 @@ function makeEngine(ctx, opt){
      ============================================================ */
   var L = {};
   var layerNames = ["kick","snare","hat","perc","bass","sub","pad","stab","arp",
-                    "lead","bell","chip","midBass","piano","strings","choir","lowCounter","pedal","fx"];
+                    "lead","lead2","bell","chip","midBass","piano","pianoLead","strings","choir","descant","lowCounter","pedal","crystal","fx"];
   /* 分轨静态配平（电平预算）：先压住 Kick/Bass/Sub，再抬旋律与织体；
      后续仍会用实测 RMS 迭代。mute 时归零，恢复时回到这里的配平值。 */
   var BAL = {
     kick: 0.36, snare: 1.00, hat: 1.90, perc: 1.70,
     bass: 0.22, sub: 0.32,
     pad: 5.60, stab: 7.00, arp: 5.20,
-    lead: 0.60, bell: 3.20, chip: 2.70, midBass: 2.20,
-    piano: 3.20, strings: 2.40, choir: 2.40, lowCounter: 2.20, pedal: 2.00, fx: 1.60
+    lead: 0.60, lead2: 0.62, bell: 3.20, chip: 2.70, midBass: 2.20,
+    piano: 3.20, pianoLead: 0.72, strings: 2.40, choir: 2.40, descant: 2.40, lowCounter: 2.20, pedal: 2.00, crystal: 2.00, fx: 1.60
   };
   for(var li = 0; li < layerNames.length; li++){
     L[layerNames[li]] = gainNode(BAL[layerNames[li]] == null ? 1 : BAL[layerNames[li]]);
@@ -1280,7 +1852,16 @@ function makeEngine(ctx, opt){
 
   /* 各组走不同总线：鼓直通；tonal 走侧链；主音直通；效果走 wet 侧链 */
   L.kick.connect(bus.sum);
-  L.snare.connect(bus.sum);
+  /* v13.10：L.snare 塑形（HP → 饱和 → 205 胸声 / 950 收浊 / 4.2k 响弦） */
+  var snareDrive = ctx.createWaveShaper();
+  snareDrive.curve = makeDriveCurve(1.55, 0.05); snareDrive.oversample = "2x";
+  var snareHP = bq("highpass", 125, 0.7);
+  var snareBody = bq("peaking", 205, 1.0); snareBody.gain.value = 2.2;
+  var snareMud = bq("peaking", 950, 1.1); snareMud.gain.value = -2.0;
+  var snareCrack2 = bq("peaking", 4200, 1.2); snareCrack2.gain.value = 2.0;
+  L.snare.disconnect(); L.snare.connect(snareHP); snareHP.connect(snareDrive);
+  snareDrive.connect(snareBody); snareBody.connect(snareMud); snareMud.connect(snareCrack2);
+  snareCrack2.connect(bus.sum);
   L.hat.connect(bus.sum);
   L.perc.connect(bus.sum);
   L.bass.connect(bus.pumpIn);
@@ -1291,14 +1872,23 @@ function makeEngine(ctx, opt){
   L.stab.connect(bus.pumpIn);
   L.arp.connect(bus.pumpIn);
   L.piano.connect(bus.pumpIn);
+  L.pianoLead.connect(bus.sum);
   L.strings.connect(crescStrings); crescStrings.connect(bus.pumpIn);
   L.choir.connect(crescChoir); crescChoir.connect(bus.pumpIn);
   L.lowCounter.connect(bus.pumpIn);
   L.pedal.connect(bus.pumpIn);
   L.lead.connect(bus.sum);
+  L.lead2.connect(bus.sum);
+  L.descant.connect(bus.pumpIn);
   L.bell.connect(bus.sum);
   L.chip.connect(bus.sum);
   L.midBass.connect(bus.pumpIn);
+  /* v14.7 crystal：高频晶莹钢琴自己的总线（HP900 / 2.8k −2dB / 7k +1.5dB） */
+  var crystalHP = bq("highpass", 900, 0.7);
+  var crystalDip = bq("peaking", 2800, 1.0); crystalDip.gain.value = -2.0;
+  var crystalAir = bq("highshelf", 7000, 0.7); crystalAir.gain.value = 1.5;
+  L.crystal.connect(crystalHP); crystalHP.connect(crystalDip);
+  crystalDip.connect(crystalAir); crystalAir.connect(bus.pumpIn);
   L.fx.connect(bus.sum);
 
   /* 分轨驱动/染色 */
@@ -1312,10 +1902,29 @@ function makeEngine(ctx, opt){
 
   var leadDrive = ctx.createWaveShaper();
   leadDrive.curve = makeDriveCurve(1.30, 0.04); leadDrive.oversample = "2x";
-  var leadPres = bq("peaking", 3200, 0.9); leadPres.gain.value = 1.9;
-  var leadAir = bq("highshelf", 8800, 0.7); leadAir.gain.value = 2.2;
-  L.lead.disconnect(); L.lead.connect(leadDrive); leadDrive.connect(leadPres);
-  leadPres.connect(leadAir); leadAir.connect(bus.sum);
+  var leadPres = bq("peaking", 3000, 0.9); leadPres.gain.value = 1.2;
+  var leadDip = bq("peaking", 5200, 1.25); leadDip.gain.value = -1.4;   /* 齿音/毛刺收敛 */
+  var leadAir = bq("highshelf", 10500, 0.7); leadAir.gain.value = 2.6;  /* 空气感上移，避免 6–8k 刺 */
+  var leadHP = bq("highpass", 180, 0.7);
+  L.lead.disconnect(); L.lead.connect(leadDrive); leadDrive.connect(leadHP);
+  leadHP.connect(leadPres); leadPres.connect(leadDip);
+  leadDip.connect(leadAir); leadAir.connect(bus.sum);
+
+  /* v13 第二主音总线（lead2）：与主音 A 做音色/频段分离——
+     A 走 leadPres(3.2k)/leadAir(8.8k) 的亮面；B 压低 3.2k 附近的“同一块 presence”，
+     抬 1.4k 的胸口与 6.4k 的颗粒，使两条主旋律并行时能靠频段区分，而不是互相盖住。
+     声场微微偏右（A 默认宽声场略偏左），给并行时留出左右分工。 */
+  var lead2Drive = ctx.createWaveShaper();
+  lead2Drive.curve = makeDriveCurve(1.15, 0.04); lead2Drive.oversample = "2x";
+  var lead2Body = bq("peaking", 1500, 0.9); lead2Body.gain.value = 1.8;
+  var lead2Dip = bq("peaking", 3000, 1.2); lead2Dip.gain.value = -1.2;
+  var lead2Grain = bq("peaking", 6400, 1.3); lead2Grain.gain.value = 1.2;
+  var lead2HP = bq("highpass", 160, 0.7);
+  var lead2LP = bq("lowpass", 11000, 0.7);
+  var lead2Pan = panNode(0.22);
+  L.lead2.disconnect(); L.lead2.connect(lead2Drive);
+  lead2Drive.connect(lead2HP); lead2HP.connect(lead2Body); lead2Body.connect(lead2Dip);
+  lead2Dip.connect(lead2Grain); lead2Grain.connect(lead2LP); lead2LP.connect(lead2Pan); lead2Pan.connect(bus.sum);
 
   var midBassDrive = ctx.createWaveShaper();
   midBassDrive.curve = makeDriveCurve(2.2, 0.06); midBassDrive.oversample = "none";
@@ -1324,15 +1933,21 @@ function makeEngine(ctx, opt){
   /* 轨内发送：lead 干声直通，湿声（混响/延迟）在音符触发时短暂让路 */
   var leadWet = gainNode(1);
   var leadDlyWet = gainNode(1);
-  L.pad.connect(send.pad);
+  padGate.connect(send.pad);   /* v14：pad 混响改为 post-gate，避免干声被 gate 而混响连续 */
   L.lead.connect(leadWet); leadWet.connect(send.lead);
   leadAir.connect(leadDlyWet); leadDlyWet.connect(send.leadDly);
+  /* v13：第二主音也进同一组混响/延迟发送，但干声走独立总线，mute/solo 独立 */
+  L.lead2.connect(leadWet);
+  L.lead2.connect(leadDlyWet);
   L.bell.connect(send.bell); L.bell.connect(send.bellDly);
   L.arp.connect(send.arp); L.arp.connect(send.arpDly);
   L.piano.connect(send.piano); L.piano.connect(send.pianoDly);
+  L.pianoLead.connect(send.piano); L.pianoLead.connect(send.pianoDly);
   L.stab.connect(send.stab);
   crescStrings.connect(send.strings);
   crescChoir.connect(send.choir);
+  L.descant.connect(send.choir);
+  crystalAir.connect(send.crystal); crystalAir.connect(send.crystalDly);
   L.lowCounter.connect(send.strings);
   L.pedal.connect(send.bell);
   L.pedal.connect(send.bellDly);
@@ -1507,6 +2122,79 @@ function makeEngine(ctx, opt){
     }
   }
 
+  /* v13.10 新 Snare：Drop 用的加宽版（双 body + 2.3k crack + 6.8k snap + 长尾） */
+  function snareCrack(t, amp, opts){
+    opts = opts || {};
+    var peak = Math.max(0.001, amp);
+    var tune = opts.tune || 172;
+    var b = sineOsc(t, tune);
+    b.frequency.setValueAtTime(tune * 1.05, t);
+    b.frequency.exponentialRampToValueAtTime(tune * 0.86, t + 0.075);
+    var bg = percEnv(t, peak * 0.45, 0.0012, 0.10);
+    b.connect(bg); bg.connect(L.snare);
+    b.start(t); b.stop(t + 0.13); st.voiceCount++;
+    var n = noise(t, 0.18, 0.311);
+    var bp = bq("bandpass", 2300, 0.85);
+    var g = percEnv(t, peak * 0.60, 0.0008, 0.16);
+    n.connect(bp); bp.connect(g); g.connect(L.snare);
+    var snap = noise(t, 0.055, 0.477);
+    var hp = bq("highpass", 6800, 0.8);
+    var sg = percEnv(t, peak * 0.50, 0.0005, 0.055);
+    snap.connect(hp); hp.connect(sg); sg.connect(L.snare);
+    var tail = noise(t + 0.012, 0.22, 0.733);
+    var tp = bq("bandpass", 1850, 1.0);
+    var tg = percEnv(t + 0.012, peak * 0.22, 0.002, 0.24);
+    tail.connect(tp); tp.connect(tg); tg.connect(L.snare);
+  }
+  /* v13.10 新 Snare：Build 用的紧致版（高调、body 短、无长尾） */
+  function snareTight(t, amp, opts){
+    opts = opts || {};
+    var peak = Math.max(0.001, amp);
+    var tune = opts.tune || 206;
+    var b = sineOsc(t, tune);
+    b.frequency.setValueAtTime(tune, t);
+    b.frequency.exponentialRampToValueAtTime(tune * 0.90, t + 0.035);
+    var bg = percEnv(t, peak * 0.34, 0.0008, 0.045);
+    b.connect(bg); bg.connect(L.snare);
+    b.start(t); b.stop(t + 0.06); st.voiceCount++;
+    var n = noise(t, 0.06, 0.223);
+    var bp = bq("bandpass", 2400, 1.0);
+    var g = percEnv(t, peak * 0.58, 0.0006, 0.055);
+    n.connect(bp); bp.connect(g); g.connect(L.snare);
+    var snap = noise(t, 0.028, 0.611);
+    var hp = bq("highpass", 7200, 0.85);
+    var sg = percEnv(t, peak * 0.42, 0.0004, 0.028);
+    snap.connect(hp); hp.connect(sg); sg.connect(L.snare);
+  }
+  /* v14 新 Snare：Drop 后半用的高瞬态版（0.25ms attack + 2.6k 高通 click + 4.8k snap + 短 body + 90ms 短尾） */
+  function snareSnap(t, amp, opts){
+    opts = opts || {};
+    var peak = Math.max(0.001, amp);
+    var tune = opts.tune || 196;
+    /* body：短促、音高快速下坠，给“打击点”但不拖尾 */
+    var b = sineOsc(t, tune);
+    b.frequency.setValueAtTime(tune * 1.18, t);
+    b.frequency.exponentialRampToValueAtTime(tune * 0.82, t + 0.032);
+    var bg = percEnv(t, peak * 0.40, 0.0003, 0.042);
+    b.connect(bg); bg.connect(L.snare);
+    b.start(t); b.stop(t + 0.06); st.voiceCount++;
+    /* click：2.6k 高通，attack 0.25ms，保证每一下都“啪”出来 */
+    var n = noise(t, 0.035, 0.133);
+    var hp = bq("highpass", 2600, 0.7);
+    var g = percEnv(t, peak * 0.78, 0.00025, 0.030);
+    n.connect(hp); hp.connect(g); g.connect(L.snare);
+    /* snap：4.8k 带通，补 6–8k 的“脆” */
+    var n2 = noise(t, 0.028, 0.477);
+    var bp = bq("bandpass", 4800, 1.05);
+    var g2 = percEnv(t, peak * 0.52, 0.0002, 0.026);
+    n2.connect(bp); bp.connect(g2); g2.connect(L.snare);
+    /* 短尾：只留 90ms，避免和 2/4 拍的下一下糊 */
+    var n3 = noise(t + 0.004, 0.09, 0.733);
+    var tp = bq("bandpass", 1700, 1.0);
+    var tg = percEnv(t + 0.004, peak * 0.14, 0.0008, 0.085);
+    n3.connect(tp); tp.connect(tg); tg.connect(L.snare);
+  }
+
   function clap(t, amp){
     var peak = Math.max(0.001, amp);
     var offsets = [0, 0.0085, 0.018];
@@ -1543,6 +2231,44 @@ function makeEngine(ctx, opt){
     var hp = bq("highpass", open ? 6400 : 8400, 0.85);
     var g = percEnv(t, peak, 0.0008, dur);
     n.connect(hp); hp.connect(g); g.connect(L.hat);
+  }
+
+  /* v7 音色：Clap（3×1.9k burst + 1.55k tail + triangle body 205→118 + 5.2k snap） */
+  function clapV7(t, amp){
+    var peak = Math.max(0.001, amp);
+    var offsets = [0, 0.008, 0.017];
+    for(var i = 0; i < offsets.length; i++){
+      var stT = t + offsets[i];
+      var n = noise(stT, 0.019, i * 0.17);
+      var bp = bq("bandpass", 1900, 1.4);
+      var g = percEnv(stT, peak * 0.56, 0.001, 0.017);
+      n.connect(bp); bp.connect(g); g.connect(L.perc);
+    }
+    var tail = noise(t + 0.016, 0.14, 0.41);
+    var hp2 = bq("highpass", 1550, 0.8);
+    var tg = percEnv(t + 0.016, peak * 0.46, 0.002, 0.13);
+    tail.connect(hp2); hp2.connect(tg); tg.connect(L.perc);
+    var sb = ctx.createOscillator(), sg = percEnv(t, peak * 0.68, 0.001, 0.085);
+    sb.type = "triangle";
+    sb.frequency.setValueAtTime(205, t);
+    sb.frequency.exponentialRampToValueAtTime(118, t + 0.065);
+    sb.connect(sg); sg.connect(L.perc);
+    sb.start(t); sb.stop(t + 0.09); st.voiceCount++;
+    var snap = noise(t, 0.035, 0.29);
+    var sbp = bq("bandpass", 5200, 1.1);
+    var sgn = percEnv(t, peak * 0.36, 0.001, 0.032);
+    snap.connect(sbp); sbp.connect(sgn); sgn.connect(L.perc);
+  }
+
+  /* v7 音色：Hat 的精确逐击版（默认不用；v14 现在用 percNoiseBar 近似，见 part3 的 isV7Hat） */
+  function hatV7(t, open, amp){
+    var dur = open ? 0.15 : 0.030;
+    var n = noise(t, dur + 0.02, (t * 7.13) % 0.5);
+    var hpf = bq("highpass", open ? 6800 : 8600, 0.85);
+    var bp = bq("bandpass", open ? 9600 : 11400, 1.2);
+    var p = panNode(open ? 0.28 : -0.24);
+    var g = percEnv(t, Math.max(0.001, amp), 0.001, dur);
+    n.connect(hpf); hpf.connect(bp); bp.connect(p); p.connect(g); g.connect(L.hat);
   }
 
   /* 用一个连续的噪声源 + 自动增益包络，生成一小节里的所有镲/沙锤/ride 击打：
@@ -1755,25 +2481,26 @@ function makeEngine(ctx, opt){
      Piano = v7 晶莹 Trance 钢琴（FM 锤击 + 三角泛音） */
   function electroLeadVoice(t, midi, durSteps, amp, opts){
     opts = opts || {};
+    var OUT = opts.layer || L.lead;      /* v13：支持第二主音槽位走独立总线 */
     var dur = Math.max(0.06, durSteps * STEP_DUR) * (durSteps <= 3 ? 0.88 : 0.94);
     var f = mtof(midi);
     var stopT = t + dur + 0.09;
     var low = !!opts.lowPower;
     var light = !!opts.light;
-    var openE = clamp((opts.cut || 7000) * 1.75, 2200, 16000);
+    var openE = clamp((opts.cut || 7000) * 1.75 + (opts.accent ? 700 : 0), 2200, 16000);
     var lp = bq("lowpass", openE, 1.9);
     lp.frequency.setValueAtTime(Math.min(16000, openE * 1.12), t);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(1800, openE * 0.48), t + 0.055);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(1800, openE * 0.52), t + 0.060);
     var g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(amp * 1.12, t + 0.003);
     g.gain.setValueAtTime(amp * 0.90, t + Math.max(0.02, dur * 0.84));
     g.gain.exponentialRampToValueAtTime(0.0007, t + dur + 0.07);
-    lp.connect(g); g.connect(L.lead);
+    lp.connect(g); g.connect(OUT);
     var glideFrom = opts.glideFrom ? opts.glideFrom : 0;
     var glideTime = opts.glideTime || 0.024;
-    var dets = (low || light) ? [-12, 12] : [-12, -7, 0, 7, 12];
-    var pans = (low || light) ? [-0.55, 0.55] : [-0.62, -0.34, 0, 0.34, 0.62];
+    var dets = (low || light) ? [-12, 12] : [-15, -8, 0, 8, 15];
+    var pans = (low || light) ? [-0.55, 0.55] : [-0.66, -0.36, 0, 0.36, 0.66];
     for(var i = 0; i < dets.length; i++){
       var o = ctx.createOscillator();
       o.setPeriodicWave(i % 2 === 0 ? pickPulseBank(f)[i % PHASE_OFFSETS.length] : pickSawBank(f)[i % PHASE_OFFSETS.length]);
@@ -1794,12 +2521,12 @@ function makeEngine(ctx, opt){
     if(!low && !light){
       /* 厚度层：基音 sine + 低八度 sub，让 Electro Tech Lead 在 Drop 里更“有身体” */
       var s = sineOsc(t, f);
-      var sg = gainNode(0.16);
+      var sg = gainNode(0.18);
       s.connect(sg); sg.connect(g);
       s.start(t); s.stop(stopT);
       /* 低八度 sine 大幅收掉，把 220–550Hz 的浑浊让给 Mid-Bass/LowCounter */
       var sub = sineOsc(t, f * 0.5);
-      var subg = gainNode(0.08);
+      var subg = gainNode(0.04);
       sub.connect(subg); subg.connect(g);
       sub.start(t); sub.stop(stopT);
       /* 强拍 Transient Attack：短促高频噪声只给重音，让旋律“打”出来而不是只剩厚度 */
@@ -1807,7 +2534,7 @@ function makeEngine(ctx, opt){
         var tk = noise(t, 0.032, 0.733);
         var thp = bq("highpass", 6500, 0.8);
         var tkg = percEnv(t, amp * 0.045, 0.0006, 0.032);
-        tk.connect(thp); thp.connect(tkg); tkg.connect(L.lead);
+        tk.connect(thp); thp.connect(tkg); tkg.connect(OUT);
       }
     }
   }
@@ -1816,6 +2543,7 @@ function makeEngine(ctx, opt){
      用在 Build 与 Drop 2 后半，作为第三种主音音色填充循环、和 Electro/Crystal 区分。 */
   function wideLeadVoice(t, midi, durSteps, amp, opts){
     opts = opts || {};
+    var OUT = opts.layer || L.lead;      /* v13：支持第二主音槽位走独立总线 */
     var dur = Math.max(0.06, durSteps * STEP_DUR) * (durSteps <= 3 ? 0.88 : 0.94);
     var f = mtof(midi);
     var stopT = t + dur + 0.09;
@@ -1824,18 +2552,18 @@ function makeEngine(ctx, opt){
     var openCut = clamp((opts.cut || 7000) * (light ? 0.62 : 1.15) + (opts.accent ? 1200 : 0), 1200, 16500);
     var lp = bq("lowpass", openCut, 1.25);
     lp.frequency.setValueAtTime(Math.min(16500, openCut * 1.14), t);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(2500, openCut * 0.60), t + Math.min(dur, 0.09));
+    lp.frequency.exponentialRampToValueAtTime(Math.max(2500, openCut * 0.62), t + Math.min(dur, 0.095));
     var env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, t);
     env.gain.exponentialRampToValueAtTime(amp * 1.12, t + 0.004);
     env.gain.exponentialRampToValueAtTime(amp * (light ? 1.0 : 0.88), t + Math.min(dur, 0.075));
     env.gain.setValueAtTime(amp * 0.86, t + Math.max(0.03, dur * 0.85));
     env.gain.exponentialRampToValueAtTime(0.0007, t + dur + 0.075);
-    lp.connect(env); env.connect(L.lead);
+    lp.connect(env); env.connect(OUT);
     var dets = light ? [-13, 13]
-      : (low ? [-12, 0, 12] : [-24, -14, -5, 0, 5, 14, 24]);
+      : (low ? [-12, 0, 12] : [-21, -13, -5, 0, 5, 13, 21]);
     var pans = light ? [-0.58, 0.58]
-      : (low ? [-0.55, 0, 0.55] : [-0.88, -0.55, -0.20, 0.0, 0.20, 0.55, 0.88]);
+      : (low ? [-0.55, 0, 0.55] : [-0.84, -0.54, -0.20, 0.0, 0.20, 0.54, 0.84]);
     var vib = null, vibG = null;
     if(!light && durSteps >= 4){
       vib = ctx.createOscillator();
@@ -1870,7 +2598,7 @@ function makeEngine(ctx, opt){
     }
     if(!light && !low){
       var sAnc = sineOsc(t, f);
-      var ag = gainNode(0.22);
+      var ag = gainNode(0.24);
       sAnc.connect(ag); ag.connect(env);
       sAnc.start(t); sAnc.stop(stopT);
       if(vibG) vibG.connect(sAnc.detune);
@@ -1890,14 +2618,14 @@ function makeEngine(ctx, opt){
       clickEnv.gain.setValueAtTime(0.0001, t);
       clickEnv.gain.exponentialRampToValueAtTime(amp * 0.22, t + 0.001);
       clickEnv.gain.exponentialRampToValueAtTime(0.0004, t + 0.055);
-      click.connect(clickEnv); clickEnv.connect(L.lead);
+      click.connect(clickEnv); clickEnv.connect(OUT);
       click.start(t); click.stop(t + 0.065);
       st.voiceCount++;
       /* White-Air 瞬态：25–35ms 的柔和空气噪声，提亮 J-Trance 主音 */
       var air = noise(t, 0.034, 0.44);
-      var airHp = bq("highpass", 6500, 0.7);
-      var airEnv = percEnv(t, amp * 0.040, 0.001, 0.034);
-      air.connect(airHp); airHp.connect(airEnv); airEnv.connect(L.lead);
+      var airHp = bq("highpass", 7200, 0.7);
+      var airEnv = percEnv(t, amp * 0.045, 0.001, 0.034);
+      air.connect(airHp); airHp.connect(airEnv); airEnv.connect(OUT);
     }
   }
 
@@ -1906,8 +2634,8 @@ function makeEngine(ctx, opt){
     duckLeadWet(t);
     wideLeadVoice(t, midi, durSteps, amp, opts);
     if(!opts.lowPower){
-      if(opts.harmony) wideLeadVoice(t, harmonyBelow(midi), durSteps, amp * 0.30, { cut: opts.cut, light: true });
-      if(opts.octave) wideLeadVoice(t, midi + 12, durSteps, amp * 0.20, { cut: opts.cut, light: true });
+      if(opts.harmony) wideLeadVoice(t, harmonyBelow(midi), durSteps, amp * 0.30, { cut: opts.cut, light: true, layer: opts.layer });
+      if(opts.octave) wideLeadVoice(t, midi + 12, durSteps, amp * 0.20, { cut: opts.cut, light: true, layer: opts.layer });
     }
   }
 
@@ -1918,13 +2646,58 @@ function makeEngine(ctx, opt){
     if(!opts.lowPower){
       if(opts.harmony){
         electroLeadVoice(t, harmonyBelow(midi), durSteps, amp * 0.34,
-          { cut: opts.cut, light: true });
+          { cut: opts.cut, light: true, layer: opts.layer });
       }
       if(opts.octave){
         electroLeadVoice(t, midi + 12, durSteps, amp * 0.22,
-          { cut: opts.cut, light: true });
+          { cut: opts.cut, light: true, layer: opts.layer });
       }
     }
+  }
+
+  /* v13 Glass Pluck Lead：FM 玻璃瞬态 + 共振锯齿身体，稳态 1.1–1.4k（与 A 的 4.5–6k 错开两个八度）。
+   拨弦性格、单声部、窄声场；给主音 B 一条和 Supersaw 墙不同族的音色。节点 ≈9/音（wide ≈26）。 */
+  function glassPluckVoice(t, midi, durSteps, amp, opts){
+    opts = opts || {};
+    var OUT = opts.layer || L.lead2;
+    var dur = Math.max(0.06, durSteps * STEP_DUR) * 0.90;
+    var f = mtof(midi), stopT = t + dur + 0.06;
+    var cut = clamp(opts.cut || 3400, 1800, opts.bright ? 9000 : 5200);
+    var car = sineOsc(t, f), mod = sineOsc(t, f * 3.5), mg = ctx.createGain();
+    mg.gain.setValueAtTime(f * 2.2, t);
+    mg.gain.exponentialRampToValueAtTime(Math.max(0.001, f * 0.08), t + 0.09);
+    mod.connect(mg); mg.connect(car.frequency);
+    var cg = gainNode(0.55); car.connect(cg);
+    var o = sawOsc(t, f, 2), lp = bq("lowpass", cut * 0.5, 3.2);
+    lp.frequency.setValueAtTime(Math.min(sr * 0.45, cut * 1.6), t);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(500, cut * (opts.bright ? 0.6 : 0.35)), t + 0.11);
+    var og = gainNode(0.60); o.connect(lp); lp.connect(og);
+    var hp = bq("highpass", opts.bright ? 700 : 380, 0.7);
+    cg.connect(hp); og.connect(hp);
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(amp * 1.15, t + 0.002);
+    g.gain.exponentialRampToValueAtTime(amp * 0.30, t + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.0007, t + dur + 0.05);
+    hp.connect(g);
+    var p = panNode(opts.pan == null ? 0 : opts.pan);
+    g.connect(p); p.connect(OUT);
+    car.start(t); mod.start(t); o.start(t);
+    car.stop(stopT); mod.stop(stopT); o.stop(stopT);
+    st.voiceCount += 3;
+  }
+  function glassPluckNote(t, midi, durSteps, amp, opts){
+    opts = opts || {};
+    duckLeadWet(t);
+    glassPluckVoice(t, midi, durSteps, amp, opts);
+  }
+  /* v14.7：crystal 高频晶莹钢琴层。直接调 glassPluckVoice（不 duckLeadWet），
+     自己的总线：HP 900 / 2.8k −2dB / 7k +1.5dB。 */
+  function crystalNote(t, midi, durSteps, amp, opts){
+    opts = opts || {};
+    glassPluckVoice(t, midi, durSteps, amp, {
+      layer: L.crystal, pan: opts.pan, cut: opts.cut, bright: true
+    });
   }
 
   function bellNote(t, midi, durSteps, amp, opts){
@@ -1942,7 +2715,7 @@ function makeEngine(ctx, opt){
     envC.gain.exponentialRampToValueAtTime(amp * 1.30, t + 0.0025);
     envC.gain.exponentialRampToValueAtTime(amp * 0.28, t + Math.min(dur, 0.19));
     envC.gain.exponentialRampToValueAtTime(0.0007, t + dur + 0.07);
-    var pOut = panNode((opts.pan || 0) * 0.5);
+    var pOut = panNode((opts.pan || 0) * 0.9);
     /* 额外的固定低通，确保 Bell 的高频不刺耳（用户反馈） */
     var tame = bq("lowpass", 5800, 0.62);
     lp.connect(tame); tame.connect(envC); envC.connect(pOut); pOut.connect(L.bell);
@@ -1989,6 +2762,33 @@ function makeEngine(ctx, opt){
 
   /* Mid-Bass：保留原 Acid 的 303 锯齿/共振低通性格，但整体下移到 E2–G3 中低音区，
      并加一层 sine sub 让它真正承担“中低音推动”而不是高频酸味。 */
+  /* v7 音色：反拍 Trance Bass（双锯齿 + 正弦 sub，低通快速下坠到 160Hz） */
+  function bassV7(t, bassMidi, subMidi, durSec, amp, peakCut, target, bite){
+    var f = mtof(bassMidi), subF = mtof(subMidi);
+    var o1 = sawOsc(t, f, 0);
+    var o2 = sawOsc(t, f, 2);
+    o2.detune.value = bite ? 9 : 5;
+    var sub = sineOsc(t, subF);
+    var gSub = gainNode(0.66);
+    var cut = clamp((peakCut || 1800) * st.filterMul, 260, 7600);
+    var lp = bq("lowpass", cut, bite ? 3.2 : 2.1);
+    lp.frequency.setValueAtTime(cut, t);
+    lp.frequency.exponentialRampToValueAtTime(160, t + Math.min(durSec, 0.085));
+    var gSaw = ctx.createGain();
+    gSaw.gain.setValueAtTime(0.0001, t);
+    gSaw.gain.exponentialRampToValueAtTime(Math.max(0.001, amp * (bite ? 0.95 : 0.82)), t + 0.0015);
+    gSaw.gain.exponentialRampToValueAtTime(0.0006, t + durSec + 0.02);
+    var gSubEnv = ctx.createGain();
+    gSubEnv.gain.setValueAtTime(0.0001, t);
+    gSubEnv.gain.exponentialRampToValueAtTime(Math.max(0.001, amp * 0.72), t + 0.0025);
+    gSubEnv.gain.exponentialRampToValueAtTime(0.0006, t + durSec + 0.02);
+    o1.connect(lp); o2.connect(lp);
+    lp.connect(gSaw); gSaw.connect(target || L.bass);
+    sub.connect(gSub); gSub.connect(gSubEnv); gSubEnv.connect(target || L.bass);
+    o1.start(t); o2.start(t); sub.start(t);
+    o1.stop(t + durSec + 0.03); o2.stop(t + durSec + 0.03); sub.stop(t + durSec + 0.03);
+  }
+
   function midBassNote(t, midi, durSteps, amp, glideFrom){
     var dur = Math.max(0.05, durSteps * STEP_DUR);
     var f = mtof(midi);
@@ -2020,7 +2820,8 @@ function makeEngine(ctx, opt){
      5.10 钢琴 / 弦乐 / 合唱
      ============================================================ */
   /* v7 的「晶莹 Trance 钢琴」：FM 锤击（ratio 2）+ 三角泛音，明亮起音后迅速落回温暖延音 */
-  function pianoNote(t, midi, durSteps, amp){
+  function pianoNote(t, midi, durSteps, amp, opts){
+    opts = opts || {};
     var dur = STEP_DUR * durSteps * 0.96;
     var f = mtof(midi);
     var car = sineOsc(t, f);
@@ -2042,7 +2843,7 @@ function makeEngine(ctx, opt){
     g.gain.exponentialRampToValueAtTime(0.0006, t + dur + 0.26);
     mod.connect(mg); mg.connect(car.frequency);
     car.connect(lp); tri.connect(triG); triG.connect(lp);
-    lp.connect(g); g.connect(pan); pan.connect(L.piano);
+    lp.connect(g); g.connect(pan); pan.connect(opts.layer || L.piano);
     var stopT = t + dur + 0.30;
     mod.start(t); car.start(t); tri.start(t);
     mod.stop(stopT); car.stop(stopT); tri.stop(stopT);
@@ -2129,7 +2930,7 @@ function makeEngine(ctx, opt){
   }
 
   /* 合唱：一个共享的 formant 滤波器组，可接 1 条（descant）或 3 条（和弦）振荡器 */
-  function choirBank(t, durSec, amp, pan){
+  function choirBank(t, durSec, amp, pan, layer){
     var mix = gainNode(1);
     var f1 = bq("bandpass", 720, 6.5);
     var f2 = bq("bandpass", 1150, 7.5);
@@ -2150,12 +2951,12 @@ function makeEngine(ctx, opt){
     vib.connect(vd);
     vib.start(t); vib.stop(t + durSec + 0.8);
     var p = panNode(pan || 0);
-    sum.connect(lp); lp.connect(g); g.connect(p); p.connect(L.choir);
+    sum.connect(lp); lp.connect(g); g.connect(p); p.connect(layer || L.choir);
     return { input: mix, vib: vd, stopAt: t + durSec + 0.8 };
   }
 
-  function choirVoice(t, midi, durSec, amp, pan){
-    var bank = choirBank(t, durSec, amp, pan);
+  function choirVoice(t, midi, durSec, amp, pan, layer){
+    var bank = choirBank(t, durSec, amp, pan, layer);
     var src = sawOsc(t, mtof(midi), 1);
     bank.vib.connect(src.detune);
     src.connect(bank.input);
@@ -2271,6 +3072,11 @@ function makeEngine(ctx, opt){
     return clamp(Math.max(st.tier, cfg.decor - 2), 0, 4);
   }
 
+  /* v14：游戏模式不再整曲循环（不依赖 Outro）：
+     第一遍 0–159（Intro → Drop2），之后在 Drop1（64）到 Outro 前（160）之间循环。
+     全曲模式仍然 0–175 播完 Outro 停止。 */
+  var GAME_LOOP_START = 48;   /* Build1（铺垫 1） */
+  var GAME_LOOP_END = 160;    /* Outro 起点 */
   function mapBar(rawBar){
     if(st.forcedSection != null && st.forcedSection >= 0){
       var sec = SECTION_SPECS[st.forcedSection];
@@ -2281,7 +3087,19 @@ function makeEngine(ctx, opt){
     if(st.fullSong){
       return rawBar < TOTAL_BARS ? rawBar : -1;
     }
-    return rawBar % TOTAL_BARS;
+    if(rawBar < GAME_LOOP_END) return rawBar;
+    return GAME_LOOP_START + ((rawBar - GAME_LOOP_END) % (GAME_LOOP_END - GAME_LOOP_START));
+  }
+
+  /* v14.7：crystal 高音组 —— chord.pad + 36，夹在 85–100（C#6–E7），全部是和弦音。 */
+  function crystalSet(chord, lo, hi){
+    var out = [], i, m;
+    for(i = 0; i < chord.pad.length; i++){
+      m = chord.pad[i] + 36;
+      if(m >= lo && m <= hi) out.push(m);
+    }
+    if(!out.length) out.push(Math.min(hi, chord.pad[chord.pad.length - 1] + 24));
+    return out;
   }
 
   /* ============================================================
@@ -2294,7 +3112,7 @@ function makeEngine(ctx, opt){
     if(!info) return;
     var prevSecIdx = st.sectionIdx;
     var prevPhrase = st.phraseIdx;
-    st.bar = rawBar;
+    st.bar = bar;
     st.section = info.section.id;
     st.sectionIdx = info.sectionIdx;
     st.phraseIdx = info.phraseIdx;
@@ -2304,6 +3122,16 @@ function makeEngine(ctx, opt){
     st.decor = effDecor(info.cfg);
     st.info = info;
     var cfg = info.cfg, chord = info.chord, b = info.barInPhrase, sec = st.section;
+    if(st.editorOv){
+      /* 编辑器 Pattern override：原编曲全部静音（只保留段落 FX），音符/鼓点由 scheduleOvStep 用真实音色重放。 */
+      cfg = { bank: cfg.bank, trim: cfg.trim, decor: cfg.decor,
+        pad: null, drums: D({ kick: "none", hat: "off" }),
+        bass: null, sub: null, stab: null, arp: null, lead: null, lead2: null,
+        counter: null, descant: null, piano: null, strings: null, choir: null,
+        chip: null, midBass: null, lowCounter: null, pedal: null };
+      st.cfg = cfg;
+      st.drumArrangementMuted = true;
+    }
     var buildBar = (sec === "build1" || sec === "build2") ? (bar - info.section.from) : -1;
     st.buildProg = buildBar >= 0 ? buildBar / Math.max(1, info.section.bars - 1) : 0;
     var tier = effTier();
@@ -2312,7 +3140,10 @@ function makeEngine(ctx, opt){
 
     /* 段落级电平 trim：把 Drop 抬高、Break/Outro 压低（真正的段落能量曲线） */
     var trim = cfg.trim == null ? 1 : cfg.trim;
-    bus.sum.gain.setTargetAtTime(0.82 * trim, t, 0.035);
+    /* v13.9：Build 整体响度随 buildProg 从 -4.2dB 推到 0dB，让“渐进”不只靠滤波 */
+    var buildGain = 1;
+    if(sec === "build1" || sec === "build2") buildGain = 0.88 + 0.12 * st.buildProg;
+    bus.sum.gain.setTargetAtTime(0.82 * trim * buildGain, t, 0.045);
     /* 渐强：一条线性 ramp 覆盖整段，避免逐小节改 amp 造成的音量台阶；
        每次跨段先把 strings/choir 的自动化增益归位，防止 seek/离开 Build 2 后卡在 1.3。 */
     if(prevSecIdx !== info.sectionIdx) resetCrescendo(t);
@@ -2320,7 +3151,9 @@ function makeEngine(ctx, opt){
 
     /* 段落边界：滤波 / 效果 */
     if(sec === "outro"){
-      bus.outroLP.frequency.setTargetAtTime(1500, t, 0.55);
+      /* v14：不再把整段尾奏闷到 1500Hz（v12/v13 的 1500Hz 总线低通是“糊”的主因）；
+         只做很轻的 16k 收敛，保留钢琴/钟琴/鼓的瞬态。 */
+      bus.outroLP.frequency.setTargetAtTime(16000, t, 0.35);
     } else {
       bus.outroLP.frequency.setTargetAtTime(20000, t, 0.10);
     }
@@ -2353,7 +3186,7 @@ function makeEngine(ctx, opt){
 
     /* 弦乐铺底 / 合唱铺底（每小节换和弦） */
     if(cfg.strings){
-      var strNotes = chord.pad.slice(-3).map(function(n){ return n + 12; });
+      var strNotes = chord.pad.slice(-3).map(function(n){ return n + (cfg.strings.oct == null ? 12 : cfg.strings.oct); });
       stringsChord(t, strNotes, BAR_DUR * 1.02, cfg.strings.amp, { attack: 0.30 });
     }
     if(cfg.choir){
@@ -2366,6 +3199,7 @@ function makeEngine(ctx, opt){
        而是一小节一条连续噪声 + 包络，主线程节点创建量下降一个数量级。 */
     var drB = cfg.drums;
     if(drB){
+      var isV7Hat = drB.hatKind === "v7";
       if(drB.hat !== "off"){
         var hatScale = drB.hatAmp * (1 + decor * 0.02);
         var hatHits = [], hp2;
@@ -2380,7 +3214,7 @@ function makeEngine(ctx, opt){
         } else {
           /* Drop 段：奇数小节改用 8 分镲 + 反拍 16 分 ghost，偶数小节保持 16 分，
              避免 32 小节 Drop 里完全机械重复（ChatGPT 建议的 8/16 交替）。 */
-          var alt8 = (sec === "drop1" || sec === "drop2") && (b % 2 === 1);
+          var alt8 = !!drB.hatAlt && (sec === "drop1" || sec === "drop2") && (b % 2 === 1);
           for(hp2 = 0; hp2 < 16; hp2++){
             if(st.lowPower && (hp2 % 2) === 1) continue;
             if(alt8 && (hp2 % 2) === 1) continue;
@@ -2393,13 +3227,13 @@ function makeEngine(ctx, opt){
           }
         }
         if(hatHits.length){
-          percNoiseBar(t, BAR_DUR + 0.04, hatHits, 1, "bandpass", 10800, null, -0.18, L.hat, 0.035);
+          percNoiseBar(t, BAR_DUR + 0.04, hatHits, 1, "bandpass", isV7Hat ? 11400 : 10800, null, isV7Hat ? -0.24 : -0.18, L.hat, isV7Hat ? 0.030 : 0.035);
         }
       }
       if(drB.open && decor >= 1 && !st.lowPower){
         var openHits = [];
-        for(hp2 = 2; hp2 < 16; hp2 += 4) openHits.push([hp2, drB.hatAmp * 0.78]);
-        percNoiseBar(t, BAR_DUR * 1.12, openHits, 1, "bandpass", 9000, null, 0.26, L.hat, 0.20);
+        for(hp2 = 2; hp2 < 16; hp2 += 4) openHits.push([hp2, drB.hatAmp * (isV7Hat ? 0.82 : 0.78)]);
+        percNoiseBar(t, BAR_DUR * 1.12, openHits, 1, "bandpass", isV7Hat ? 9600 : 9000, null, isV7Hat ? 0.28 : 0.26, L.hat, isV7Hat ? 0.15 : 0.20);
       }
       if(drB.shaker && decor >= 2 && !st.lowPower){
         var shHits = [];
@@ -2425,7 +3259,7 @@ function makeEngine(ctx, opt){
        避免「鼓突然停掉」的突兀感；跨段切换由下面的段落过门处理。 */
     var prevInfo = bar > 0 ? BAR_INFO[bar - 1] : null;
     var prevCfg = prevInfo ? prevInfo.cfg : null;
-    if(prevCfg && prevInfo.sectionIdx === info.sectionIdx){
+    if(!st.editorOv && !cfg.noStopFx && sec !== "build1" && sec !== "build2" && prevCfg && prevInfo.sectionIdx === info.sectionIdx){
       var prevK = prevCfg.drums && prevCfg.drums.kick !== "none";
       var curK = cfg.drums && cfg.drums.kick !== "none";
       if(prevK && !curK){ crash(t, 0.18); downlifter(t, BAR_DUR * 0.6, 0.05); }
@@ -2433,10 +3267,11 @@ function makeEngine(ctx, opt){
     }
 
     /* 段落切换过门 */
-    if(prevSecIdx !== info.sectionIdx){
-      if(sec === "drop1" || sec === "drop2" || sec === "climax"){
-        crash(t, 0.32); impact(t, isSong ? 0.42 : 0.34);
-        if(sec === "drop2" || sec === "climax"){ crash(t + STEP_DUR * 0.5, 0.22); }
+    if(!st.editorOv && prevSecIdx !== info.sectionIdx){
+      /* v14：Drop 入口恢复 v12 的 crash + impact（只影响段落入口，段内鼓组由 v12 鼓组配置决定） */
+      if(sec === "drop1" || sec === "drop2"){
+        crash(t, 0.32); impact(t, 0.40);
+        if(sec === "drop2"){ crash(t + STEP_DUR * 0.5, 0.22); }
       } else if(sec === "break"){
         downlifter(t, BAR_DUR * 1.7, 0.11); crash(t, 0.10);
       } else if(sec === "verse" || sec === "verseB"){
@@ -2446,30 +3281,20 @@ function makeEngine(ctx, opt){
       } else if(sec === "outro"){
         downlifter(t, BAR_DUR * 1.5, 0.07);
       }
-    } else if(b === 0 && (sec === "drop1" || sec === "drop2" || sec === "climax" || sec === "verse" || sec === "verseB")){
-      /* 每个 8 小节乐句的拍点 */
-      crash(t, (sec === "verse" || sec === "verseB") ? 0.10 : 0.16);
-    } else if(b === 4 && (sec === "drop1" || sec === "drop2" || sec === "climax")){
-      /* 乐句中点的轻 crash：让 8 小节内部也有小节级重音，而不是只有第 1 小节的 crash */
-      crash(t, 0.10);
     }
+    /* v13.5：不再每个 8 小节/每 4 小节塞 crash；只在段落边界与 Build/Drop 结构点放 FX。 */
 
     /* 段落内效果：Build 的 riser / reverse crash，Break 末的再起 */
     if(sec === "build1" || sec === "build2"){
       /* 每段 Build 只放一次 riser：16 小节从第 9 小节起，8 小节从第 1 小节起；最后 1 小节 reverse crash */
       var bLen = info.section.bars;
-      if(buildBar === (bLen === 16 ? 8 : 0)){ riser(t, BAR_DUR * 8.02, 0.12); }
-      if(buildBar === bLen - 1){ reverseCrash(t, BAR_DUR * 0.92, 0.16); }
+      if(buildBar === (bLen === 16 ? 8 : 0)){ riser(t, BAR_DUR * 8.02, 0.13); }
+      /* v13.9：Build 最后一小节补 reverse crash，给 Drop 一个明确“吸气” */
+      if(buildBar === bLen - 1){ reverseCrash(t, BAR_DUR * 0.92, 0.15); }
     }
     /* Intro 不要 FX：只用 Kick/Hats 起拍，不铺 riser/reverse crash */
 
-    if(sec === "break" && info.phraseIdx >= 1 && b === 6){
-      riser(t, BAR_DUR * 2.0, 0.09);
-    }
-    /* Drop 2 后半的“升华点”：再落一次大 Crash + Impact */
-    if(sec === "drop2" && info.phraseIdx === 2 && b === 0){
-      impact(t, 0.40); crash(t, 0.30);
-    }
+    /* v13.5：去掉 Break 的 riser 与 Drop2 P3 的额外 impact/crash；FX 集中在段落边界。 */
 
     /* C#7sus4 → C#7 半拍解决（每 8 小节循环末小节 step12 起；Outro 第 7 小节同理） */
     var isCadenceBar = (chord.name === "C#7sus4" && (b === 7 || (sec === "outro" && info.phraseIdx === 1 && b === 6)));
@@ -2481,7 +3306,7 @@ function makeEngine(ctx, opt){
     }
 
     /* 尾奏终止：C#7sus4 → C#7 → F#m9（GLM 评审建议的完整 V7–i 收束） */
-    if(sec === "outro" && info.phraseIdx === 1 && b >= 6){
+    if(sec === "outro" && info.phraseIdx === 1 && b >= 6 && chord.name === "C#7sus4"){
       if(b === 6){
         /* 127 小节：C#7sus4 悬挂 → step12 解决；钢琴给导音 E#5 → F#5 */
         pianoNote(t + STEP_DUR * 8, n2m("E#5"), 4, 0.13);
@@ -2503,11 +3328,168 @@ function makeEngine(ctx, opt){
   /* ============================================================
      5.14 每个 16 分格的配器调度
      ============================================================ */
+  /* ============================================================
+     5.14b v13：主音槽位通用播放器（lead / lead2）
+     ------------------------------------------------------------
+     同一套 16 分调度逻辑供两条主旋律共用；slotName 决定：
+       · 总线（lead → L.lead / lead2 → L.lead2，各自的 EQ 与声场不同）
+       · 独立的滑音状态（st.leadTrack），两条线之间的滑音不会串
+     支持 voice = saw/electro（默认）、wide、bell、piano、chip。
+     另外支持 fromBar/toBar/oct/harmony/octave/cut/gain/transpose。
+     ============================================================ */
+  function playLeadSlot(t, ld, slotName, step, pos, b, sec, decor){
+    var fromB = ld.fromBar == null ? 0 : ld.fromBar;
+    var toB = ld.toBar == null ? 8 : ld.toBar;
+    var trk = st.leadTrack[slotName];
+    if(!(b >= fromB && b < toB)){ trk.endStep = -99; return; }
+    var lTbl = MELODIES[ld.table];
+    var lEv = lTbl && lTbl[b] ? lTbl[b][pos] : null;
+    if(!lEv) return;
+    var layer = slotName === "lead2" ? L.lead2 : L.lead;
+    var lAmp = ld.amp * (ld.gain == null ? 1 : ld.gain) * (lEv.accent ? 1.12 : 1);
+    var lCut = (ld.cut || 6500) * (0.86 + decor * 0.035) * st.filterMul;
+    if(slotName === "lead" && (sec === "build1" || sec === "build2")){
+      var lBase = 2800;
+      var lTop = sec === "build1" ? 8400 : 8600;
+      lCut = (lBase + st.buildProg * (lTop - lBase)) * st.filterMul;
+    }
+    var lMidi = lEv.midi + (ld.oct || 0) * 12 + (ld.transpose || 0);
+    var voice = ld.voice || "saw";
+    if(voice === "bell"){
+      bellNote(t, lMidi, lEv.dur, lAmp, { pan: lEv.accent ? -0.18 : 0.18, cut: ld.cut });
+      trk.endStep = -99;
+    } else if(voice === "piano"){
+      pianoNote(t, lMidi, lEv.dur, lAmp, { layer: slotName === "lead2" ? L.pianoLead : L.piano });
+      trk.endStep = -99;
+    } else if(voice === "chip"){
+      chipNote(t, lMidi, lEv.dur, lAmp, ld.pan == null ? 0.1 : ld.pan, 0);
+      trk.endStep = -99;
+    } else if(voice === "glass"){
+      glassPluckNote(t, lMidi, lEv.dur, lAmp, { cut: ld.cut, pan: ld.pan, layer: layer, lowPower: st.lowPower });
+      trk.endStep = -99;
+    } else {
+      var glideFrom = 0, glideTime = 0.024;
+      if(trk.endStep >= 0 && (step - trk.endStep) <= 2){
+        var dM = Math.abs(trk.midi - lMidi);
+        if(dM <= 14 && dM >= 1){
+          glideFrom = mtof(trk.midi);
+          glideTime = Math.min(0.075, 0.040 + dM * 0.0032);
+        }
+      }
+      var lOpts = {
+        cut: lCut,
+        harmony: !!ld.harmony,
+        octave: !!(ld.octave && decor >= 3),
+        glideFrom: glideFrom,
+        glideTime: glideTime,
+        accent: !!lEv.accent,
+        lowPower: st.lowPower,
+        layer: layer
+      };
+      if(voice === "wide") wideLeadNote(t, lMidi, lEv.dur, lAmp, lOpts);
+      else leadNote(t, lMidi, lEv.dur, lAmp, lOpts);
+      trk.midi = lMidi;
+      trk.endStep = step + Math.max(1, lEv.dur - 1);
+    }
+  }
+
+  /* ============================================================
+     5.14c 编辑器 Pattern override（v13.7）
+     ------------------------------------------------------------
+     editorOv = { pitched:[{bar,track,step,midi,dur,vel}], drums:[{bar,steps:{inst:[0/1 x16]}}] }
+     · onBar 检测到时把 cfg 换成静音骨架（跳过原编曲），只保留段落 FX；
+     · scheduleStep 改为用编辑器数据 + 真实音色重放；
+     · 只影响编辑器试听，游戏/正式试听页 st.editorOv 恒为 null。
+     ============================================================ */
+  function ovIndexBuild(){
+    var idx = { pitched: {}, drums: {} }, ov = st.editorOv;
+    if(!ov) return;
+    (ov.pitched || []).forEach(function(n){
+      if(!n) return;
+      var bar = Math.floor(n.bar), step = Math.round(n.step);
+      if(!(bar >= 0 && bar < TOTAL_BARS) || !(step >= 0 && step < 16)) return;
+      var k = bar + "|" + step;
+      (idx.pitched[k] || (idx.pitched[k] = [])).push(n);
+    });
+    (ov.drums || []).forEach(function(pb){
+      if(!pb || !(pb.bar >= 0 && pb.bar < TOTAL_BARS) || !pb.steps) return;
+      for(var inst in pb.steps){
+        var arr = pb.steps[inst] || [];
+        for(var s = 0; s < 16; s++){
+          if(!arr[s]) continue;
+          var k2 = pb.bar + "|" + s;
+          (idx.drums[k2] || (idx.drums[k2] = [])).push(inst);
+        }
+      }
+    });
+    st.editorOvIndex = idx;
+  }
+  var OV_AMP = { bass: 0.22, sub: 0.10, midBass: 0.04, pad: 0.055, stab: 0.07, arp: 0.045,
+    lead: 0.30, lead2: 0.23, pianoLead: 0.28, counter: 0.09, chip: 0.03,
+    descant: 0.05, piano: 0.13, strings: 0.065, choir: 0.05, lowCounter: 0.05, pedal: 0.02 };
+  function ovPan(track, pos){
+    if(track === "lead") return 0;
+    if(track === "lead2" || track === "pianoLead") return 0.16;
+    if(track === "counter") return (pos % 8 === 0) ? -0.22 : 0.22;
+    if(track === "chip") return (pos % 4 === 0) ? -0.2 : 0.2;
+    return 0;
+  }
+  function playOvNote(track, midi, durSteps, vel, t, pos){
+    var amp = (OV_AMP[track] || 0.08) * Math.max(0.15, Math.min(1.25, (vel || 90) / 90));
+    var durSec = Math.max(0.05, durSteps * STEP_DUR);
+    if(track === "bass") bassNote(t, midi, durSteps, amp, 1400, {});
+    else if(track === "sub") subNote(t, midi, durSteps, amp);
+    else if(track === "midBass") midBassNote(t, midi, durSteps, amp, 0);
+    else if(track === "pad") padChord(t, [midi], durSec, amp, 3200, { attack: 0.03 });
+    else if(track === "stab") stabChord(t, [midi], amp, 5200, 0, 0);
+    else if(track === "arp") arpNote(t, midi, amp, ovPan(track, pos), false, 5200);
+    else if(track === "lead") leadNote(t, midi, durSteps, amp, { cut: 7000, lowPower: st.lowPower });
+    else if(track === "lead2") leadNote(t, midi, durSteps, amp, { cut: 6200, lowPower: st.lowPower, layer: L.lead2 });
+    else if(track === "pianoLead") pianoNote(t, midi, durSteps, amp, { layer: L.pianoLead });
+    else if(track === "counter") bellNote(t, midi, durSteps, amp, { pan: ovPan(track, pos), cut: 6400 });
+    else if(track === "chip") chipNote(t, midi, durSteps, amp, ovPan(track, pos), 0);
+    else if(track === "descant") choirVoice(t, midi, durSec, amp, ovPan(track, pos), L.descant);
+    else if(track === "piano") pianoNote(t, midi, durSteps, amp);
+    else if(track === "strings") stringsChord(t, [midi], durSec, amp, { attack: 0.06 });
+    else if(track === "choir") choirChord(t, [midi], durSec, amp);
+    else if(track === "lowCounter") lowCounterNote(t, midi, durSteps, amp, { cut: 1350 });
+    else if(track === "pedal") pedalNote(t, midi, durSteps, amp, {});
+  }
+  function scheduleOvStep(bar, pos, t){
+    var idx = st.editorOvIndex;
+    if(!idx) return;
+    var k = bar + "|" + pos;
+    var notes = idx.pitched[k];
+    if(notes){
+      for(var i = 0; i < notes.length; i++){
+        var n = notes[i];
+        playOvNote(n.track, n.midi, Math.max(1, Math.round(n.dur)), n.vel, t, pos);
+      }
+    }
+    var drums = idx.drums[k];
+    if(drums){
+      st.ovDrumHits = (st.ovDrumHits || 0) + drums.length;
+      for(var j = 0; j < drums.length; j++){
+        var inst = drums[j];
+        if(inst === "kick") kick(t, 0.86, 16000, 0.2);
+        else if(inst === "snare") snare(t, 0.30, true);
+        else if(inst === "clap") clap(t, 0.50);
+        else if(inst === "closedHat") hat(t, false, 0.16);
+        else if(inst === "openHat") hat(t, true, 0.14);
+        else if(inst === "ride") ride(t, 0.14);
+        else if(inst === "rim") rim(t, 0.30);
+        else if(inst === "shaker") shaker(t, 0.10, 0);
+      }
+    }
+  }
+  function ovActive(){ return !!st.editorOv; }
+
   function scheduleStep(step, t){
     var rawBar = Math.floor(step / STEPS_PER_BAR);
     var pos = step - rawBar * STEPS_PER_BAR;
     if(pos === 0) onBar(rawBar, t);
     if(st.outroStopped || !st.cfg) return;
+    if(ovActive()){ scheduleOvStep(rawBar, pos, t); return; }
     var cfg = st.cfg, chord = st.chord, sec = st.section;
     var b = st.barInPhrase, decor = st.decor, tier = effTier();
     var info = st.info;
@@ -2515,7 +3497,24 @@ function makeEngine(ctx, opt){
 
     /* ---------------- 鼓组 ---------------- */
     var dr = cfg.drums;
-    if(dr.kick === "four" && (pos % 4) === 0){
+    /* v13.10：snare 音色选择（默认 / crack / tight） */
+    function hitSnare(amp, body){
+      var kind = dr.snareKind || "default";
+      if(kind === "crack"){ snareCrack(t, amp, { tune: dr.snareTune }); return; }
+      if(kind === "tight"){ snareTight(t, amp, { tune: dr.snareTune }); return; }
+      if(kind === "snap"){ snareSnap(t, amp, { tune: dr.snareTune }); return; }
+      snare(t, amp, body);
+    }
+    function clapHit(amp){
+      if(dr.clapKind === "v7"){ clapV7(t, amp); return; }
+      clap(t, amp);
+    }
+    /* 自定义 16 步底鼓/军鼓/拍手/ghost/rim mask（优先于默认型） */
+    var customKick = dr.kick16 && dr.kick16[pos];
+    var customRim = dr.rim16 && dr.rim16[pos];
+    if(dr.kick16){
+      if(customKick) kick(t, dr.kickAmp * (0.94 + decor * 0.015), dr.kickCut, tier / 4);
+    } else if(dr.kick === "four" && (pos % 4) === 0){
       var kAmp = dr.kickAmp * (pos === 0 ? 1 : 0.94) * (0.94 + decor * 0.015);
       kick(t, kAmp, dr.kickCut, tier / 4);
     } else if(dr.kick === "half" && (pos === 0 || pos === 8)){
@@ -2526,21 +3525,31 @@ function makeEngine(ctx, opt){
       /* Verse B 的碎拍底鼓：0 / 6 / 10，和第 3 拍的 snare 形成切分 */
       kick(t, dr.kickAmp * (pos === 0 ? 1 : 0.86) * (0.94 + decor * 0.015), dr.kickCut, tier / 4);
     }
-    if(dr.rim && (pos === 4 || pos === 12 || (b % 2 === 1 && pos === 14))){
+    if(dr.rim16){
+      if(customRim) rim(t, dr.rimAmp || 0.28);
+    } else if(dr.rim && (pos === 4 || pos === 12 || (b % 2 === 1 && pos === 14))){
       rim(t, (dr.rimAmp || 0.28) * (decor >= 1 ? 1 : 0.75));
     }
-    if(dr.snareMode === "halftime"){
-      if(pos === 8) snare(t, dr.snareAmp * (decor >= 2 ? 1 : 0.72), true);
-      if(pos === 7 || pos === 14) snare(t, dr.snareAmp * 0.22, false);
+    if(dr.snare16 || dr.clap16 || dr.ghost16){
+      if(dr.snare16 && dr.snare16[pos]) hitSnare(dr.snareAmp * (decor >= 2 ? 1 : 0.7), true);
+      if(dr.clap16 && dr.clap16[pos]) clapHit(dr.clapAmp * (decor >= 1 ? 1 : 0.7));
+      if(dr.ghost16 && dr.ghost16[pos]) hitSnare((dr.ghostAmp || dr.snareAmp * 0.25), false);
+    } else if(dr.snareMode === "halftime"){
+      if(pos === 8) hitSnare(dr.snareAmp * (decor >= 2 ? 1 : 0.72), true);
+      if(pos === 7 || pos === 14) hitSnare(dr.snareAmp * 0.22, false);
     } else {
       if(dr.clap && (pos === 4 || pos === 12)){
-        clap(t, dr.clapAmp * (decor >= 1 ? 1 : 0.7));
+        clapHit(dr.clapAmp * (decor >= 1 ? 1 : 0.7));
       }
       if(dr.snare && (pos === 4 || pos === 12)){
-        snare(t, dr.snareAmp * (decor >= 2 ? 1 : 0.7), true);
+        hitSnare(dr.snareAmp * (decor >= 2 ? 1 : 0.7), true);
       }
-      if(dr.ghost && (pos === 7 || pos === 15)){
-        snare(t, dr.snareAmp * 0.25, false);
+      if(dr.ghost){
+        var gOn = (dr.ghost === "sparse") ? (pos === 15) : (pos === 7 || pos === 15);
+        if(gOn){
+          var gAmp = dr.ghostAmp || (dr.snareAmp * (dr.ghost === "sparse" ? 0.22 : 0.20));
+          hitSnare(gAmp, false);
+        }
       }
     }
     /* 镲片/开镲/ride/沙锤已在 onBar 用一条噪声包络排完整小节，这里不再逐击创建节点 */
@@ -2549,6 +3558,7 @@ function makeEngine(ctx, opt){
       var rollPitch = (sec === "build1" || sec === "build2") ? st.buildProg : (b / 7);
       if(dr.snareRoll === 1){ if(pos % 4 === 0) rollDo = true; }
       else if(dr.snareRoll === 2){ if(pos % 2 === 0) rollDo = true; }
+      else if(dr.snareRoll === 4){ rollDo = true; }
       else { if(pos % 2 === 0) rollDo = true; if(pos % 4 === 3) rollDo = true; }
       if(rollDo){
         var rAmp = (0.09 + rollPitch * 0.13) * (decor >= 2 ? 1 : 0.75);
@@ -2556,17 +3566,20 @@ function makeEngine(ctx, opt){
         if(dr.snareRoll === 3 && (pos % 4) === 3){
           snareRollHit(t + STEP_DUR * 0.5, rAmp * 0.72, rollPitch);
         }
+        if(dr.snareRoll === 4){
+          snareRollHit(t + STEP_DUR * 0.5, rAmp * 0.66, rollPitch);
+        }
       }
     }
     /* 乐句内的小节级 fill：第 4 小节轻 fill、第 8 小节强 fill；kick/bass 保持到最后一拍，
        用军鼓/嗵鼓盖住乐句交界，而不是突然把鼓抽掉。 */
-    if(dr.fill && (b === 3 || b === 7)){
+    if(dr.fill && (b === 7 || (dr.fill === "both" && b === 3))){
       var fStrong = (b === 7);
       var fA = fStrong ? 1 : 0.45;
-      if(pos === 12){ snare(t, 0.30 * fA, true); if(fStrong) clap(t, 0.30 * fA); }
+      if(pos === 12){ hitSnare(0.30 * fA, true); if(fStrong) clapHit(0.30 * fA); }
       if(pos === 13){ tom(t, 52, 0.26 * fA); }
-      if(pos === 14){ snare(t, 0.36 * fA, true); tom(t, 48, 0.30 * fA); }
-      if(pos === 15){ clap(t, 0.44 * fA); tom(t, 45, 0.34 * fA); }
+      if(pos === 14){ hitSnare(0.36 * fA, true); tom(t, 48, 0.30 * fA); }
+      if(pos === 15){ clapHit(0.44 * fA); tom(t, 45, 0.34 * fA); }
     }
 
     /* ---------------- 贝斯 / Sub ---------------- */
@@ -2576,6 +3589,11 @@ function makeEngine(ctx, opt){
         if(pos === 2 || pos === 6 || pos === 10 || pos === 14){
           var bpOff = chord.root + (pos === 14 ? 12 : 0);
           bassNote(t, bpOff, 1.45, bm.amp * (0.9 + decor * 0.02), bm.cut, {});
+        }
+      } else if(bm.mode === "gallop"){
+        if(pos === 2 || pos === 3 || pos === 6 || pos === 7 || pos === 10 || pos === 11 || pos === 14 || pos === 15){
+          var accG = (pos === 2 || pos === 6 || pos === 10 || pos === 14);
+          bassNote(t, chord.root, 0.85, bm.amp * (accG ? 1.08 : 0.82), bm.cut, { q: 6.2, bite: accG });
         }
       } else if(bm.mode === "roll"){
         if((pos % 4) !== 0){
@@ -2629,7 +3647,7 @@ function makeEngine(ctx, opt){
         if((pos % 2) === 0){
           var pIdx = (pos / 2) % chord.pad.length;
           var pMidi = chord.pad[pIdx] + 12;
-          if(pos >= 8) pMidi += 12;
+          if(pos >= 8 && pn.hiOct !== false) pMidi += 12;
           pianoNote(t, pMidi, 1.9, pn.amp * 0.62);
         }
       } else if(pn.mode === "chords"){
@@ -2645,90 +3663,28 @@ function makeEngine(ctx, opt){
       }
     }
 
-    /* ---------------- M1 主旋律 / M2 对位 / M8 圣咏 / Chiptune ---------------- */
-    if(cfg.lead){
-      var ld = cfg.lead;
-      var fromB = ld.fromBar == null ? 0 : ld.fromBar;
-      var toB = ld.toBar == null ? 8 : ld.toBar;
-      if(b >= fromB && b < toB){
-        var lTbl = MELODIES[ld.table];
-        var lEv = lTbl && lTbl[b] ? lTbl[b][pos] : null;
-        if(lEv){
-          var lAmp = ld.amp * (lEv.accent ? 1.12 : 1);
-          var lCut = (ld.cut || 6500) * (0.86 + decor * 0.035) * st.filterMul;
-          if(sec === "build1" || sec === "build2"){
-            var lBase = 2800;
-            var lTop = sec === "build1" ? 8400 : 8600;
-            lCut = (lBase + st.buildProg * (lTop - lBase)) * st.filterMul;
-          }
-          var lMidi = lEv.midi + (ld.oct || 0) * 12;
-          if(ld.voice === "bell"){
-            bellNote(t, lMidi, lEv.dur, lAmp, { pan: lEv.accent ? -0.18 : 0.18 });
-          } else if(ld.voice === "piano"){
-            pianoNote(t, lMidi, lEv.dur, lAmp);
-          } else if(ld.voice === "chip"){
-            chipNote(t, lMidi, lEv.dur, lAmp, 0.1, 0);
-          } else if(ld.voice === "wide"){
-            var glideFromW = 0, glideTimeW = 0.024;
-            if(st.lastLeadEndStep >= 0 && (step - st.lastLeadEndStep) <= 2){
-              var prevMidiW = st.lastLeadMidi;
-              var dW = Math.abs(prevMidiW - lMidi);
-              if(dW <= 14 && dW >= 1){
-                glideFromW = mtof(prevMidiW);
-                glideTimeW = Math.min(0.075, 0.040 + dW * 0.0032);
-              }
-            }
-            wideLeadNote(t, lMidi, lEv.dur, lAmp, {
-              cut: lCut,
-              harmony: !!ld.harmony,
-              octave: !!(ld.octave && decor >= 3),
-              glideFrom: glideFromW,
-              glideTime: glideTimeW,
-              accent: !!lEv.accent,
-              lowPower: st.lowPower
-            });
-            st.lastLeadMidi = lMidi;
-            st.lastLeadEndStep = step + Math.max(1, lEv.dur - 1);
-          } else {
-            var glideFrom = 0, glideTime = 0.024;
-            if(st.lastLeadEndStep >= 0 && (step - st.lastLeadEndStep) <= 2){
-              var prevMidi = st.lastLeadMidi;
-              var dL = Math.abs(prevMidi - lMidi);
-              if(dL <= 14 && dL >= 1){
-                glideFrom = mtof(prevMidi);
-                glideTime = Math.min(0.075, 0.040 + dL * 0.0032);
-              }
-            }
-            leadNote(t, lMidi, lEv.dur, lAmp, {
-              cut: lCut,
-              harmony: !!ld.harmony,
-              octave: !!(ld.octave && decor >= 3),
-              glideFrom: glideFrom,
-              glideTime: glideTime,
-              accent: !!lEv.accent,
-              lowPower: st.lowPower
-            });
-            st.lastLeadMidi = lMidi;
-            st.lastLeadEndStep = step + Math.max(1, lEv.dur - 1);
-          }
-        }
-      } else {
-        st.lastLeadEndStep = -99;
-      }
-    }
+    /* ---------------- 多主旋律线：lead（主音 A）/ lead2（主音 B） ----------------
+       v13：Drop 里两条真正的“主旋律”并行——A 走亮面 Electro/Wide，B 走另一条总线
+       与另一段音区；每条线的变奏由 MELODIES 里不同的表决定，不再整段原样循环。 */
+    if(cfg.lead) playLeadSlot(t, cfg.lead, "lead", step, pos, b, sec, decor);
+    if(cfg.lead2) playLeadSlot(t, cfg.lead2, "lead2", step, pos, b, sec, decor);
 
     if(cfg.counter && decor >= 2){
       var ct = cfg.counter;
       var cFrom = ct.fromBar == null ? 0 : ct.fromBar;
-      if(b >= cFrom){
+      var cTo = ct.toBar == null ? 8 : ct.toBar;
+      if(b >= cFrom && b < cTo){
         var cTbl = MELODIES[ct.table];
         var cEv = cTbl && cTbl[b] ? cTbl[b][pos] : null;
         if(cEv){
-          if(ct.voice === "chip"){
-            chipNote(t, cEv.midi, cEv.dur, ct.amp, 0.22, ct.oct || 0);
+          var cVoice = ct.voice || "bell";
+          if(cVoice === "chip"){
+            chipNote(t, cEv.midi, cEv.dur, ct.amp, ct.pan == null ? 0.22 : ct.pan, ct.oct || 0);
+          } else if(cVoice === "piano"){
+            pianoNote(t, cEv.midi + (ct.oct || 0) * 12, cEv.dur, ct.amp);
           } else {
             bellNote(t, cEv.midi + (ct.oct || 0) * 12, cEv.dur, ct.amp,
-              { pan: (pos % 8 === 0) ? -0.22 : 0.22 });
+              { pan: ct.pan == null ? ((pos % 8 === 0) ? -0.22 : 0.22) : ct.pan, cut: ct.cut });
           }
           /* Drop 2 P3：M2 双音色（钟琴 + 25% 方波低八度叠置） */
           if(ct.dual && !st.lowPower){
@@ -2756,14 +3712,22 @@ function makeEngine(ctx, opt){
     if(cfg.descant && decor >= 3 && !st.lowPower){
       var de = cfg.descant;
       var dFrom = de.fromBar == null ? 0 : de.fromBar;
-      if(b >= dFrom){
+      var dTo = de.toBar == null ? 8 : de.toBar;
+      if(b >= dFrom && b < dTo){
         var dTbl = MELODIES[de.table];
         var dEv = dTbl && dTbl[b] ? dTbl[b][pos] : null;
         if(dEv){
-          choirVoice(t, dEv.midi, dEv.dur * STEP_DUR, de.amp, (pos % 8 === 0) ? 0.3 : -0.3);
+          var dVoice = de.voice || "choir";
+          if(dVoice === "bell"){
+            bellNote(t, dEv.midi, dEv.dur, de.amp, { pan: (pos % 8 === 0) ? 0.3 : -0.3, cut: de.cut });
+          } else if(dVoice === "piano"){
+            pianoNote(t, dEv.midi, dEv.dur, de.amp);
+          } else {
+            choirVoice(t, dEv.midi, dEv.dur * STEP_DUR, de.amp, (pos % 8 === 0) ? 0.42 : -0.42, L.descant);
+          }
           if(de.third){
             choirVoice(t, diatonicShift(dEv.midi, -2), dEv.dur * STEP_DUR,
-              de.amp * 0.62, (pos % 8 === 0) ? -0.3 : 0.3);
+              de.amp * 0.62, (pos % 8 === 0) ? -0.42 : 0.42, L.descant);
           }
         }
       }
@@ -2798,11 +3762,43 @@ function makeEngine(ctx, opt){
     if(cfg.midBass && decor >= 1 && !st.lowPower){
       var mb = cfg.midBass;
       var mbFrom = mb.fromBar == null ? 0 : mb.fromBar;
-      if(b >= mbFrom && (pos % 4) !== 0){
-        var mbMidi = chord.root + 12;
-        if(pos === 7 || pos === 15) mbMidi = chord.root + 24;
-        var mbAmp = mb.amp * (pos === 7 || pos === 15 ? 1.10 : 0.82);
-        midBassNote(t, mbMidi, 0.55, mbAmp, 0);
+      if(b >= mbFrom){
+        if(mb.kind === "v7"){
+          if(mb.offbeat){
+            /* Drop1：v7 反拍 Bass，只在 2/6/10/14 */
+            if((pos % 4) === 2){
+              bassV7(t, chord.root + 12, chord.root, 0.55, mb.amp * 1.15, 2200, L.midBass, true);
+            }
+          } else if((pos % 4) !== 0){
+            /* 全曲其余段落：保留原 16 分节奏，只换 v7 音色 */
+            var mbMidiV7 = chord.root + 12 + ((pos === 7 || pos === 15) ? 12 : 0);
+            var mbAmpV7 = mb.amp * (pos === 7 || pos === 15 ? 1.10 : 0.82);
+            bassV7(t, mbMidiV7, chord.root, 0.55, mbAmpV7, 2200, L.midBass, pos === 7 || pos === 15);
+          }
+        } else if((pos % 4) !== 0){
+          var mbMidi = chord.root + 12;
+          if(pos === 7 || pos === 15) mbMidi = chord.root + 24;
+          var mbAmp = mb.amp * (pos === 7 || pos === 15 ? 1.10 : 0.82);
+          midBassNote(t, mbMidi, 0.55, mbAmp, 0);
+        }
+      }
+    }
+    /* v14.7：crystal 高频晶莹钢琴层（Drop 专属；游戏 tier 0 时 decor>=1 仍在） */
+    if(cfg.crystal && !st.mute.crystal && !st.lowPower && decor >= (cfg.crystal.minDecor == null ? 1 : cfg.crystal.minDecor)){
+      var cr = cfg.crystal;
+      var crFrom = cr.fromBar == null ? 0 : cr.fromBar;
+      var crTo = cr.toBar == null ? 8 : cr.toBar;
+      if(b >= crFrom && b < crTo){
+        var crPat = cr.pattern || [2,6,10,14];
+        var crI = crPat.indexOf(pos);
+        if(crI >= 0){
+          var cSet = cr.root ? [chord.root + (cr.oct == null ? 48 : cr.oct)] : (cr.notes ? cr.notes : crystalSet(chord, cr.min == null ? 85 : cr.min, cr.max == null ? 100 : cr.max));
+          var cMidi = cSet[cr.dir === "down" ? (cSet.length - 1 - (crI % cSet.length)) : (crI % cSet.length)];
+          crystalNote(t, cMidi, cr.dur || 2, cr.amp * (crI === 0 ? 1.15 : 1), {
+            pan: ((crI % 2) === 0 ? -1 : 1) * (cr.width == null ? 0.45 : cr.width),
+            cut: cr.cut || 5200
+          });
+        }
       }
     }
   }
@@ -2870,12 +3866,15 @@ function makeEngine(ctx, opt){
     st.lowPower = now < st.lowPowerUntil;
 
     var tStart = wallNow();
-    while(nextTime < now + LOOKAHEAD){
-      scheduleStep(nextStep, Math.max(nextTime, now));
-      st.step = nextStep;
-      nextStep++;
-      nextTime += STEP_DUR;
-    }
+    trackSources = true;
+    try{
+      while(nextTime < now + LOOKAHEAD){
+        scheduleStep(nextStep, Math.max(nextTime, now));
+        st.step = nextStep;
+        nextStep++;
+        nextTime += STEP_DUR;
+      }
+    } finally { trackSources = false; pruneLiveSources(); }
     var cost = wallNow() - tStart;
     st.tickCost = st.tickCost ? st.tickCost * 0.9 + cost * 0.1 : cost;
     if(cost > st.tickCostMax) st.tickCostMax = cost;
@@ -2887,6 +3886,7 @@ function makeEngine(ctx, opt){
     st.endAt = 0;
     st.section = "intro"; st.cfg = null; st.chord = null;
     st.outroStopped = false; st.lastLeadEndStep = -99;
+    st.leadTrack.lead.endStep = -99; st.leadTrack.lead2.endStep = -99;
     st.decor = 1;
     st.lowPower = false; st.lowPowerUntil = 0; st.lastWall = 0;
     resetCrescendo(ctx.currentTime);
@@ -2894,6 +3894,7 @@ function makeEngine(ctx, opt){
 
   function start(){
     if(st.playing) return;
+    killLiveSources();
     for(var oi = 0; oi < overNodes.length; oi++){ try{ overNodes[oi].stop(0); }catch(e){} }
     overNodes = [];
     st.playing = true;
@@ -2912,18 +3913,26 @@ function makeEngine(ctx, opt){
     tick();
   }
 
-  function stop(fade){
+  function stop(fade, hard){
     if(!st.playing) return;
     st.playing = false;
     if(timer){ clearInterval(timer); timer = null; }
     var t = ctx.currentTime;
+    if(hard){
+      killLiveSources();
+      bus.outGain.gain.cancelScheduledValues(t);
+      bus.outGain.gain.setValueAtTime(0.0001, t);
+      return;
+    }
     bus.outGain.gain.cancelScheduledValues(t);
     bus.outGain.gain.setValueAtTime(Math.max(0.0002, bus.outGain.gain.value || volumeGain()), t);
     bus.outGain.gain.exponentialRampToValueAtTime(0.0001, t + (fade == null ? 0.7 : fade));
   }
+  function stopNow(){ stop(0.02, true); }
 
   function seekBar(barNum){
     var b = clamp(Math.floor(barNum), 0, TOTAL_BARS - 1);
+    killLiveSources();
     st.startBar = b;
     resetSongState();
     st.playing = true;
@@ -2938,6 +3947,11 @@ function makeEngine(ctx, opt){
     var t = ctx.currentTime;
     bus.lp.frequency.setTargetAtTime(st.paused ? 780 : 20000, t, 0.09);
     bus.duck.gain.setTargetAtTime(st.paused ? 0.38 : 1, t, 0.11);
+    /* v14：后台/暂停时真正挂起 AudioContext，避免 setInterval 被节流后每秒走 stall 分支 */
+    try{
+      if(st.paused){ if(ctx.state === "running") ctx.suspend(); }
+      else { if(ctx.state === "suspended") ctx.resume(); }
+    }catch(e){}
   }
 
   function setState(s){
@@ -2955,7 +3969,7 @@ function makeEngine(ctx, opt){
     for(var i = 0; i < TIER_TH.length; i++) if(st.risk >= TIER_TH[i]) want = i + 1;
     if(want > prev) st.tier = want;
     else if(want < prev && st.risk < TIER_TH[prev - 1] - TIER_HYST) st.tier = want;
-    if(st.tier - prev >= 2 && st.playing){
+    if(st.tier - prev >= 2 && st.playing && st.section !== "outro"){
       var t = ctx.currentTime + 0.02;
       riser(t, 0.55, 0.075); crash(t + 0.5, 0.12);
     }
@@ -3027,12 +4041,16 @@ function makeEngine(ctx, opt){
       phrase: st.phraseIdx, totalBars: TOTAL_BARS, barDur: BAR_DUR,
       tier: st.tier, effTier: effTier(), decor: st.decor, risk: Math.round(st.risk * 1000) / 1000,
       chord: st.chord ? st.chord.name : "—",
-      melody: st.cfg && st.cfg.lead ? st.cfg.lead.table : (st.cfg && st.cfg.piano ? st.cfg.piano.table : "—"),
+      melody: st.cfg && st.cfg.lead ? st.cfg.lead.table : (st.cfg && st.cfg.lead2 ? st.cfg.lead2.table : (st.cfg && st.cfg.piano ? st.cfg.piano.table : "—")),
+      melody2: st.cfg && st.cfg.lead2 ? st.cfg.lead2.table : "",
       layers: st.cfg ? layerSummary(st.cfg) : {},
       mute: st.mute, voices: st.voiceCount, ctxState: ctx.state, sampleRate: sr,
-      lowPower: !!st.lowPower, stalls: st.stallCount, catchups: st.catchupCount,
+      lowPower: !!st.lowPower, stalls: st.stallCount, catchups: st.catchupCount, liveSources: liveSources.length,
+      drumArrangementMuted: !!st.drumArrangementMuted, editorOverride: !!st.editorOv, editorNotes: st.editorOv && st.editorOv.pitched ? st.editorOv.pitched.length : 0,
+      editorDrums: st.editorOv && st.editorOv.drums ? st.editorOv.drums.length : 0, ovDrumHits: st.ovDrumHits || 0,
       lastStallMs: st.lastStallMs, tickCostMs: Math.round(st.tickCost * 100) / 100,
-      tickCostMaxMs: Math.round(st.tickCostMax * 100) / 100, lookaheadMs: Math.round(LOOKAHEAD * 1000)
+      tickCostMaxMs: Math.round(st.tickCostMax * 100) / 100, lookaheadMs: Math.round(LOOKAHEAD * 1000),
+      gameLoop: st.fullSong ? null : [GAME_LOOP_START, GAME_LOOP_END]
     };
   }
 
@@ -3045,12 +4063,14 @@ function makeEngine(ctx, opt){
     if(cfg.stab) out.stab = 1;
     if(cfg.arp) out.arp = 1;
     if(cfg.lead) out.lead = 1;
+    if(cfg.lead2) out.lead2 = 1;
     if(cfg.counter) out.counter = 1;
     if(cfg.piano) out.piano = 1;
     if(cfg.strings) out.strings = 1;
     if(cfg.choir) out.choir = 1;
     if(cfg.descant) out.descant = 1;
     if(cfg.chip) out.chip = 1;
+    if(cfg.crystal) out.crystal = 1;
     if(cfg.midBass) out.midBass = 1;
     if(cfg.lowCounter) out.lowCounter = 1;
     if(cfg.pedal) out.pedal = 1;
@@ -3058,7 +4078,7 @@ function makeEngine(ctx, opt){
   }
 
   return {
-    start: start, stop: stop, seekBar: seekBar, setPaused: setPaused,
+    start: start, stop: stop, stopNow: stopNow, seekBar: seekBar, setPaused: setPaused,
     setState: setState, accent: accent, gameOver: gameOver, debug: debug,
     setEnabled: function(on){
       st.enabled = !!on;
@@ -3095,6 +4115,11 @@ function makeEngine(ctx, opt){
       chorusWet.gain.value = on ? 0 : 0.34;
     },
     getAnalyser: function(){ return analyser; },
+    setEditorPatterns: function(conf){
+      st.editorOv = conf || null;
+      ovIndexBuild();
+    },
+    clearEditorPatterns: function(){ st.editorOv = null; st.editorOvIndex = null; st.drumArrangementMuted = false; },
     isPlaying: function(){ return st.playing; },
     scheduleOffline: function(seconds, noFade){
       st.playing = true;
@@ -3220,7 +4245,8 @@ API.start = function(){
   l.eng.start();
   return true;
 };
-API.stop = function(){ if(live) live.eng.stop(0.7); };
+API.stop = function(){ if(live) live.eng.stop(0.35); };
+API.stopNow = function(){ if(live) live.eng.stopNow(); };
 API.seekBar = function(bar){ if(live){ tryResume(true); live.eng.seekBar(bar); } };
 API.setStartBar = function(bar){ if(live) live.eng.setStartBar(bar); };
 API.setFullSongMode = function(on){
@@ -3256,10 +4282,12 @@ API.gameOver = function(){ if(live) live.eng.gameOver(); };
 API.setForcedSection = function(s){ if(live) live.eng.setForcedSection(s); };
 API.setForcedTier = function(n){ if(live) live.eng.setForcedTier(n); };
 API.setMute = function(m){ if(live) live.eng.setMute(m); };
+API.setEditorPatterns = function(conf){ if(live) live.eng.setEditorPatterns(conf); };
+API.clearEditorPatterns = function(){ if(live) live.eng.clearEditorPatterns(); };
 API.setDry = function(on){ if(live) live.eng.setDry(on); };
 
 API.debug = function(){
-  if(!live) return { playing: false, supported: API.isSupported(), barDur: BAR_DUR, totalBars: TOTAL_BARS, version: 12 };
+  if(!live) return { playing: false, supported: API.isSupported(), barDur: BAR_DUR, totalBars: TOTAL_BARS, version: 14, rev: API.rev };
   var d = live.eng.debug();
   d.supported = true;
   return d;
@@ -3294,17 +4322,42 @@ API.getChordBank = function(name){
   }
   return out;
 };
+/* v14.7：crystal 高音组（与 part3 调度器同一规则：chord.pad + 36，夹在 85–100）。 */
+function crystalSetFor(chord, lo, hi){
+  var out = [], i, m;
+  for(i = 0; i < chord.pad.length; i++){
+    m = chord.pad[i] + 36;
+    if(m >= lo && m <= hi) out.push(m);
+  }
+  if(!out.length) out.push(Math.min(hi, chord.pad[chord.pad.length - 1] + 24));
+  return out;
+}
+function crystalHit(cfg, chord, b, pos){
+  var cr = cfg && cfg.crystal;
+  if(!cr) return null;
+  var fromB = cr.fromBar == null ? 0 : cr.fromBar;
+  var toB = cr.toBar == null ? 8 : cr.toBar;
+  if(b < fromB || b >= toB) return null;
+  var pat = cr.pattern || [2,6,10,14];
+  var idx = pat.indexOf(pos);
+  if(idx < 0) return null;
+  var set = cr.root ? [chord.root + (cr.oct == null ? 48 : cr.oct)] : (cr.notes || crystalSetFor(chord, cr.min == null ? 85 : cr.min, cr.max == null ? 100 : cr.max));
+  var midi = set[cr.dir === "down" ? (set.length - 1 - (idx % set.length)) : (idx % set.length)];
+  return { midi: midi, dur: cr.dur || 2, accent: idx === 0, amp: cr.amp };
+}
 API.getBarMap = function(){
   var out = [];
   for(var i = 0; i < BAR_INFO.length; i++){
     var bi = BAR_INFO[i];
     var b = bi.barInPhrase, cfg = bi.cfg;
-    var ld = cfg.lead, ct = cfg.counter, cp = cfg.chip, de = cfg.descant;
+    var ld = cfg.lead, ld2 = cfg.lead2, ct = cfg.counter, cp = cfg.chip, de = cfg.descant;
     var leadActive = !!(ld && b >= (ld.fromBar == null ? 0 : ld.fromBar) &&
                         b < (ld.toBar == null ? 8 : ld.toBar));
-    var counterActive = !!(ct && b >= (ct.fromBar == null ? 0 : ct.fromBar));
-    var chipActive = !!(cp && b >= (cp.fromBar == null ? 0 : cp.fromBar));
-    var descantActive = !!(de && b >= (de.fromBar == null ? 0 : de.fromBar));
+    var lead2Active = !!(ld2 && b >= (ld2.fromBar == null ? 0 : ld2.fromBar) &&
+                        b < (ld2.toBar == null ? 8 : ld2.toBar));
+    var counterActive = !!(ct && b >= (ct.fromBar == null ? 0 : ct.fromBar) && b < (ct.toBar == null ? 8 : ct.toBar));
+    var chipActive = !!(cp && b >= (cp.fromBar == null ? 0 : cp.fromBar) && b < (cp.toBar == null ? 8 : cp.toBar));
+    var descantActive = !!(de && b >= (de.fromBar == null ? 0 : de.fromBar) && b < (de.toBar == null ? 8 : de.toBar));
     out.push({
       bar: i, section: bi.section.id, sectionCn: bi.section.cn,
       phrase: bi.phraseIdx, barInPhrase: b,
@@ -3312,12 +4365,20 @@ API.getBarMap = function(){
       bank: bankIdOf(cfg.bank),
       melody: leadActive ? ld.table : "",
       melodyVoice: leadActive ? ld.voice : "",
+      melody2: lead2Active ? ld2.table : "",
+      melody2Voice: lead2Active ? ld2.voice : "",
       counter: counterActive ? ct.table : "",
       piano: cfg.piano ? (cfg.piano.mode === "theme" ? (cfg.piano.table || "theme") : cfg.piano.mode) : "",
       chip: chipActive ? cp.table : "",
       descant: descantActive ? de.table : "",
       lowCounter: cfg.lowCounter ? cfg.lowCounter.table : "",
       pedal: cfg.pedal ? 1 : "",
+      crystal: cfg.crystal ? (cfg.crystal.pattern || [2,6,10,14]).join("") : "",
+      /* v13：反重复校验用的纹理签名（鼓组/铺底每小节可能不同） */
+      drumsSig: cfg.drums ? [cfg.drums.kick, cfg.drums.hat, cfg.drums.open ? 1 : 0,
+                   cfg.drums.clap ? 1 : 0, cfg.drums.snare ? 1 : 0, cfg.drums.ride || 0,
+                   cfg.drums.shaker ? 1 : 0, cfg.drums.snareRoll || 0, cfg.drums.fill ? 1 : 0].join(",") : "",
+      padSig: cfg.pad ? (Math.round((cfg.pad.amp || 0) * 100) + "/" + Math.round(cfg.pad.cut || 0) + "/" + Math.round((cfg.pad.gate || 0) * 100)) : "",
       decor: cfg.decor
     });
   }
@@ -3345,11 +4406,13 @@ API.getMidiTracks = function(){
   var pad = track("Pad", 2, 89);
   var strings = track("Strings", 3, 48);
   var lead = track("Lead", 4, 81);
+  var lead2 = track("Lead2", 11, 81);
   var counter = track("Counter M2", 5, 10);
   var chip = track("Chip", 6, 80);
   var descant = track("Descant M8", 7, 52);
   var piano = track("Piano", 8, 0);
   var arp = track("Arp", 10, 81);
+  var crystal = track("Crystal", 12, 8);
 
   for(var i = 0; i < TOTAL_BARS; i++){
     var info = BAR_INFO[i], cfg = info.cfg, chord = info.chord, b = info.barInPhrase;
@@ -3389,13 +4452,21 @@ API.getMidiTracks = function(){
       }
     }
     if(cfg.midBass){
-      for(var mb = 0; mb < 16; mb++){
-        if(mb % 4 === 0) continue;
-        push(midBass,i,mb,chord.root + 12 + ((mb === 7 || mb === 15) ? 12 : 0),0.5,mb===7||mb===15?80:64);
+      if(cfg.midBass.kind === "v7" && cfg.midBass.offbeat){
+        for(var mbv = 2; mbv < 16; mbv += 4) push(midBass,i,mbv,chord.root + 12,1.6,76);
+      } else {
+        for(var mb = 0; mb < 16; mb++){
+          if(mb % 4 === 0) continue;
+          push(midBass,i,mb,chord.root + 12 + ((mb === 7 || mb === 15) ? 12 : 0),0.5,mb===7||mb===15?80:64);
+        }
       }
     }
     if(cfg.pad) for(var pn = 0; pn < chord.pad.length; pn++) push(pad,i,0,chord.pad[pn],15.5,72);
-    if(cfg.strings) for(var sn = 0; sn < chord.pad.length; sn++) push(strings,i,0,chord.pad[sn],15,60);
+    if(cfg.strings){
+      var sOct = cfg.strings.oct == null ? 12 : cfg.strings.oct;
+      var s3 = chord.pad.slice(-3);
+      for(var sn = 0; sn < s3.length; sn++) push(strings,i,0,s3[sn] + sOct,15,60);
+    }
     if(cfg.choir) for(var cn = 0; cn < chord.pad.length; cn++) push(descant,i,0,chord.pad[cn],15,52);
     function addMelody(cfgObj, tr, extraOct){
       if(!cfgObj) return;
@@ -3411,13 +4482,21 @@ API.getMidiTracks = function(){
       }
     }
     addMelody(cfg.lead, lead, 0);
+    addMelody(cfg.lead2, lead2, 0);
     addMelody(cfg.counter, counter, 0);
     addMelody(cfg.chip, chip, 0);
     addMelody(cfg.descant, descant, 0);
     if(cfg.piano && cfg.piano.mode === "chords"){
       for(var pc = 0; pc < chord.pad.length; pc++) push(piano,i,0,chord.pad[pc],15,55);
+    } else if(cfg.piano && cfg.piano.mode === "theme" && cfg.piano.table){
+      var pt = MELODIES[cfg.piano.table];
+      if(pt && pt[b]) for(var ps = 0; ps < 16; ps++) if(pt[b][ps]) push(piano,i,ps,pt[b][ps].midi,pt[b][ps].dur,pt[b][ps].accent?100:82);
     }
     if(cfg.arp) for(var ap = 0; ap < chord.pad.length; ap++) push(arp,i,0,chord.pad[ap],4,45);
+    for(var cs = 0; cs < 16; cs++){
+      var ch2 = crystalHit(cfg, chord, b, cs);
+      if(ch2) push(crystal,i,cs,ch2.midi,ch2.dur,ch2.accent?100:80);
+    }
   }
   return { bpm: BPM, totalBars: TOTAL_BARS, ppq: 480, tracks: tracks };
 };
@@ -3464,6 +4543,8 @@ API.getPitchedPatterns = function(){
     { id: "stab", label: "Stab", lo: 40, hi: 88 },
     { id: "arp", label: "Arp", lo: 48, hi: 96 },
     { id: "lead", label: "Lead", lo: 60, hi: 96 },
+    { id: "lead2", label: "Lead2 (主音B)", lo: 60, hi: 98 },
+    { id: "pianoLead", label: "Lead B (Pno)", lo: 60, hi: 100 },
     { id: "counter", label: "Counter M2", lo: 60, hi: 94 },
     { id: "chip", label: "Chip", lo: 72, hi: 100 },
     { id: "descant", label: "Descant M8", lo: 60, hi: 92 },
@@ -3471,7 +4552,8 @@ API.getPitchedPatterns = function(){
     { id: "strings", label: "Strings", lo: 45, hi: 90 },
     { id: "choir", label: "Choir", lo: 45, hi: 90 },
     { id: "lowCounter", label: "LowCounter", lo: 40, hi: 70 },
-    { id: "pedal", label: "Pedal", lo: 75, hi: 96 }
+    { id: "pedal", label: "Pedal", lo: 75, hi: 96 },
+    { id: "crystal", label: "Crystal", lo: 80, hi: 104 }
   ];
   var notes = [];
   function add(bar, track, step, midi, dur, vel){
@@ -3508,9 +4590,13 @@ API.getPitchedPatterns = function(){
     }
     if(cfg.sub) add(i,"sub",0,chord.sub,15,70);
     if(cfg.midBass){
-      for(var mb = 0; mb < 16; mb++){
-        if(mb % 4 === 0) continue;
-        add(i,"midBass",mb,chord.root + 12 + ((mb === 7 || mb === 15) ? 12 : 0),0.5,mb===7||mb===15?80:64);
+      if(cfg.midBass.kind === "v7" && cfg.midBass.offbeat){
+        for(var mbv = 2; mbv < 16; mbv += 4) add(i,"midBass",mbv,chord.root + 12,1.6,76);
+      } else {
+        for(var mb = 0; mb < 16; mb++){
+          if(mb % 4 === 0) continue;
+          add(i,"midBass",mb,chord.root + 12 + ((mb === 7 || mb === 15) ? 12 : 0),0.5,mb===7||mb===15?80:64);
+        }
       }
     }
     if(cfg.pad) for(var pn = 0; pn < chord.pad.length; pn++) add(i,"pad",0,chord.pad[pn],15,68);
@@ -3532,6 +4618,7 @@ API.getPitchedPatterns = function(){
       for(var ps = 0; ps < pdSteps.length; ps++) add(i,"pedal",pdSteps[ps],cfg.pedal.midi == null ? 85 : cfg.pedal.midi,1.4,62);
     }
     melody(cfg.lead, "lead", b);
+    if(cfg.lead2) melody(cfg.lead2, cfg.lead2.voice === "piano" ? "pianoLead" : "lead2", b);
     melody(cfg.counter, "counter", b);
     melody(cfg.chip, "chip", b);
     melody(cfg.descant, "descant", b);
@@ -3549,6 +4636,7 @@ API.getPitchedPatterns = function(){
 
 function bankIdOf(bank){
   if(bank === BANK_A) return "A";
+  if(bank === BANK_B2) return "B2";
   if(bank === BANK_A2) return "A2";
   if(bank === BANK_A3) return "A3";
   if(bank === BANK_B) return "B";
@@ -3576,6 +4664,7 @@ function layerNamesOf(cfg){
   if(cfg.arp) out.push("arp");
   if(cfg.piano) out.push("piano:" + cfg.piano.mode);
   if(cfg.lead) out.push(cfg.lead.voice + ":" + cfg.lead.table);
+  if(cfg.lead2) out.push("lead2:" + cfg.lead2.voice + ":" + cfg.lead2.table);
   if(cfg.counter) out.push("counter:" + cfg.counter.voice + ":" + cfg.counter.table);
   if(cfg.descant) out.push("descant:" + cfg.descant.table);
   if(cfg.chip) out.push("chip:" + cfg.chip.table);
@@ -3584,6 +4673,7 @@ function layerNamesOf(cfg){
   if(cfg.choir) out.push("choir");
   if(cfg.lowCounter) out.push("lowCounter");
   if(cfg.pedal) out.push("pedal");
+  if(cfg.crystal) out.push("crystal:" + (cfg.crystal.pattern || [2,6,10,14]).join(""));
   return out;
 }
 function buildPublicScore(){
@@ -3599,6 +4689,7 @@ function buildPublicScore(){
         decor: cfg.decor,
         layers: layerNamesOf(cfg),
         melody: cfg.lead ? (cfg.lead.voice + " · " + cfg.lead.table) : "",
+        melody2: cfg.lead2 ? (cfg.lead2.voice + " · " + cfg.lead2.table) : "",
         counter: cfg.counter ? (cfg.counter.voice + " · " + cfg.counter.table) : "",
         piano: cfg.piano ? (cfg.piano.mode + (cfg.piano.table ? " · " + cfg.piano.table : "")) : ""
       });
@@ -3610,10 +4701,10 @@ function buildPublicScore(){
     });
   }
   return {
-    title: "方块狂潮 · J-Trance 完整曲",
-    version: 12, bpm: BPM, key: "F# minor", barDur: BAR_DUR,
+    title: "方块狂潮 · J-Trance 完整曲 v13",
+    version: 14, rev: API.rev, bpm: BPM, key: "F# minor", barDur: BAR_DUR,
     totalBars: TOTAL_BARS, fullSongSec: FULL_SONG_SEC,
-    structure: "Intro 16 → Verse A 16 → Verse B 16 → Build1 8 → Drop1 32 → Break 16 → Build2 16 → Drop2 32 → Climax 32 → Outro 16",
+    structure: "Intro 16 → Verse A 16 → Verse B 16 → Build 1 16 → Drop 1 32（v12 编曲）→ Break 16 → Build 2 16 → Drop 2 32（v12 编曲）→ Outro 16",
     sections: secs
   };
 }

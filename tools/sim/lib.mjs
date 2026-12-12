@@ -98,9 +98,12 @@ export class Field {
    * @param {()=>number} garbRng 垃圾缺口列随机流（两侧共用一条，页面也是全局一条）
    * @param {{name:string, actionLevel?:boolean, plan:(state)=>any}} planner
    */
-  constructor(side, seq, garbRng, planner, eng) {
+  constructor(side, seq, garbRng, planner, eng, opts) {
     this.side = side;
     this.seq = seq;
+    /* 关闭「同序列」时（runGame.separateBags）用自己一条种子化 7-bag，对应引擎的 botBagRand */
+    this.bagRng = (opts && typeof opts.bagRng === "function") ? opts.bagRng : null;
+    this.bag = [];
     this.garbRng = garbRng;
     this.planner = planner;
     this.eng = eng;
@@ -121,6 +124,8 @@ export class Field {
     this.comboMax = 0;
     this.lastAction = "spawn";
     this.lastKick = 0;
+    /* hard 之后的动作：下一块出块前当预输入（开头 cw/ccw 参与生成位，其余动作在 spawn 后执行） */
+    this.prePlan = [];
     this.dead = false;
     this.maxH = 0;
     /* 攻击/垃圾统计 */
@@ -143,7 +148,22 @@ export class Field {
   }
 
   /* ---- 队列 ---- */
-  ensureQueue() { while (this.queue.length < 6) this.queue.push(this.seq.next(this.side)); }
+  ensureQueue() {
+    while (this.queue.length < 6) {
+      if (this.bagRng) {
+        if (!this.bag.length) {
+          this.bag = TYPES.slice();
+          for (let i = this.bag.length - 1; i > 0; i--) {
+            const j = Math.floor(this.bagRng() * (i + 1));
+            const tmp = this.bag[i]; this.bag[i] = this.bag[j]; this.bag[j] = tmp;
+          }
+        }
+        this.queue.push(this.bag.pop());
+      } else {
+        this.queue.push(this.seq.next(this.side));
+      }
+    }
+  }
 
   /* ---- 几何（engine occupied / fits / fitsSpawn） ---- */
   occupied(type, rot, x, y) {
@@ -169,26 +189,53 @@ export class Field {
     if (!this._kickCache.has(type)) this._kickCache.set(type, this.eng.kickTable(type));
     return this._kickCache.get(type);
   }
-  findSpawn(type) {
+  findSpawn(type, preRot) {
     const x0 = type === "O" ? 4 : 3;
     for (let up = 0; up <= SPAWN_UP; up++) {
       const y0 = BUF - up;
+      if (preRot && type !== "O") {
+        const to = (preRot + 4) % 4;
+        const table = this.kickTableOf(type)[String(0) + String(to)] || [[0, 0]];
+        for (let i = 0; i < table.length; i++) {
+          const k = table[i];
+          if (this.fitsSpawn(type, to, x0 + k[0], y0 + k[1])) return { rot: to, x: x0 + k[0], y: y0 + k[1], kick: i };
+        }
+      }
       if (this.fitsSpawn(type, 0, x0, y0)) return { rot: 0, x: x0, y: y0, kick: 0 };
     }
     return null;
   }
-  findSpawnClutch(type) {
+  findSpawnClutch(type, preRot) {
     const x0 = type === "O" ? 4 : 3;
     for (let y0 = BUF - SPAWN_UP - 1; y0 >= 0; y0--) {
+      if (preRot && type !== "O") {
+        const to = (preRot + 4) % 4;
+        const table = this.kickTableOf(type)[String(0) + String(to)] || [[0, 0]];
+        for (let i = 0; i < table.length; i++) {
+          const k = table[i];
+          if (this.fitsSpawn(type, to, x0 + k[0], y0 + k[1])) return { rot: to, x: x0 + k[0], y: y0 + k[1], kick: i, clutch: true };
+        }
+      }
       if (this.fitsSpawn(type, 0, x0, y0)) return { rot: 0, x: x0, y: y0, kick: 0, clutch: true };
     }
     return null;
   }
+  /* 预输入：消耗 prePlan 头部 cw/ccw 得到预旋转方向（0/1/3）；剩下的动作放回计划头 */
+  preTakeRot() {
+    let dir = 0;
+    while (this.prePlan.length) {
+      const a = this.prePlan[0];
+      if (a === "cw" || a === "ccw") { dir = (a === "cw") ? 1 : 3; this.prePlan.shift(); continue; }
+      break;
+    }
+    return dir;
+  }
 
   /* ---- 出块（engine spawn 顺序：先抬垃圾，再取块，再找生成位） ---- */
-  spawn(type) {
+  spawn(type, fromHold) {
     if (this.dead) return;
-    if (this.garbagePending > 0) {
+    /* Hold 换牌只重新生成块，不触发抬垃圾（与引擎统一规则） */
+    if (!fromHold && this.garbagePending > 0) {
       const g = this.garbagePending;
       this.garbagePending = 0;
       this.rise(g);
@@ -196,14 +243,17 @@ export class Field {
     }
     let t = type;
     if (!t) { this.ensureQueue(); t = this.queue.shift(); this.ensureQueue(); }
-    let spot = this.findSpawn(t);
-    if (!spot && this.clutchPending) spot = this.findSpawnClutch(t);
+    const preRot = this.preTakeRot();
+    let spot = this.findSpawn(t, preRot);
+    if (!spot && this.clutchPending) spot = this.findSpawnClutch(t, preRot);
     this.clutchPending = false;
     if (!spot) { this.dead = true; this.cur = null; return; }
     this.cur = { type: t, rot: spot.rot, x: spot.x, y: spot.y };
     this.canHold = true;
     this.lastAction = "spawn";
-    this.lastKick = 0;
+    this.lastKick = spot.kick || 0;
+    /* 预输入里剩下的非旋转动作：spawn 后按普通动作执行 */
+    if (this.prePlan.length) { this.pendingActs = (this.pendingActs || []).concat(this.prePlan); this.prePlan = []; }
   }
 
   /* ---- 移动 / 旋转 / 硬降 / 暂存（engine 复刻） ---- */
@@ -247,7 +297,7 @@ export class Field {
     if (!this.cur || !this.canHold) return;
     const prev = this.hold;
     this.hold = this.cur.type;
-    this.spawn(prev == null ? null : prev);
+    this.spawn(prev == null ? null : prev, true);   // Hold：只重生成块，不抬垃圾
     this.canHold = false;
   }
   applyAct(act) {
@@ -328,10 +378,11 @@ export class Field {
       this.pushAttack(atk);
       this.lines += n;
       this.clear[n] = (this.clear[n] || 0) + 1;
-    } else if (spin.spin) {
-      /* 纯旋转落位：不影响 B2B / Combo */
     } else {
-      /* 0 消行：吃下待受攻击最老一波（下一块出块前抬起） */
+      /* 0 消行（含 0 消行 T-Spin）：与引擎同口径 —— combo 归 -1，并吃下待受攻击最老一波
+         （下一块出块前抬起）。以前这里对 spin 写了「不影响 B2B / Combo、不吃饭垃圾」的特例，
+         与 engine.js 不一致（引擎玩家/BOT 两侧都是「吃垃圾 + combo=-1」），会系统性高估
+         0 消 T-Spin 的收益，已按引擎对齐。 */
       this.combo = -1;
       if (this.atkQueue.length) {
         const g = this.atkQueue.shift();
@@ -388,6 +439,12 @@ export class Field {
     this.taken += 0; // taken 在吃下波次时已计，这里不重复
     this.garbageRises++;
     this.lastRiseHole = hole;
+    /* 抬垃圾时当前块还在场上（给未来模式准备）：上顶到不重叠，顶不动判死并清 cur（与引擎一致） */
+    if (this.cur && !topout) {
+      let guard = 0;
+      while (!this.fits(this.cur.type, this.cur.rot, this.cur.x, this.cur.y) && guard++ < 24) this.cur.y -= 1;
+      if (!this.fits(this.cur.type, this.cur.rot, this.cur.x, this.cur.y)) { topout = true; this.cur = null; }
+    }
     if (topout) { this.dead = true; this.cur = null; }
   }
   collapse(rows) {
@@ -444,6 +501,11 @@ export class Field {
        但对单人/逐块对照是错的）。 */
     if (!this.cur) this.spawn();
     if (this.dead || !this.cur) return;
+    /* 上一块 hard 之后排的动作（预输入）里剩下的部分：spawn 后立刻执行，再让规划器接手续算 */
+    if (this.pendingActs && this.pendingActs.length) {
+      const acts = this.pendingActs; this.pendingActs = [];
+      for (const a of acts) { if (!this.cur) break; this.applyAct(a); this.acts++; }
+    }
     let guard = 0;
     const maxGuard = this.planner.actionLevel ? 600 : 8;
     while (this.cur && guard++ < maxGuard) {
@@ -466,12 +528,15 @@ export class Field {
       }
       if (!plan || !plan.length) plan = ["hard"];
       let progressed = false;
-      for (const a of plan) {
-        if (!this.cur) break;
-        this.applyAct(a);
+      for (let ai = 0; ai < plan.length; ai++) {
+        if (!this.cur) {
+          /* 这一手已经把块锁定了：剩下的动作 = 下一块的预输入 */
+          this.prePlan = plan.slice(ai);
+          break;
+        }
+        this.applyAct(plan[ai]);
         this.acts++;
         progressed = true;
-        if (this.cur === null) break; // 硬降锁定
       }
       if (!progressed) break;
       if (this.dead) break;
@@ -660,11 +725,16 @@ export function runTraining(opts) {
    攻击搬运：A 消行 pushAttack 后剩余（atkSent 增量）→ B.receiveAttack；反之亦然。
    用「先 A 后 B」= 页面 loop 里玩家侧先 update、BOT 后 tick 的真实顺序。 */
 export function runGame(opts) {
-  const { seed, plannerA, plannerB, eng, maxPieces = 600, trace = false } = opts;
-  const seq = new SharedSeq(seed);
+  const { seed, plannerA, plannerB, eng, maxPieces = 600, trace = false, separateBags = false } = opts;
+  /* 默认「同序列」：两侧共用一条 SharedSeq（对应引擎 labSameSeq 默认开）。
+     separateBags=true 对应「关闭同序列」：两侧各用一条由 seed 派生的独立 7-bag（可复现），
+     其中 B 侧种子 = seed ^ 0x517CC1B7，与引擎 botBagRand 的派生方式一致。 */
+  const seq = separateBags ? null : new SharedSeq(seed);
   const garbRng = xorshift32(((seed ^ 0x9E3779B9) >>> 0) || 1);
-  const A = new Field("A", seq, garbRng, plannerA, eng);
-  const B = new Field("B", seq, garbRng, plannerB, eng);
+  const optsA = separateBags ? { bagRng: xorshift32((seed >>> 0) || 1) } : undefined;
+  const optsB = separateBags ? { bagRng: xorshift32((((seed ^ 0x517CC1B7) >>> 0)) || 1) } : undefined;
+  const A = new Field("A", seq, garbRng, plannerA, eng, optsA);
+  const B = new Field("B", seq, garbRng, plannerB, eng, optsB);
   const sentA = () => A.atkSent;
   const sentB = () => B.atkSent;
   let round = 0;

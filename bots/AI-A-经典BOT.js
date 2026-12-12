@@ -2,7 +2,7 @@
    AI-A 经典规划器 · 完整导出（可直接导入游戏页）
    ------------------------------------------------------------
    由 tools/gen-bots.mjs 自动生成，请勿手改（改 src/shared/bot/ 下的模块后重新生成）。
-   来源：src/shared/bot/ 16 模块 · sha256 fa7007d37462
+   来源：src/shared/bot/ 16 模块 · sha256 ef018fc094f6
    内容：规划器全部函数/常量 + 引擎依赖检查 + 基因默认值 + 状态驱动。
    依赖：只依赖游戏引擎本身的全局对象（TOT / COLS / BUF / TYPES / SHAPES /
          occupied / kickTable / attackLines / sfxComboAttack / stackHeight /
@@ -4328,8 +4328,12 @@ function botPreviewPlace(board, type, rot, x, y){
   while(keep.length < TOT) keep.unshift(new Array(COLS).fill(0));
   return keep;
 }
-function botPreviewByActions(board, type, startRot, startX, plan){
-  let rot = startRot | 0, x = startX, y = BUF;
+function botPreviewByActions(board, type, startRot, startX, plan, startY){
+  let rot = startRot | 0, x = startX;
+  /* 起点 y 以前写死 BUF：高地形（SPAWN_UP / Clutch 把块抬高）时预览会从生成区里开始，
+     落点算错。调用方给 y 就用给的（练习模式 AI 提示传真实生成位；实验室传当前块 y），
+     不给则维持原来的标准生成位。 */
+  let y = (typeof startY === "number" && isFinite(startY)) ? startY : BUF;
   for(const a of plan || []){
     if(a === "left" || a === "right"){
       const dx = (a === "left") ? -1 : 1;
@@ -4405,27 +4409,37 @@ function botPreviewNextPlace(board, type, q, holdT, opts){
   botLastPlanTSpin = save.lastTS; botSeqUsedTS = save.seqTS;
   return plc ? { plc: plc, held: held } : null;
 }
-function botPreview(board, cur, plan, nextList, holdType, n, usePlanner){
+function botPreview(board, cur, plan, nextList, holdType, n, usePlanner, opts){
   const out = [];
   if(!cur) return out;
+  opts = opts || {};
   let bd = board.map(function(row){ return row.slice(); });
   let q = (nextList || []).slice();
   let holdNow = holdType || null;
-  /* ---- 1 块：严格按这一手的真实计划推演（type/rot/x 与实际落点一致） ---- */
+  /* ---- 1 块：严格按这一手的真实计划推演（type/rot/x/y 与实际落点一致） ----
+     起点 y 优先用 cur.y（高地形下真正生成位可能在 BUF 上方；练习模式 AI 提示、实验室都靠它）；
+     以前写死 BUF，高地形落点会算到场地上方 / 与已有方块重叠。 */
   let type = cur.type, startX = cur.x, startRot = cur.rot | 0, acts = (plan || []).slice();
+  let startY = (typeof cur.y === "number" && isFinite(cur.y)) ? cur.y : BUF;
   if(!acts.length) return out;
   if(acts[0] === "hold"){
     const h = holdNow || q[0];
     if(!h) return out;
     if(!holdNow) q = q.slice(1);
-    type = h; startX = (h === "O") ? 4 : 3; startRot = 0;
+    type = h;
+    /* Hold 换出来的块在**它自己的**生成位出生：调用方可传 opts.holdSpawn（画提示时算好的
+       SPAWN_UP / Clutch 位）；没传就保持原来的标准生成位。 */
+    const hs = opts.holdSpawn;
+    startX = hs ? (hs.x | 0) : ((h === "O") ? 4 : 3);
+    startRot = hs ? (hs.rot | 0) : 0;
+    startY = hs ? (hs.y | 0) : BUF;
     holdNow = cur.type;                    // 原来的当前块进了暂存
     acts = acts.slice(1);
   }
   /* 计划只有「hold」：这一手不落子，下一拍才会重新规—这时不画预览
      否则会把换出来的块画在出生位上，和实际落点对不上*/
   if(!acts.length) return out;
-  const first = botPreviewByActions(bd, type, startRot, startX, acts);
+  const first = botPreviewByActions(bd, type, startRot, startX, acts, startY);
   if(!first || first.y < 0) return out;
   out.push(first);
   bd = botPreviewPlace(bd, first.type, first.rot, first.x, first.y);

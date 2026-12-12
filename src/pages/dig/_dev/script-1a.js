@@ -1,8 +1,6 @@
 
 "use strict";
 /* SECTION: constants */
-/* 实验室选项：两侧使用同一条方块序列（持久化在 localStorage，加载时恢复） */
-try{ if(localStorage.getItem("lab.sameSeq") === "1") labSameSeq = true; }catch(e){}
 const COLS = 10, ROWS = 20;
 const FIELD_ROWS = 40;             // 标准 10×40 内部矩阵
 const BUF = FIELD_ROWS - ROWS;     // 20：首个可见完整行在矩阵中的行号
@@ -102,7 +100,7 @@ const ACTIONS = [
   ["undo","撤销","练习模式：撤回上一次落块（Ctrl+Z）"],
   ["redo","重做","练习模式：恢复被撤销的落块（Ctrl+Y）"]
 ];
-const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, fxMove:true, fxGarbage:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2 };
+const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, fxMove:true, fxGarbage:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2, hardGuard:true, hardGuardMs:50, versusPreset:"lead", versusPps:1.2 };
 
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
@@ -114,6 +112,57 @@ function playerPracticeLike(){
   return practiceMode() || (typeof window !== "undefined" && !!window.__digPlayerPractice);
 }
 function versusMode(){ return tune.mode === "versus"; }
+/* 3~8 人混战：沿用 versus 的规则（0G / 攻击 / 无自动锁定），但 BOT 侧由页面自己的
+   混战管理器接管（N-1 块场地），不再走引擎的单个 tickBot / drawBotBoard。 */
+function meleeMode(){ return versusMode() && typeof window !== "undefined" && !!window.__melee; }
+
+/* 人机对战规则预设（用户 2026-12-12）：不同预设只改「出块 / BOT 输入节奏」与结算指标，
+   攻击、消行、0G、锁定、垃圾等规则完全一致。tune.versusPreset 存 id；versusPps 只给 pps 用。 */
+const VERSUS_PRESETS = [
+  { id:"lead", name:"领先 2 块", sub:"BOT 先放", short:"领先 2 块",
+    spawn:"任一方已放置块数比对手多 2 → 该方延迟出块，等对手追上",
+    field:"0G · 锁定 / 重置无限",
+    bot:"BOT 开局即行动，按动作节拍（软降 20ms / 其它 30ms）",
+    metric:"line", metricName:"攻/行" },
+  { id:"pps", name:"PPS 控速", sub:"混战同规则", short:"PPS 控速",
+    spawn:"不按块数停顿，双方各自出块",
+    field:"1 级下落 1000ms/格 · 锁定 500ms · 重置 15 次",
+    bot:"每放下一块按平均 PPS 推后下一块的输入（不延迟出块 / 消行）",
+    metric:"minute", metricName:"攻/分" },
+  { id:"alt", name:"绝对回合制", sub:"玩家先放", short:"玩家先放",
+    spawn:"玩家放一块 → BOT 放一块，严格轮转；非当前方延迟出块",
+    field:"0G · 锁定 / 重置无限",
+    bot:"只在自己的回合行动，动作节拍不变",
+    metric:"line", metricName:"攻/行" }
+];
+function versusPresets(){ return VERSUS_PRESETS; }
+function versusPreset(){
+  const id = tune.versusPreset;
+  for(let i=0;i<VERSUS_PRESETS.length;i++) if(VERSUS_PRESETS[i].id === id) return id;
+  return "lead";
+}
+function versusPresetInfo(){
+  const id = versusPreset();
+  for(let i=0;i<VERSUS_PRESETS.length;i++) if(VERSUS_PRESETS[i].id === id) return VERSUS_PRESETS[i];
+  return VERSUS_PRESETS[0];
+}
+function versusPps(){
+  const v = Number(tune.versusPps);
+  return isFinite(v) ? Math.max(0.2, Math.min(8, v)) : 1.2;
+}
+/* PPS 预设 = 混战场地规则（用户 2026-12-12 补充）：1 级下落 1000ms/格、锁定 500ms、重置 15 次。
+   只在玩家页的人机对战生效；实验室 / 挖掘页保持它们自己的 0G 语义（不跟随预设）。 */
+function versusPpsFieldRules(){
+  if(!versusMode() || meleeMode()) return false;
+  if(versusPreset() !== "pps") return false;
+  if(typeof window !== "undefined" && (window.__lab || window.__digActive || window.__digBotLive)) return false;
+  return true;
+}
+/* 绝对回合制：当前该谁出块（P=玩家 / B=BOT）；其它预设不使用。 */
+let turnSide = "P";
+/* PPS 控速 / 攻/分用的本局有效对战时间（ms，暂停不计）与 BOT 的下一次输入解锁时间。 */
+let vsActiveMs = 0, vsBotActLockMs = 0, vsBotSeenPieces = 0;
+function versusPresetReset(){ vsActiveMs = 0; vsBotActLockMs = 0; vsBotSeenPieces = 0; turnSide = "P"; }
 function soloBackfireMode(){ return tune.mode === "backfire"; }
 /* 核弹练习：攻击「直接」变成自己的待抬垃圾（不进攻击条的正常抵消 / 吃下队列） */
 function soloNukeMode(){ return tune.mode === "nuke"; }
@@ -121,7 +170,14 @@ function soloNukeMode(){ return tune.mode === "nuke"; }
    通过 window.__garbageTrain 标记启用；不对应独立 tune.mode，避免复制一整套布局/模式代码。 */
 function garbageTrainMode(){ return !!window.__garbageTrain && soloBackfireMode(); }
 /* 零重力规则：练习模式、人机对战、单人反噬练习 / 核弹练习都固定 0G、锁定与重置无限 */
-function endlessRules(){ return practiceMode() || versusMode() || soloBackfireMode() || soloNukeMode(); }
+/* 「无限规则」= 0G、不自动锁定、重置次数无限（练习 / 1v1 对战 / 反噬 / 核弹）。
+   混战不用这一套：它要马拉松 1 级的速度 + 锁定延迟 + 重置次数（但等级不升，
+   因为升级只在 tune.mode === "marathon" 里做，混战的 mode 仍是 versus）。 */
+function endlessRules(){
+  /* PPS 预设 = 混战场地规则：不 endless（1 级下落 + 锁定 + 重置次数都生效）。 */
+  if(versusPpsFieldRules()) return false;
+  return !meleeMode() && (practiceMode() || versusMode() || soloBackfireMode() || soloNukeMode());
+}
 function resetLimit(){ return endlessRules() ? Infinity : Math.max(0, Number(tune.resets) || 0); }
 
 const STORE_KEYS = "blockfall.keys.v1", STORE_TUNE = "blockfall.tune.v1", STORE_BEST = "blockfall.best.v1", STORE_RECORDS = "blockfall.records.v1";
@@ -186,12 +242,17 @@ let running = false, paused = false, over = false, pausedByModal = false;
 let gravityAcc = 0, lockAcc = 0, lockResets = 0, lockFloorRow = 0, grounded = false;
 let forceLock = false;
 let hardDropLock = false; // 本次锁定是否由硬降触发：决定播放硬降音还是锁定音
+/* 自动锁定的时刻（performance.now）：给「防止误硬降」用 —— 自动锁定后的一小段时间内忽略硬降键，
+   避免「这一块刚自己锁上、下一块刚出场就被连打的硬降键秒落」。 */
+let lastAutoLockAt = -1e9;
 let forcedFall = false; // 重置额度用尽后的强制下落：最高重力、不穿模
 let clearing = null, clearAcc = 0;
-let clutchPending = false; // 上一次落块是否消除了行：决定下一块被堵时能否触发 Clutch 抬升
+let clutchPending = false; // 上一次锁定是否消除了行：下一次锁定前，生成区被堵时允许 Clutch 抬升（含 Hold 换牌；出块时不清）
 let spawnWait = null;      // 锁定后到下一块出现前的窗口计时；null = 不在窗口内
-let pieceUid = 0;          // 每一块四连方的唯一编号：场地渲染靠它把同一块的格子连起来画
                            // 窗口时长使用 tune.spawnWait（手感设置里的「出块间隔」）
+let spawnHold = false;     // 回合制 1v1：出块间隔已经走完、但本侧领先 2 块 → 暂不出块；
+                           // 差距一回到 ≤1 就立刻出块（不再重走出块间隔，见 turnSpawnBlocked）
+let pieceUid = 0;          // 每一块四连方的唯一编号：场地渲染靠它把同一块的格子连起来画
 let lastAction = "", lastKick = 0;
 let keys = loadJSON(STORE_KEYS, DEFAULT_KEYS);
 let tune = loadJSON(STORE_TUNE, DEFAULT_TUNE);
@@ -250,8 +311,10 @@ try{
 function overflowViewOn(){ return tune.overflowView !== false; }
 function overflowReserveOn(){ return overflowViewOn() && tune.overflowReserve === true; }
 let held = {
-  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
-  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, dcdUntil:0, dcdT:0 },
+  /* tap：按下那一刻被挡住、还没补上的那 1 格（见 retryTapBuffer）。
+     以前这 1 格直接丢掉，要等 DAS 充满后才会再尝试横移 —— 中途下落/旋转腾出空间也不动。 */
+  L:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, tap:false, dcdUntil:0, dcdT:0 },
+  R:{ down:false, downAt:0, t:0, next:0, blocked:false, charged:false, pending:false, tap:false, dcdUntil:0, dcdT:0 },
   active:null, soft:false
 };
 /* 横移计时用「真实按键时刻」，不用每帧累加：
@@ -295,7 +358,7 @@ function updateHeldClock(){
    按住旋转 / 暂存键即武装，中途松手即解除；窗口结束时仍按住才结算触发，
    只点一下（已松开）不生效。旋转与暂存可同时武装、同时触发。 */
 let pre = { cwDown:false, ccwDown:false, lastDir:0, holdDown:false };
-function inWindow(){ return clearing !== null || spawnWait !== null; }
+function inWindow(){ return clearing !== null || spawnWait !== null || spawnHold; }
 function preRotDir(){
   if(pre.cwDown && pre.ccwDown) return pre.lastDir;   // 两向都按住时取最后按下者
   if(pre.cwDown) return 1;
@@ -378,10 +441,18 @@ function pressShift(side, evTs){
   st.down = true; st.downAt = at; st.t = Math.max(0, gameNow() - at);
   st.next = tune.das; st.blocked = false; st.charged = false;
   st.dcdUntil = 0; st.dcdT = 0;
+  /* 换方向时把另一侧没补上的 tap 作废：那是上一次方向按下的意图 */
+  const other = side === "L" ? held.R : held.L;
+  other.tap = false;
   held.active = side;
   // 场上没有方块（消行 / 出块窗口里按下的）：这一下按键的 1 格留到出块时补
   st.pending = !cur;
+  const x0 = cur ? cur.x : null;
   tryMove(side === "L" ? -1 : 1, 0);
+  /* 按下这一格被墙/方块挡住 → 记下来，等局面一变（下落 / 旋转 / 左右移动 / 出块）
+     立刻补上这一格（retryTapBuffer），而不是等 DAS 充满。
+     注意不能用 tryMove 的返回值判断：它「移动成功但锁定次数耗尽」时也返回 false。 */
+  st.tap = !st.pending && x0 !== null && !!cur && cur.x === x0;
 }
 /* 松开方向键：若另一侧仍按住，当前生效侧回退到它，其充能进度保留 */
 function releaseShift(side, evTs){
@@ -391,7 +462,7 @@ function releaseShift(side, evTs){
   const upEv = shiftClock(evTs), upNow = gameNow();
   const heldMs = Math.max(0, upEv - st.downAt);
   inLogUpAt[side] = upNow;      // 记录“松开被处理”的时刻，供 !!JUMP 判断同帧松开
-  st.down = false; st.pending = false;
+  st.down = false; st.pending = false; st.tap = false;
   if(edgeBumpSide === side) edgeBumpSide = null;
   st.dcdUntil = 0; st.dcdT = 0;
   inLogEnsureT0();
@@ -420,6 +491,8 @@ function rearmShift(){
       st.dcdUntil = 0; st.dcdT = 0;
     }
     if(st.blocked || st.charged || st.t >= st.next){ st.blocked = false; st.next = st.t; }
+    /* 上一块留下的「没补上的那 1 格」不带到新块：新块该按出块窗口的规则处理 */
+    st.tap = false;
   }
   if(any) held.active = (held.active && held[held.active].down) ? held.active : any;
   // 窗口期里按下的那一下：补上 1 格（当时场上没有方块，tryMove 没生效）
@@ -427,7 +500,10 @@ function rearmShift(){
     const st = held[held.active];
     if(st && st.down && st.pending){
       st.pending = false;
+      const x0 = cur ? cur.x : null;
       tryMove(held.active === "L" ? -1 : 1, 0);
+      /* 出块位上也被挡住 → 照样记下这一格，等局面一变就补 */
+      st.tap = x0 !== null && !!cur && cur.x === x0;
     }
   }
 }
@@ -448,11 +524,30 @@ function releaseWallBlock(){
     if(st.blocked){ st.blocked = false; st.next = st.t; }
   }
 }
+/* 按下那一刻被挡住的「第一格」补位：
+   按住方向键时方块贴着墙/方块，按下的那一格没走成；只要局面重新有空间
+   （下落一格、旋转、左右移动、出块），就立刻补上这一格，**不等 DAS 充满**。
+   · 只补「当前生效侧」且仍按住的方向；
+   · DCD 窗口内不补（和普通横移一样）；
+   · 补上之后 DAS 计时不变：继续按原来的 next 走 DAS/ARR，不会因为补了这一格而重置。 */
+function retryTapBuffer(){
+  if(!cur || clearing || forceLock) return;
+  for(const k of ["L","R"]){
+    const st = held[k];
+    if(!st.down || !st.tap) continue;
+    if(st.blocked) continue;          // DAS 已经试过并被挡住：交给 releaseWallBlock / rearmAfterRotate
+    if(held.active !== k) continue;
+    if(st.dcdUntil && gameNow() < st.dcdUntil) continue;
+    const x0 = cur.x;
+    tryMove(k === "L" ? -1 : 1, 0);
+    if(cur && cur.x !== x0) st.tap = false;
+  }
+}
 /* 暂停 / 失焦 / 改键时清空所有按住状态，避免恢复后出现“自己往左走”“软降卡住” */
 function clearInputState(){
   for(const k of ["L","R"]){
     const st = held[k];
-    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false; st.dcdUntil = 0; st.dcdT = 0;
+    st.down = false; st.downAt = 0; st.t = 0; st.next = 0; st.blocked = false; st.charged = false; st.pending = false; st.tap = false; st.dcdUntil = 0; st.dcdT = 0;
   }
   held.active = null; held.soft = false; edgeBumpSide = null;
   keyPhys = {}; downActs = {}; clearPreInput();
@@ -551,12 +646,7 @@ function occupied(type, rot, x, y){
   return out;
 }
 function fits(type, rot, x, y){
-  for(const p of occupied(type, rot, x, y)){
-    const c = p[0], r = p[1];
-    if(c < 0 || c >= COLS || r >= TOT) return false;
-    if(r >= 0 && board[r][c]) return false;
-  }
-  return true;
+  return boardFitsOn(board, type, rot, x, y);
 }
 
 /* SECTION: randomizer */
@@ -600,6 +690,8 @@ function bagSeedReset(){
   if(!bagSeedIn) randomSeedForRun = ((Math.random() * 0xffffffff) >>> 0) || 1;
   const s = bagSeedIn || randomSeedForRun;
   bagSeedState = s;
+  /* 右侧 BOT 的独立随机流：由同一局种子派生（关闭「同序列」时用），保证整局可复现 */
+  botBagState = (((s ^ 0x517CC1B7) >>> 0) || 1);
   garbSetSeed(s);
 }
 function bagSeed(){ return bagSeedIn; }
@@ -612,6 +704,19 @@ function bagRand(){
   x ^= x >>> 17;
   x ^= x << 5; x >>>= 0;
   bagSeedState = x;
+  return x / 4294967296;
+}
+/* 右侧 BOT 自己的随机流：关闭「同序列」时 BOT 用独立 7-bag（不共享玩家的块序），
+   但仍然**由本局种子派生** → 同一个种子可以复现「玩家序列 + BOT 序列」。
+   以前 BOT 侧直接用 Math.random()，关闭同序列后整局不可复现。 */
+let botBagState = 0;
+function botBagRand(){
+  if(!botBagState) return Math.random();
+  let x = botBagState;
+  x ^= x << 13; x >>>= 0;
+  x ^= x >>> 17;
+  x ^= x << 5; x >>>= 0;
+  botBagState = x;
   return x / 4294967296;
 }
 /* Backfire 上限：堆到这么高就不再抬垃圾（多余的直接丢弃）。默认 14（轻度压力口径）。
@@ -650,8 +755,10 @@ let queueEnd = [];
 /* ---------- 共享方块序列（实验室「同序列」选项）----------
    两侧各自 7-bag 随机的话，运气不同就没法比。开这个选项后两侧共用一条 bag 序列：
    各有一个游标（第几个 bag + 其中第几个），按顺序从同一条序列取 → 「第 N 块」两边一样。
-   每开局时游标归零，所以两边的第 1、2、3…块完全一致（暂存不影响取块顺序）。 */
-let labSameSeq = false;
+   每开局时游标归零，所以两边的第 1、2、3…块完全一致（暂存不影响取块顺序）。
+   默认开启；玩家在实验室页取消勾选后（localStorage = "0"）两侧各用各的随机序列。 */
+let labSameSeq = true;
+try{ if(localStorage.getItem("lab.sameSeq") === "0") labSameSeq = false; }catch(e){}
 let seqBags = [], seqCursor = { P: { bag: 0, pos: 0 }, B: { bag: 0, pos: 0 } };
 function seqShuffleBag(){
   const b = TYPES.slice();
@@ -662,9 +769,13 @@ function seqReset(){
   seqBags = [seqShuffleBag()];
   seqCursor.P = { bag: 0, pos: 0 };
   seqCursor.B = { bag: 0, pos: 0 };
+  /* 混战里每个玩家一个游标（M1…M8）：清掉上一局的，保证全部从同一条序列的第 1 块开始 */
+  for(const k in seqCursor) if(k !== "P" && k !== "B") delete seqCursor[k];
 }
+/* 取下一块：每个游标独立走同一条 seqBags → 「同序列」时所有玩家（你 + 每个 BOT）的第 N 块相同 */
 function seqNext(side){
-  const c = seqCursor[side];
+  let c = seqCursor[side];
+  if(!c){ c = seqCursor[side] = { bag: 0, pos: 0 }; }
   if(c.pos >= 7){ c.bag++; c.pos = 0; }
   while(seqBags.length <= c.bag) seqBags.push(seqShuffleBag());
   const t = seqBags[c.bag][c.pos];
@@ -698,17 +809,30 @@ function ensureQueue(){
   }
 }
 
-/* SECTION: spawn & hold */
+/* SECTION: spawn & hold
+   ----------------------------------------------------------------------------
+   【共享场地规则层】以下纯规则函数同时被「左侧玩家场地」和「右侧 BotField」使用，
+   改规则只改这一份。以前两边各写一份，已经踩过：BOT Clutch 用错盘面、抬垃圾/T-Spin
+   判定不一致、hold 是否抬垃圾不一致。状态机（预输入 / Undo / 预览 / UI）仍各自保留，
+   那是页面特性，不属于规则。 */
+function boardFitsOn(boardRef, type, rot, x, y){
+  for(const p of occupied(type, rot, x, y)){
+    const c = p[0], r = p[1];
+    if(c < 0 || c >= COLS || r >= TOT) return false;
+    if(r >= 0 && boardRef[r][c]) return false;
+  }
+  return true;
+}
 /* 生成判定：除了常规碰撞，还要求方块所有格都在棋盘行 0 以上，
    避免向上尝试 / 踢墙把方块的一部分推到棋盘外导致锁定后凭空消失 */
-function fitsSpawn(type, rot, x, y){
-  if(!fits(type, rot, x, y)) return false;
+function fitsSpawnOn(boardRef, type, rot, x, y){
+  if(!boardFitsOn(boardRef, type, rot, x, y)) return false;
   for(const p of occupied(type, rot, x, y)) if(p[1] < 0) return false;
   return true;
 }
-/* 从标准生成位开始，逐格向上尝试，最高 SPAWN_UP 格。
+/* 标准生成位：从 BUF 开始逐格向上尝试，最高 SPAWN_UP 格。
    每一层先尝试预旋转及其踢墙，再退回生成朝向；都没有位置才真正结束。 */
-function findSpawn(type, preRot){
+function findSpawnSpotOn(boardRef, type, preRot){
   const x0 = type === "O" ? 4 : 3;
   for(let up = 0; up <= SPAWN_UP; up++){
     const y0 = BUF - up;
@@ -717,17 +841,18 @@ function findSpawn(type, preRot){
       const table = kickTable(type)["0" + String(to)];
       for(let i=0;i<table.length;i++){
         const k = table[i];
-        if(fitsSpawn(type, to, x0 + k[0], y0 + k[1])) return { rot:to, x:x0 + k[0], y:y0 + k[1], kick:i };
+        if(fitsSpawnOn(boardRef, type, to, x0 + k[0], y0 + k[1])) return { rot:to, x:x0 + k[0], y:y0 + k[1], kick:i };
       }
     }
-    if(fitsSpawn(type, 0, x0, y0)) return { rot:0, x:x0, y:y0, kick:0 };
+    if(fitsSpawnOn(boardRef, type, 0, x0, y0)) return { rot:0, x:x0, y:y0, kick:0 };
   }
   return null;
 }
 /* Clutch：刚消过行时，若下一块在标准生成位（含向上 2 格）都放不下，
    就继续向上抬，直到找到最近的可生成高度为止，**不限制抬升格数**；
-   抬到矩阵顶端（y=0）仍放不下才算真正结束。 */
-function findSpawnClutch(type, preRot){
+   抬到矩阵顶端（y=0）仍放不下才算真正结束。
+   ⚠ 必须按「自己的盘面」找：右侧 BOT 用 F.board（曾经误用玩家盘面，见交接文档）。 */
+function findSpawnClutchOn(boardRef, type, preRot){
   const x0 = type === "O" ? 4 : 3;
   for(let y0 = BUF - SPAWN_UP - 1; y0 >= 0; y0--){
     if(preRot && type !== "O"){
@@ -735,12 +860,105 @@ function findSpawnClutch(type, preRot){
       const table = kickTable(type)["0" + String(to)];
       for(let i=0;i<table.length;i++){
         const k = table[i];
-        if(fitsSpawn(type, to, x0 + k[0], y0 + k[1])) return { rot:to, x:x0 + k[0], y:y0 + k[1], kick:i, clutch:true };
+        if(fitsSpawnOn(boardRef, type, to, x0 + k[0], y0 + k[1])) return { rot:to, x:x0 + k[0], y:y0 + k[1], kick:i, clutch:true };
       }
     }
-    if(fitsSpawn(type, 0, x0, y0)) return { rot:0, x:x0, y:y0, kick:0, clutch:true };
+    if(fitsSpawnOn(boardRef, type, 0, x0, y0)) return { rot:0, x:x0, y:y0, kick:0, clutch:true };
   }
   return null;
+}
+/* T-Spin 角判定（玩家 / BOT / 模拟器同口径）：越界、墙、地板算实心；棋盘上方(r<0)算空。
+   返回 4 个角里有几个实心 + 「正面两角是否都被占」（mini 判定依据）。 */
+function tSpinCornersOn(boardRef, rot, x, y){
+  const cellFilled = function(r, c){
+    if(c < 0 || c >= COLS || r >= TOT) return true;
+    if(r < 0) return false;
+    return !!boardRef[r][c];
+  };
+  const cr = y + 1, cc = x + 1;
+  const f00 = cellFilled(cr-1, cc-1), f01 = cellFilled(cr-1, cc+1);
+  const f10 = cellFilled(cr+1, cc-1), f11 = cellFilled(cr+1, cc+1);
+  let filled = 0;
+  if(f00) filled++;
+  if(f01) filled++;
+  if(f10) filled++;
+  if(f11) filled++;
+  /* 正面两角：rot0 朝上→上两角，rot1 朝右→右两角，rot2 朝下→下两角，rot3 朝左→左两角 */
+  let frontBoth;
+  if(rot === 0) frontBoth = f00 && f01;
+  else if(rot === 1) frontBoth = f01 && f11;
+  else if(rot === 2) frontBoth = f10 && f11;
+  else frontBoth = f00 && f10;
+  return { filled: filled, frontBoth: frontBoth };
+}
+/* 写方块并扫描满行（玩家 / BOT 共用）。返回满行下标数组（升序）。 */
+function writePieceCellsOn(boardRef, type, rot, x, y, makeCell){
+  for(const p of occupied(type, rot, x, y)){
+    const c = p[0], r = p[1];
+    if(r >= 0 && r < TOT && c >= 0 && c < COLS) boardRef[r][c] = makeCell();
+  }
+  const full = [];
+  for(let r=0;r<TOT;r++){
+    let s = true;
+    for(let c=0;c<COLS;c++) if(!boardRef[r][c]){ s = false; break; }
+    if(s) full.push(r);
+  }
+  return full;
+}
+/* 抬垃圾：底部插入 lines 行、整波同一缺口列；返回是否把顶部行顶掉（顶出）。
+   makeCell() 由调用方提供格子对象（玩家/BOT 的 id 序列不同）。 */
+function riseGarbageRowsOn(boardRef, lines, hole, makeCell){
+  let topout = false;
+  for(let i=0;i<lines;i++){
+    const top = boardRef.shift();
+    for(const cd of top) if(cd){ topout = true; break; }
+    const row = new Array(COLS).fill(0);
+    for(let c=0;c<COLS;c++) if(c !== hole) row[c] = makeCell();
+    boardRef.push(row);
+  }
+  return topout;
+}
+/* 抬垃圾时若当前块还在场上（给未来「块在场时抬垃圾」的模式准备），把块整体上顶到
+   不重叠；顶不动 = 判死。fitsFn(type,rot,x,y) 由调用方传入。返回是否成功。 */
+function liftPieceOnRise(piece, fitsFn){
+  if(!piece) return true;
+  let guard = 0;
+  while(!fitsFn(piece.type, piece.rot, piece.x, piece.y) && guard++ < 24) piece.y -= 1;
+  return fitsFn(piece.type, piece.rot, piece.x, piece.y);
+}
+/* ---- 玩家侧薄包装（沿用原函数名，内部全部走上面的共享实现） ---- */
+function fitsSpawn(type, rot, x, y){ return fitsSpawnOn(board, type, rot, x, y); }
+function findSpawn(type, preRot){ return findSpawnSpotOn(board, type, preRot); }
+function findSpawnClutch(type, preRot){ return findSpawnClutchOn(board, type, preRot); }
+/* 人机对战「本侧是否应该延迟出块」的唯一判定：玩家场地和 BOT 场地共用（side = "P" / "B"）。
+   · lead（领先 2 块）：任一方已放置块数比对手多 ≥2 → 该方延迟出块，等对手追上；
+   · pps（PPS 控速）：不按块数停顿，双方各自出块（BOT 的输入由 versusBotPpsLocked 节流）；
+   · alt（绝对回合制）：只有当前回合的一方出块，另一侧延迟出块（玩家先放，turnSide 初始 P）。
+   ⚠ 混战不能走这条（混战走 PPS 节流，见 melee.js）；挖掘页的实时试做是独立演示，也不参与。
+   判定放在出块间隔走完的出口（主循环的窗口分支 / F.update）：被拦就进 spawnHold / F.spawnHold，
+   差距/回合一解除立刻出块（不重走出块间隔，也不是每 80ms 重试）。 */
+function turnSpawnBlockedFor(side, myPieces, oppPieces){
+  if(!versusMode() || meleeMode()) return false;
+  if(typeof window !== "undefined" && window.__digBotLive) return false;
+  const preset = versusPreset();
+  if(preset === "pps") return false;
+  if(preset === "alt") return turnSide !== (side === "B" ? "B" : "P");
+  return (myPieces - oppPieces) >= 2;
+}
+/* 每帧对战时钟（PPS 控速 / 攻/分）：只在 running && !paused && !over 时调用，暂停不计。 */
+function versusMatchTick(dt){ if(versusMode() && !meleeMode()) vsActiveMs += dt; }
+/* PPS 控速（混战同规则）：返回 true = 这一拍先不给 BOT 输入；F.update 照常跑，
+   出块 / 消行 / 塌陷都不延迟。每放下一块按「本局平均 PPS」对比目标，超速只推后下一块的输入。 */
+function versusBotPpsLocked(){
+  if(versusPreset() !== "pps") return false;
+  if(typeof window !== "undefined" && window.__digBotLive) return false;
+  if(BotField.pieces !== vsBotSeenPieces){
+    vsBotSeenPieces = BotField.pieces;
+    const sec = Math.max(0.001, vsActiveMs / 1000);
+    const pps = versusPps();
+    if(vsBotSeenPieces / sec > pps) vsBotActLockMs = vsActiveMs + Math.max(0, (vsBotSeenPieces / pps - sec) * 1000);
+  }
+  return vsActiveMs < vsBotActLockMs;
 }
 function spawn(type, fromHold, preRot){
   /* 【挖掘挑战页 additive 钩子】题面序列用尽、且没有「换出来的块」可出 → FAIL（不得随机补块） */
@@ -750,55 +968,52 @@ function spawn(type, fromHold, preRot){
     try{ window.__digOnFinish("sequence"); }catch(e){}
     return;
   }
-  // 人机对战：自己比对手多放了 2 块就先暂停出块，等对手追上
-  /* 【挖掘挑战页 additive 钩子】BOT 实时试做：右场地是独立演示，不参与「领先 2 块」节流，
-     否则玩家不在操作时 BOT 放两块就停住。 */
-  if(versusMode() && !type && (pieces - BotField.pieces) >= 2 &&
-     !(typeof window !== "undefined" && window.__digBotLive)){
-    spawnWait = 0;
-    return;
-  }
+  spawnHold = false;   // 真正出块了：等待态清掉（正常路径由 loop 在出块前清；这里兜底）
   /* 单人反噬/核弹练习：方块放置后，如果场上垃圾行低于 4 行，补一波 4 行攻击（进攻击条待受） */
   if((soloBackfireMode() || soloNukeMode()) && typeof bfSoloMaybeAfterLockWave === "function"){
     try{ bfSoloMaybeAfterLockWave(); }catch(e){}
     if(over) return;
   }
-  /* 上一块没消行吃到的垃圾行，在这一块出场前先抬起来。
-     ⚠ 不能要求 `!type`：实验室出块时总是带类型（spawn(t)），
-     那个条件会让 pending 垃圾永远抬不起来（Backfire 时表现为"攻击条有、地形不动"）。
+  /* 出块前先抬垃圾。★ 统一规则（2026-12-09 用户指定）：**Hold 换牌只重新生成块，不触发抬垃圾**；
+     只有正常出块（fromHold=false）才结算 pending。这样两侧语义一致，也给未来「块在场时抬垃圾」留了空间。
      Backfire（单人反噬 / 隐藏 #backfire=1）：攻击先按正常对局规则进 playerAtk 攻击条，
      0 消行时吃下最老一波 → playerGarbagePending；这里再按 cap 限制抬升量，
      多余行保留在 pending 队列（正常对局语义，不再像旧实现那样直接丢弃）。 */
-  if(backfirePending > 0){ playerGarbagePending += backfirePending; backfirePending = 0; }
-  /* 垃圾训练：到达波次块数就先 enqueue 一波攻击（真实队列语义：消行可抵消、0 消行才吃下） */
-  if(garbageTrainMode()){ try{ garbageTrainStep(); }catch(e){} }
-  if((versusMode() || soloBackfireMode() || soloNukeMode()) && playerGarbagePending > 0){
-    /* 垃圾训练不设高度上限：玩家页要测真实水平，垃圾行必须完整抬起（顶死即结束）。
-       只有反噬/核弹练习才用 bfCap 保护。 */
-    const capMode = !garbageTrainMode() && (soloBackfireMode() || soloNukeMode() ||
-      (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke)));
-    let g = playerGarbagePending;
-    if(capMode){
-      const capH = bfCapLimit();
-      const hNow = stackHeight(board);
-      g = Math.max(0, Math.min(playerGarbagePending, capH - hNow));
+  if(!fromHold){
+    if(backfirePending > 0){ playerGarbagePending += backfirePending; backfirePending = 0; }
+    /* 垃圾训练：到达波次块数就先 enqueue 一波攻击（真实队列语义：消行可抵消、0 消行才吃下） */
+    if(garbageTrainMode()){ try{ garbageTrainStep(); }catch(e){} }
+    if((versusMode() || soloBackfireMode() || soloNukeMode()) && playerGarbagePending > 0){
+      /* 垃圾训练不设高度上限：玩家页要测真实水平，垃圾行必须完整抬起（顶死即结束）。
+         只有反噬/核弹练习才用 bfCap 保护。 */
+      const capMode = !garbageTrainMode() && (soloBackfireMode() || soloNukeMode() ||
+        (typeof window !== "undefined" && (!!window.__backfire || !!window.__nuke)));
+      let g = playerGarbagePending;
+      if(capMode){
+        const capH = bfCapLimit();
+        const hNow = stackHeight(board);
+        g = Math.max(0, Math.min(playerGarbagePending, capH - hNow));
+      }
+      if(g > 0){
+        playerGarbagePending -= g;
+        try{ window.__spawnG = (window.__spawnG || 0) + 1; window.__spawnGLines = g; }catch(e){}
+        if(versusMode()) vsStats.P.taken += g;
+        if(soloBackfireMode() || soloNukeMode()) bfRunRaiseBegin(g);
+        const bfHole = playerTakeGarbage(g);
+        if(soloBackfireMode() || soloNukeMode()) bfRunRaiseEnd(g, bfHole);
+      }
+      if(over) return;
     }
-    if(g > 0){
-      playerGarbagePending -= g;
-      try{ window.__spawnG = (window.__spawnG || 0) + 1; window.__spawnGLines = g; }catch(e){}
-      if(versusMode()) vsStats.P.taken += g;
-      if(soloBackfireMode() || soloNukeMode()) bfRunRaiseBegin(g);
-      const bfHole = playerTakeGarbage(g);
-      if(soloBackfireMode() || soloNukeMode()) bfRunRaiseEnd(g, bfHole);
-    }
-    if(over) return;
   }
   const t = type || (function(){ ensureQueue(); queueEnd.shift(); return queue.shift(); })();
   ensureQueue();
   let spot = findSpawn(t, preRot);
-  // Clutch：本次出块紧跟在一次消行之后，且标准生成区被堵 → 强制抬到最近可生成的高度
+  /* Clutch：上一手锁定消了行（clutchPending）→ 标准生成区被堵时继续向上抬。
+     ⚠ 这个标记**不在出块时清掉**（用户 2026-12-12）：它表示「上一次锁定消了行」，
+     在下一次锁定前一直有效。这样 Clutch 出块之后再按 Hold，换出来的块在生成区仍被堵时
+     也能正常抬升；以前出块就清标记 → Hold 时找不到生成位、直接判死。
+     下一次锁定会按 `full.length > 0` 重新刷新（lockPiece），不会泄漏到普通出块。 */
   if(!spot && clutchPending) spot = findSpawnClutch(t, preRot);
-  clutchPending = false;
   // 游戏结束：连 Clutch 抬到矩阵顶端都放不下（判定基于预输入生效后的朝向）
   if(!spot){ finish(); return; }
   cur = { type:t, rot:spot.rot, x:spot.x, y:spot.y, uid: ++pieceUid };
@@ -1005,8 +1220,19 @@ function ghostY(){
   while(fits(cur.type, cur.rot, cur.x, y + 1)) y++;
   return y;
 }
-function hardDrop(){
+/* 「防止误硬降」是否正在生效：自动锁定后 hardGuardMs 毫秒内忽略硬降键。
+   `force` 给脚本/自测/实验室 AI 用：它们不是人的按键，不该被这个窗口挡住。 */
+function hardGuardActive(force){
+  if(force) return false;
+  if(tune.hardGuard === false) return false;
+  const ms = Math.max(0, Number(tune.hardGuardMs == null ? 50 : tune.hardGuardMs) || 0);
+  if(ms <= 0) return false;
+  return (gameNow() - lastAutoLockAt) < ms;
+}
+function hardDrop(force){
   if(!cur || !running || paused || over || clearing) return;
+  /* 自动锁定后的一小段时间里，硬降键不生效（下一次真实按键才生效） */
+  if(hardGuardActive(force)) return;
   const gy = ghostY(), d = gy - cur.y;
   // 只有在空中发生位移才视为下落并清除旋转标记；旋转入位后原地硬降保留 rotate，T-Spin 成立
   if(d > 0){ score += d * 2; cur.y = gy; lastAction = "drop"; }
@@ -1021,22 +1247,15 @@ function cellState(r, c){
 }
 function detectSpin(){
   if(!cur || cur.type !== "T" || lastAction !== "rotate") return { spin:false, mini:false };
-  // T 的中心格在 3×3 盒的 (1,1)
-  const cr = cur.y + 1, cc = cur.x + 1;
-  const corners = [[cr-1,cc-1],[cr-1,cc+1],[cr+1,cc-1],[cr+1,cc+1]];
-  let filled = 0; for(const p of corners) if(cellState(p[0], p[1])) filled++;
-  if(filled < 3) return { spin:false, mini:false };
-  // 正面两角：rot0 朝上→上两角，rot1 朝右→右两角，rot2 朝下→下两角，rot3 朝左→左两角
-  let frontIdx;
-  if(cur.rot === 0) frontIdx = [0,1];
-  else if(cur.rot === 1) frontIdx = [1,3];
-  else if(cur.rot === 2) frontIdx = [2,3];
-  else frontIdx = [0,2];
-  const frontBoth = cellState(corners[frontIdx[0]][0], corners[frontIdx[0]][1]) && cellState(corners[frontIdx[1]][0], corners[frontIdx[1]][1]);
-  let spin = true, mini = !frontBoth;
+  /* 角判定走共享实现（BOT / 模拟器同一份口径） */
+  const cs = tSpinCornersOn(board, cur.rot, cur.x, cur.y);
+  if(cs.filled < 3) return { spin:false, mini:false };
+  let mini = !cs.frontBoth;
   if(lastKick === 4) mini = false; // 末段大偏移（TST 类踢墙）按完整 T-Spin 计
-  return { spin:spin, mini:mini };
+  return { spin:true, mini:mini };
 }
+/* BOT 的 T-Spin 判定与玩家侧走同一份共享实现 tSpinCornersOn（见 spawn & hold 段）。
+   规划器 bundle 里也有一个 botTCorners 供规划器内部评估用；引擎不再依赖它。 */
 /* SECTION: undo / redo（练习模式）
    每落下一块之前存一份完整快照；撤销就把快照恢复回来（那块会以落下前的姿态回到手里），
    重做则把撤销掉的那一步再放回去。只要又落了一块，重做栈就清空。 */
@@ -1066,6 +1285,16 @@ function snapState(useSpawn){
     spawn: curSpawn ? { rot: curSpawn.rot, x: curSpawn.x, y: curSpawn.y } : null,
     holdType: holdType, canHold: canHold,
     queue: queue.slice(), bag: bag.slice(), queueEnd: queueEnd.slice(),
+    /* 【序列修复】撤销会把 queue 回退到快照时刻，共享序列的游标必须一起回退：
+       否则「记录并撤销 / Ctrl+Z」时，BOT（或被撤销那一块）出块已经从序列多取了 1 块，
+       游标停在多取之后的位置 → 下一次 ensureQueue 从那里继续取 → 永久跳过 1 块、之后全部错位。
+       seqBags 每袋生成后不再改写（只追加），存引用做换局校验即可（seqReset 会换成新数组）。
+       bagSeedState 只在关闭「同序列」时才有意义（refill 洗袋用）；同序列开启时它是
+       seqBags.length 的纯函数，恢复它反而会让后续新袋错位，所以快照存、按模式条件恢复。 */
+    sameSeq: !!labSameSeq,
+    seqP: (labSameSeq && typeof seqCursor !== "undefined") ? { bag: seqCursor.P.bag, pos: seqCursor.P.pos } : null,
+    seqBagsRef: labSameSeq ? seqBags : null,
+    bagSeedState: (typeof bagSeedState === "number") ? bagSeedState : 0,
     score: score, lines: lines, level: level, combo: combo, b2b: b2b, tspins: tspins,
     b2bChain: b2bChain,
     lastClear: { spin: lastClear.spin, lines: lastClear.lines, b2b: lastClear.b2b, combo: lastClear.combo },
@@ -1085,6 +1314,19 @@ function restoreState(s){
   curState = cur ? SHAPES[cur.type][cur.rot] : null;
   holdType = s.holdType; canHold = s.canHold;
   queue = s.queue.slice(); bag = s.bag.slice(); queueEnd = (s.queueEnd || []).slice();
+  /* 【序列修复】队列回退必须配合共享序列游标回退（见 snapState 注释），否则撤销后会跳块。
+     只在快照与当前都处于「同序列」模式、且 seqBags 还是同一条数组（中间没有 seqReset 换局）时
+     才恢复 P 侧游标；B 侧游标不动（对手的取块进度不回退）。
+     关闭「同序列」时改为恢复洗袋随机流状态，让固定种子下后续袋子与原时间线一致。
+     旧格式快照没有这些字段（sameSeq 为 undefined）→ 两个分支都不进，行为与修复前一致。 */
+  try{
+    if(s.sameSeq && labSameSeq && s.seqP && s.seqBagsRef === seqBags){
+      seqCursor.P = { bag: s.seqP.bag, pos: s.seqP.pos };
+    }
+    if(s.sameSeq === false && !labSameSeq && typeof s.bagSeedState === "number"){
+      bagSeedState = s.bagSeedState;
+    }
+  }catch(e){}
   score = s.score; lines = s.lines; level = s.level; combo = s.combo; b2b = s.b2b; tspins = s.tspins;
   b2bChain = s.b2bChain || 0;
   clearInfoMs = s.clearInfoMs == null ? 1e9 : s.clearInfoMs;
@@ -1098,7 +1340,9 @@ function restoreState(s){
   try{ if(typeof s.gtWaves === "number") gtWaves = s.gtWaves; }catch(e){}
   try{ if(typeof s.gtNextAt === "number") gtNextAt = s.gtNextAt; }catch(e){}
   try{ if(s.labTrain && typeof window !== "undefined" && typeof window.__labTrainRestore === "function") window.__labTrainRestore(s.labTrain); }catch(e){}
-  clearing = null; clearAcc = 0; spawnWait = null;
+  /* 恢复后如果快照正好拍在「上一块已锁定、下一块未生成」的空档（cur=null），
+     必须让它继续走正常出块等待，否则场地会永远不再出块（实验室纠错撤销曾因此卡死）。 */
+  clearing = null; clearAcc = 0; spawnWait = cur ? null : 0; spawnHold = false;
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false;
   forceLock = false; forcedFall = false; hardDropLock = false;
   lockFloorRow = cur ? pieceLowestRow() : 0;
@@ -1267,6 +1511,8 @@ function lockPiece(){
   }catch(e){}
   if(playerPracticeLike() || window.__labCorrectionOn) pushUndoSnapshot(); // 练习/挖掘试做/实验室纠错：落块前先存快照
   const viaHardDrop = hardDropLock; hardDropLock = false;
+  /* 「防止误硬降」：自动锁定记下时刻（硬降锁定不算；否则连打硬降会自己把自己挡住） */
+  if(!viaHardDrop) lastAutoLockAt = gameNow();
   const spin = detectSpin();
   for(const p of occupied(cur.type, cur.rot, cur.x, cur.y)){
     const c = p[0], r = p[1];
@@ -1284,11 +1530,13 @@ function lockPiece(){
   /* 实验室做题模式：锁定瞬间回报真实落点（不能靠轮询，硬降在同一帧就锁定了） */
   try{ if(typeof window !== "undefined" && window.__labQuizOnLock) window.__labQuizOnLock({ type: cur.type, rot: cur.rot, x: cur.x, y: cur.y, lines: full.length, spin: spin ? { spin: !!spin.spin, mini: !!spin.mini } : null }); }catch(e){}
   clearing = full.length ? full : null; clearAcc = 0;
-  clutchPending = full.length > 0; // 刚消过行：下一块被堵时可以 Clutch 抬升
+  clutchPending = full.length > 0; // 本次锁定消了行：到下一次锁定前，出块 / Hold 换牌被堵都可以 Clutch 抬升
   if(!clearing) spawnWait = 0;
   capturePreOnLock(); // 按键先于窗口发生：此刻仍按住的旋转 / 暂存键武装为预输入
   applyScore(full.length, spin, full);
   pieces++;
+  /* 绝对回合制：玩家这块落定 → 轮到 BOT（延迟出块的判定只看 turnSide）。 */
+  if(versusMode() && versusPreset() === "alt") turnSide = "B";
   /* 【挖掘挑战页 additive 钩子】玩家每放下一块：BOT 实时试做的「单步跟随」用它来触发下一步
      （只有挖掘页会挂这个回调；其它页面不挂，行为不变）。 */
   if(typeof window !== "undefined" && typeof window.__digOnPlayerLock === "function"){
@@ -1324,7 +1572,8 @@ function applyScore(n, spin, fullRows){
   const lv = level; // 本次消除按“升级前”的等级结算，升级从下一次落块开始生效
   if(n > 0){
     lines += n;
-    if(!versusMode()){ // 对战模式不升级，也不弹 LEVEL 提示
+    /* 只有「马拉松模式」提升等级：练习 / 对战 / 反噬 / 核弹都固定 1 级（用户 2026-12-09 指定） */
+    if(tune.mode === "marathon"){
       const levelNow = Math.floor(lines / 10) + 1;
       if(levelNow > level){ level = levelNow; toast("LEVEL " + level, true); bgmAccent("levelup"); }
     }
@@ -1372,10 +1621,11 @@ function applyScore(n, spin, fullRows){
       sfxPerfectClear();
       showAllClear();
     }
-  } else if(spin.spin){
-    // 纯旋转落位（无消行）不影响 B2B 状态
   } else {
-    combo = -1; // 无消除的落块只中断连消，不破坏 Back-to-Back
+    /* 0 消行（含 0 消行 T-Spin）：只中断连消，不破坏 Back-to-Back。
+       以前这里还有「纯旋转落位不影响 combo」的 spin 特例，但 lockPiece 末尾会统一把 combo 归 -1
+       （右侧 BOT 同样如此），特例是误导且从未生效，已删。 */
+    combo = -1;
   }
   // 消行的文字信息改由 HOLD 下方的固定面板显示，这里不再往场地上方弹提示
   if(gain > 0) score += gain;
@@ -1484,13 +1734,13 @@ function reset(){
   score = 0; lines = 0; level = 1; combo = -1; b2b = false; tspins = 0;
   b2bChain = 0; lastClear = { spin:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
   try{ window.__resetN = (window.__resetN || 0) + 1; }catch(e){}
-  if(versusMode()){ vsBotPlan = []; playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
+  if(versusMode()){ versusPresetReset(); BotField.gravityOn = versusPpsFieldRules(); vsBotPlan = []; vsBotPrePlan = []; playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
   else if(soloBackfireMode() || soloNukeMode()){ playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0; window.__bfPush = 0; window.__bfApplied = 0; }
   playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; shakeTargetX = 0; shakeTargetY = 0; garbageJitterMag = 0; garbageJitterX = 0; garbageJitterY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false; forceLock = false; forcedFall = false;
   clearInputState();
-  clearing = null; spawnWait = null; cur = null; curSpawn = null; edgeBumpSide = null; over = false; paused = false; pausedByModal = false;
-  clutchPending = false; hardDropLock = false;
+  clearing = null; spawnWait = null; spawnHold = false; cur = null; curSpawn = null; edgeBumpSide = null; over = false; paused = false; pausedByModal = false;
+  clutchPending = false; hardDropLock = false; lastAutoLockAt = -1e9;
   clearUndo();
   bfEvalHide();
   if(soloBackfireMode() || soloNukeMode()) bfRunReset(); else bfRunClear();
@@ -1512,6 +1762,24 @@ function start(){
   rafId = requestAnimationFrame(loop);
   updateHud();
 }
+/* 人机对战结算（用户 2026-12-12）：对比块数 + 规则预设对应的效率指标。
+   攻/行 = 攻/块 × 2.5（回合制：领先 2 块 / 绝对回合制）；
+   攻/分 = 攻击 / 本局有效分钟（PPS 控速）。vsActiveMs 由 tickBot 累计（暂停不计）。 */
+function versusMetricValue(s, metric){
+  if(metric === "minute"){
+    const min = Math.max(1000, vsActiveMs) / 60000;   // 至少按 1 秒算，避免瞬间结束除出天文数字
+    return s.atk / min;
+  }
+  return s.pieces > 0 ? (s.atk / s.pieces) * 2.5 : 0;
+}
+function versusResultText(){
+  const info = versusPresetInfo();
+  const p = vsStats.P, b = vsStats.B;
+  const pv = versusMetricValue(p, info.metric), bv = versusMetricValue(b, info.metric);
+  const tag = info.id === "pps" ? ("PPS " + versusPps().toFixed(1) + " 块/秒") : info.short;
+  return tag + " · 块数 你 " + p.pieces + " · BOT " + b.pieces +
+    "　" + info.metricName + " 你 " + pv.toFixed(2) + " · BOT " + bv.toFixed(2);
+}
 /* 人机对战结算：谁先顶死谁输 */
 function finishVersus(playerWon){
   try{ (window.__endLog = window.__endLog || []).push({ t: Date.now(), playerWon: !!playerWon, pieces: pieces, lines: lines }); }catch(e){}
@@ -1522,8 +1790,7 @@ function finishVersus(playerWon){
   over = true; running = false; cur = null;
   clearInputState();
   showOverlay(playerWon ? "你赢了" : "你输了",
-    "落块 " + pieces + " 对 " + BotField.pieces + " · 消行 " + lines + " 对 " + BotField.lines +
-    (playerWon ? "　BOT 被顶出" : "　自己那块场地被顶出"),
+    versusResultText() + (playerWon ? "　BOT 被顶出" : "　你的场地被顶出"),
     "再来一局", "resume");
   bgmEndMusic();
   updateHud();
@@ -1551,7 +1818,7 @@ function finish(){
     "得分 " + score + " · 消行 " + lines + " · 等级 " + level + " · T-Spin " + tspins + " 次" +
     " · 落块 " + pieces + " · 用时 " + fmtTime(playMs) + " · PPS " + pps.toFixed(2) +
     (record ? "　★ 新纪录" : "") +
-    (ranked ? "" : (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局");
+    (ranked ? "" : (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局", "resume");
   /* 单人反噬练习：本局结束 → 在场地遮罩上显示「本局表现评估卡」（含洞指标 / 评级 / 导出 JSON） */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfEvalOpen(); }catch(e){ try{ console.warn("bfEvalOpen", e); }catch(_){} } }
   bgmEndMusic();
@@ -1609,6 +1876,54 @@ function fallInterval(){
 }
 
 /* SECTION: loop */
+/* ============================================================
+   SECTION: 共享场地规则 —— 下落 + 锁定延迟
+   ------------------------------------------------------------
+   玩家场地和每一个 BOT 场地都调这一份实现，参数（下落间隔 / 锁定延迟）来自同一套
+   模式规则（1v1 = 0G：Infinity、不自动锁定；混战 = 马拉松 1 级：1000ms/格 + 500ms）。
+   场地只需提供：cur / gravAcc / lockAcc / grounded / dropOne() / canFall() / lockNow()。
+   ============================================================ */
+function fieldStepFall(f, dt, fallMs, lockMs){
+  if(!f.cur) return;
+  const iv = fallMs;
+  if(!(iv > 0)) return;                       // 0 / 非法间隔：不推进
+  // 积压最多留一个间隔（从重力切软降/反向时不会把攒的时间一次性补出来）
+  f.gravAcc = Math.min(f.gravAcc, iv);
+  f.gravAcc += dt;
+  // 安全上限：按时间最多需要的步数（+2 容错），正常情况下不会触发
+  const maxSteps = Math.max(1, Math.ceil(dt / iv) + 2);
+  let steps = 0;
+  while(f.gravAcc >= iv && steps < maxSteps){
+    f.gravAcc -= iv;
+    if(!f.dropOne()){ f.gravAcc = 0; break; } // 触底后清空积压，避免落地瞬间补跳
+    steps++;
+  }
+  if(f.gravAcc >= iv && steps >= maxSteps) f.gravAcc = 0; // 异常积压：丢弃，避免下一帧爆发
+  f.grounded = !f.canFall();
+  if(f.grounded){
+    f.gravAcc = 0;                            // 触地即重置重力计时
+    f.lockAcc += dt;
+    if(f.lockAcc >= lockMs) f.lockNow();      // 0G 时 lockMs = Infinity → 永不自动锁定
+  }
+  // 空中不强制清零 lockAcc：向上踢墙后落回原高度时保留旧计时（和原来一致）
+}
+/* 玩家场地的适配器：把引擎的全局状态包成 fieldStepFall 需要的接口 */
+const PLAYER_FIELD_ADAPTER = {
+  get cur(){ return cur; },
+  get gravAcc(){ return gravityAcc; },
+  set gravAcc(v){ gravityAcc = v; },
+  get lockAcc(){ return lockAcc; },
+  set lockAcc(v){ lockAcc = v; },
+  get grounded(){ return grounded; },
+  set grounded(v){ grounded = v; },
+  dropOne: function(){
+    if(!tryMove(0, 1)) return false;
+    if(held.soft) score += 1;
+    return true;
+  },
+  canFall: function(){ return !!cur && fits(cur.type, cur.rot, cur.x, cur.y + 1); },
+  lockNow: function(){ lockPiece(); }
+};
 function loop(ts){
   rafId = requestAnimationFrame(loop);
   if(!prevTs) prevTs = ts;
@@ -1621,28 +1936,51 @@ function loop(ts){
   updateShake(dt);
   /* 【挖掘挑战页 additive 钩子】BOT 实时试做：玩家结算/暂停后仍要让右侧 BOT 继续演示 */
   const digBotLive = versusMode() && typeof window !== "undefined" && window.__digBotLive && !window.__digBotDone;
-  if(versusMode() && ((running && !paused && !over) || digBotLive)) tickBot(dt);
-  if(!running || paused || over){ draw(); drawMini(); return; }
+  /* 同帧顺序改为「先 A（玩家/左侧）后 B（右侧 BOT）」：和模拟器 tools/sim/lib.mjs 的 runGame 一致。
+     以前 loop 里 BOT 先 tick，双方同帧都锁块时「谁先吃/发垃圾、谁先抽缺口列」会和模拟器相反。
+     实现：把 tickBot 挪到玩家物理结算之后（frameEnd），所有提前 return 的分支也要先 tick 再画。 */
+  const frameEnd = function(){
+    if(versusMode()) tickBot(dt);
+    updateHud();
+    draw(); drawMini();
+  };
+  if(!running || paused || over){
+    if(versusMode() && digBotLive) tickBot(dt);
+    draw(); drawMini(); return;
+  }
   if(forceLock){
     forceLock = false;
     if(cur && !clearing) lockPiece(); // 重置额度耗尽且无法下移：原地锁定
-    draw(); drawMini(); return;
+    frameEnd(); return;
   }
   playMs += dt;
   bgmTick(dt);
   clearInfoMs += dt; botClearInfoMs += dt; updateClearFade(); // 消行信息：常显 1 秒后开始淡出
 
   // 锁定后 → 下一块出现前的窗口：有消行时窗口 = 消行动画时长，无消行时为短暂出块间隔；
-  // 窗口内按住旋转 / 暂存即武装预输入；横移不充能（见下），窗口结束仍按住才结算触发
-  if(clearing || spawnWait !== null){
+  // 窗口内按住旋转 / 暂存即武装预输入；横移不充能（见下），窗口结束仍按住才结算触发。
+  // 回合制 1v1：窗口走完但本侧领先 2 块 → 进 spawnHold，只等对手追平；追平当帧立即出块
+  // （不重走出块间隔、也不是每 80ms 重试一次）。
+  if(clearing || spawnWait !== null || spawnHold){
     /* 窗口期不需要再累加：updateHeldClock 每一帧都用真实按键时刻重算 t，
        所以「出块前蓄 DAS」天然成立（按住的时间照算）。 */
-    if(clearing) clearAcc += dt; else spawnWait += dt;
-    if(clearing && clearAcc >= clearDelayMs()){ collapseRows(); clearing = null; resolvePreInput(); }
-    else if(!clearing && spawnWait >= Math.max(0, Number(tune.spawnWait) || 0)){ spawnWait = null; resolvePreInput(); }
-    draw(); drawMini(); return;
+    if(clearing) clearAcc += dt;
+    else if(spawnWait !== null) spawnWait += dt;
+    if(clearing && clearAcc >= clearDelayMs()){
+      collapseRows(); clearing = null;
+      if(turnSpawnBlockedFor("P", pieces, BotField.pieces)) spawnHold = true;
+      else resolvePreInput();
+    } else if(!clearing && spawnWait !== null && spawnWait >= Math.max(0, Number(tune.spawnWait) || 0)){
+      spawnWait = null;
+      if(turnSpawnBlockedFor("P", pieces, BotField.pieces)) spawnHold = true;
+      else resolvePreInput();
+    } else if(!clearing && spawnWait === null && spawnHold && !turnSpawnBlockedFor("P", pieces, BotField.pieces)){
+      spawnHold = false;
+      resolvePreInput();
+    }
+    frameEnd(); return;
   }
-  if(!cur){ forcedFall = false; draw(); drawMini(); return; }
+  if(!cur){ forcedFall = false; frameEnd(); return; }
 
   // 重置额度用尽后的强制下落：按最高重力一帧最多 20 格，逐格做碰撞检测、不穿模；
   // 只下压到「重置高度以下最近的一行」为止，落到那里就刷新重置次数与重置高度；
@@ -1661,7 +1999,7 @@ function loop(ts){
       lockFloorRow = pieceLowestRow();
       lockResets = 0;
     } else if(fits(cur.type, cur.rot, cur.x, cur.y + 1)){
-      draw(); drawMini(); // 本帧到 20 格上限且还没降到重置高度以下，下一帧继续
+      frameEnd(); // 本帧到 20 格上限且还没降到重置高度以下，下一帧继续
       return;
     } else {
       forcedFall = false; // 无法落到重置高度以下：原地立即锁定
@@ -1678,40 +2016,25 @@ function loop(ts){
     let guard = 0;
     while(held.active === k && !st.blocked && !forceLock && st.t >= st.next && guard++ < 30){
       if(!tryMove(k === "L" ? -1 : 1, 0)){ st.blocked = true; break; }
+      st.tap = false;   // 已经移动过（按下那格也补上了），别在下面重复补
       if(tune.arr === 0) st.next = st.t;
       else st.next += Math.max(tune.arr, 1);
     }
   }
+  /* 按下那格被挡住的补位：局面一变（上一帧的下落 / 刚转的方向 / 左右移动）就补 1 格，
+     不必等 DAS 充满。放在 DAS 之后：DAS 已经动过的一侧 tap 已在上面清掉。 */
+  retryTapBuffer();
   // 下落：重力与软降共用同一条时间累加通道，软降时取两者中更快的那个。
   // 关键：iv 已经保证 ≥ MIN_FALL_MS（20G = 0.8333ms/格），所以**不需要按帧限步**：
   // 每帧最多下落 dt/iv 格（30fps 40 格、60fps 20 格、120fps 10 格…），
   // 格/秒恒定 = 1200（20G 时），帧率高低不再影响实际速度；低帧率也不会变慢。
   // 每一格都单独走 tryMove 的碰撞检测，所以一帧补多格也不会穿模。
-  const iv = fallInterval();
-  // 积压最多留一个间隔（从重力切软降/反向时不会把攒的时间一次性补出来）
-  gravityAcc = Math.min(gravityAcc, iv);
-  gravityAcc += dt;
-  let steps = 0;
-  // 安全上限：按时间最多需要的步数（+2 容错），正常情况下不会触发
-  const maxSteps = Math.max(1, Math.ceil(dt / iv) + 2);
-  while(gravityAcc >= iv && steps < maxSteps){
-    gravityAcc -= iv;
-    if(!tryMove(0,1)){ gravityAcc = 0; break; } // 触底后清空积压，避免落地瞬间补跳
-    if(held.soft) score += 1;
-    steps++;
-  }
-  if(gravityAcc >= iv && steps >= maxSteps) gravityAcc = 0; // 异常积压：丢弃，避免下一帧爆发
-  grounded = !fits(cur.type, cur.rot, cur.x, cur.y + 1);
-  if(grounded){
-    gravityAcc = 0; // 触地即重置重力计时；重新离开地面时再从头计时
-    lockAcc += dt;
-    if(lockAcc >= lockDelayMs()) lockPiece();
-  }
+  /* 下落 + 锁定延迟：和每一个 BOT 场地共用同一份规则实现（参数来自当前模式：
+     1v1 = 0G / 不自动锁定，混战 = 马拉松 1 级 1000ms/格 + 500ms 锁定）。 */
+  fieldStepFall(PLAYER_FIELD_ADAPTER, dt, fallInterval(), lockDelayMs());
   // 空中不强制清零 lockAcc：向上踢墙后落回原高度时保留旧计时，
   // 只有落到新的最低行（上面的 fall 分支）才会重置。
-  updateHud();
-  draw();
-  drawMini();
+  frameEnd();
 }
 /* 消行会把一块四连方从中间截断。塌陷前先按“4 邻接连通块”给剩下的小块重新编号，
    这样被截断的两半在塌陷后即使重新贴在一起，也会因为编号不同而画出接缝 —— 视觉上是断开的。 */
@@ -1805,7 +2128,15 @@ function layout(){
   //    缓冲行方块由 position:fixed 的 overlay 画到场地画布之外，不参与布局。
   const ovRows = overflowReserveOn() ? OVER_ROWS : 0;
 
-  if(vertical){
+  if(meleeMode()){
+    /* 3~8 人混战：你自己的场地必须和单人时一样大（同样的宽度预算 + 满高），
+       其余玩家排在右侧网格里（尺寸由页面 melee.js 按剩余空间算）。 */
+    nextSlots = 5; nextHorizontal = false;
+    const cols = COLS + 8;            // 一块场地 + 左右各 4.5 格预览（和单人同一套预算）
+    const barPad = 22;                // 你的攻击条（对战里两块共 44，这里只有你一条）
+    cellW = Math.floor((availW - 2 * SIDE_PAD - 2 * STAGE_GAP - barPad) / cols);
+    cellH = Math.floor((availH - 8) / (VIS_ROWS + ovRows));
+  } else if(vertical){
     // 紧凑模式：预览压成小尺寸并横排，量完高度再决定场地格子
     miniCell = 13; nextHorizontal = true;
     nextSlots = availW >= 345 ? 4 : (availW >= 290 ? 3 : 2); // 按宽度决定横排预览个数
@@ -1847,13 +2178,17 @@ function layout(){
   FIELD_TOP_ROW = fieldTopRowNow();   // 普通 19.5 / 预留模式 18（画布顶部对应的矩阵行）
   sizeFieldCanvas(cvBoard);
   const cvBot = el("botBoard");
-  if(cvBot) sizeFieldCanvas(cvBot);
+  if(cvBot && !meleeMode()) sizeFieldCanvas(cvBot);
   layoutOverflow();
   snapFieldWraps();  // 场地（含所有 overlay）整体吸附到整数设备像素
   drawMini(true);
   draw();
   alignOverlayToField();   // 暂停/结算遮罩始终贴住场地（不是 wrap 的留白区域）
   bfEvalAlign();           // 单人反噬练习的评估卡同样贴住场地（卡未显示时不做任何事）
+  /* 混战：你的场地尺寸定下来之后，其余玩家的面板按剩余空间重排 */
+  if(meleeMode() && typeof window !== "undefined" && typeof window.__meleeRelayout === "function"){
+    try{ window.__meleeRelayout(); }catch(e){}
+  }
 }
 /* 场地画布 = 设备像素精确：位图 = cellDev*COLS × cellDev*VIS_ROWS（都是整数），
    CSS 尺寸 = 位图/dpr（可带小数），并解除 max-width / max-height 造成的二次缩放。 */
@@ -2270,12 +2605,180 @@ function drawOverflowBot(){
   }
   drawOverflowOuter(ovOutR, el("botBoard"), BotField.board, BotField.cur, BotField.clearing, 1, "bot");
 }
+/* ============================================================
+   SECTION: 统一场地渲染（FieldView）
+   ------------------------------------------------------------
+   「一块场地」= 棋盘 + HOLD + NEXT。玩家侧、BOT 侧、以及 3~8 人混战里
+   每个对手的场地都只走这一份实现 —— 以后改场地视觉（配色 / 网格 / 幽灵 /
+   消行闪白 / 预览排布）只改这里，不再出现「加一个玩家要改好几处绘制」。
+   · 尺寸与像素口径由调用方传入 metrics（cell / dpr / fieldTopRow），
+     所以同一份代码既能画主场地（cell 由 layout() 决定），也能画混战里的小场地；
+   · 主题（顶部高亮 / 描边 / 网格色）由 theme 决定；
+   · 页面特有的叠加（超屏视野、垃圾抬升预览、生成位预警、暂停遮罩）留在调用处，
+     需要插在「静止块 + 消行闪白」与「当前块」之间的用 opts.between 回调。
+   ============================================================ */
+const FIELD_THEMES = {
+  player: {
+    tint: [[0, "rgba(46,230,246,.13)"], [0.55, "rgba(46,230,246,.10)"], [1, "rgba(46,230,246,.07)"]],
+    hair: "rgba(46,230,246,.22)",
+    grid: "rgba(120,140,200,.10)"
+  },
+  bot: {
+    tint: [[0, "rgba(255,110,150,.10)"], [1, "rgba(255,110,150,.04)"]],
+    hair: "rgba(255,110,150,.22)",
+    grid: "rgba(120,140,200,.10)"
+  }
+};
+const FieldView = (function(){
+  /* 一块场地的像素口径：cell = CSS px/格，dpr = 设备像素比，fieldTopRow = 画布顶边对应的矩阵行 */
+  function metrics(cellIn, dprIn, fieldTopRowIn){
+    const m = { cell: cellIn, dpr: dprIn, fieldTopRow: fieldTopRowIn };
+    m.rowY = function(r){ return (r - m.fieldTopRow) * m.cell; };
+    m.px = function(n){ return Math.round(n * m.dpr); };
+    return m;
+  }
+  /* 棋盘：底色 → 顶部高亮条 → 网格 → 已锁方块（按块分组）→ 消行闪白 → [opts.between] → 当前块 / 幽灵 */
+  function drawStack(ctx, m, st, theme, opts){
+    opts = opts || {};
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    const cell = m.cell, rowY = m.rowY, px = m.px;
+    const boardRef = st.board;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#080b18"; ctx.fillRect(0, 0, W, H);
+    const tintRows = (st.tintRows != null) ? st.tintRows : TOP_TINT;
+    const tintH = px(tintRows * cell);
+    const grad = ctx.createLinearGradient(0, 0, 0, Math.max(1, tintH));
+    for(const s of theme.tint) grad.addColorStop(s[0], s[1]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, tintH);
+    const hair = Math.max(1, Math.round(m.dpr));
+    ctx.fillStyle = theme.hair;
+    ctx.fillRect(0, Math.max(0, tintH - hair), W, hair);
+    const gridLw = Math.max(1, Math.round(m.dpr)), gridHalf = gridLw >> 1;
+    ctx.fillStyle = theme.grid;
+    for(let c=1;c<COLS;c++) ctx.fillRect(px(c*cell) - gridHalf, 0, gridLw, H);
+    for(let r=Math.ceil(m.fieldTopRow);r<TOT;r++){
+      const gy = px(rowY(r)) - gridHalf;
+      if(gy < 0 || gy > H) continue;
+      ctx.fillRect(0, gy, W, gridLw);
+    }
+    /* 固定块：按「块编号」分组后再画（图案皮肤需要整块裁剪，纹路才能跨格子连续） */
+    const groups = new Map();
+    for(let r=Math.max(0, Math.ceil(m.fieldTopRow)-1);r<TOT;r++){
+      if(st.clearing && st.clearing.indexOf(r) >= 0) continue;
+      for(let c=0;c<COLS;c++){
+        const cd = boardRef[r][c]; if(!cd) continue;
+        let grp = groups.get(cd.id);
+        if(!grp){ grp = { t: cd.t, id: cd.id, cells: [] }; groups.set(cd.id, grp); }
+        grp.cells.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(rowY(r)), y1: px(rowY(r+1)) });
+      }
+    }
+    for(const grp of groups.values()){
+      drawPieceGroup(ctx, grp.cells, grp.t, function(q, dr, dc){
+        const rr = q.r + dr, cc = q.c + dc;
+        if(rr < 0 || rr >= TOT || cc < 0 || cc >= COLS) return false;
+        const nb = boardRef[rr][cc];
+        return !!nb && nb.id === grp.id;
+      }, 1);
+    }
+    /* 消行闪白：整行一条矩形（逐格填会在小格宽下留下 1px 竖缝，看起来像断成几列） */
+    if(st.clearing){
+      const pulse = 0.5 + 0.5 * Math.sin((st.clearAcc || 0) / 22);
+      const a = 0.72 + 0.18 * pulse;
+      ctx.fillStyle = "rgba(255,255,255," + a.toFixed(3) + ")";
+      for(const r of st.clearing){
+        const y0 = px(rowY(r)), y1 = px(rowY(r + 1));
+        ctx.fillRect(0, y0, W, Math.max(1, y1 - y0));
+      }
+    }
+    if(opts.between){ try{ opts.between(); }catch(e){} }
+    /* 当前块 + 幽灵 */
+    const p = st.cur;
+    if(p){
+      if(st.ghostY != null && st.ghostY !== p.y){
+        for(const q of occupied(p.type, p.rot, p.x, st.ghostY)){
+          const c = q[0], r = q[1]; if(r < 0) continue;
+          ghostBlock(ctx, c * cell, rowY(r), cell, COLOR[p.type]);
+        }
+      }
+      const list = [], set = {};
+      for(const q of occupied(p.type, p.rot, p.x, p.y)){
+        const c = q[0], r = q[1]; if(r < 0) continue;
+        set[r + "," + c] = 1;
+        list.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(rowY(r)), y1: px(rowY(r+1)) });
+      }
+      drawPieceGroup(ctx, list, p.type, function(q, dr, dc){ return !!set[(q.r + dr) + "," + (q.c + dc)]; },
+        (st.alpha == null ? 1 : st.alpha));
+    }
+  }
+  /* HOLD / NEXT 的排布尺寸（横排 = 手机紧凑模式，竖排 = 桌面）。
+     opts.holdPadRows / nextPadTopRows：预览框内「方块与边框」的留白（单位=行/cell），
+     混战里其他玩家的面板用 0.5；主场地不传 → 与原来完全一致。 */
+  function miniLayout(cell, slots, horizontal, opts){
+    const o = opts || {};
+    const holdPadRows = Math.max(0, Number(o.holdPadRows) || 0);
+    const nextPadTopRows = Math.max(0, Number(o.nextPadTopRows) || 0);
+    const gap = cell * 0.5;
+    const holdSlot = cell * 2;
+    const nextSlot = cell * 2 + gap;
+    const cssW = cell * 4.5;
+    const hGap = Math.max(2, Math.round(cell * 0.3));
+    const hSlot = cell * 4.5 + hGap;
+    const holdBoxH = holdSlot + cell * holdPadRows * 2;   // HOLD 画布：方块上下各留 pad
+    const nextPadTop = cell * nextPadTopRows;             // NEXT 画布：方块上方留 pad
+    return {
+      cell: cell, slots: slots, horizontal: !!horizontal,
+      gap: gap, holdSlot: holdSlot, nextSlot: nextSlot, cssW: cssW,
+      hGap: hGap, hSlot: hSlot,
+      holdPadRows: holdPadRows, nextPadTopRows: nextPadTopRows,
+      holdBoxH: holdBoxH, nextPadTop: nextPadTop,
+      nextW: horizontal ? (slots * hSlot - hGap) : cssW,
+      nextH: nextPadTop + (horizontal ? holdSlot : (slots * nextSlot))
+    };
+  }
+  /* 画 HOLD / NEXT（画布尺寸由调用方按 miniLayout 设好；这里只负责内容与 7-bag 分隔线） */
+  function drawMini(holdCtx, nextCtx, lay, st, dpr){
+    const cs = lay.cell;
+    if(holdCtx && st.hold) drawPieceInBox(holdCtx, st.hold, 0, 0, lay.cssW, lay.holdBoxH || lay.holdSlot, cs);
+    if(!nextCtx) return;
+    const queue = st.queue || [], queueEnd = st.queueEnd || [];
+    const padTop = lay.nextPadTop || 0;
+    for(let i=0;i<lay.slots;i++){
+      const t = queue[i];
+      if(!t) continue;
+      if(lay.horizontal) drawPieceInBox(nextCtx, t, i * lay.hSlot, padTop, cs * 4.5, lay.holdSlot, cs);
+      else drawPieceInBox(nextCtx, t, 0, padTop + i * lay.nextSlot, lay.cssW, lay.holdSlot, cs);
+    }
+    const lineLen = Math.round(cs * 4.5 * dpr);
+    const lineThick = Math.max(1, Math.round(dpr));
+    nextCtx.fillStyle = "rgba(143,154,196,.55)";
+    for(let i=0;i<lay.slots && i<queue.length;i++){
+      if(!queueEnd[i]) continue;
+      if(lay.horizontal){
+        /* 横排：竖线，落在本槽右缘与下一槽左缘之间的空隙中线 */
+        const cx = (i * lay.hSlot + cs * 4.5 + lay.hGap / 2) * dpr;
+        nextCtx.fillRect(Math.round(cx - lineThick / 2), 0, lineThick, Math.round(lay.holdSlot * dpr));
+      } else {
+        /* 竖排：横线，落在本槽底边与下一槽顶边之间的空隙中线 */
+        const cy = padTop + (i * lay.nextSlot + lay.holdSlot + lay.gap / 2);
+        nextCtx.fillRect(Math.round(lay.nextW / 2 * dpr - lineLen / 2), Math.round(cy * dpr - lineThick / 2), lineLen, lineThick);
+      }
+    }
+  }
+  /* 混战/多场地用：把一块场地的棋盘画进任意 canvas（metrics 由调用方按自己的尺寸给） */
+  function drawInto(cv, st, m, theme, opts){
+    if(!cv) return;
+    const ctx = cv.getContext("2d");
+    drawStack(ctx, m, st, theme, opts);
+  }
+  return { metrics: metrics, drawStack: drawStack, miniLayout: miniLayout, drawMini: drawMini, drawInto: drawInto };
+})();
 function draw(){
   gpTopPassBegin();   // 每帧重置「顶部 overlay 用过没有」；用过的保持显示，没用过的在本帧末尾隐藏
-  if(versusMode()) drawBotBoard();
+  if(versusMode() && !meleeMode()) drawBotBoard();
   else {
     if(ovOutR && ovOutR.style.display !== "none"){
-      // 非对战模式 BOT 场地隐藏：外侧 overlay 是挂在 body 上的固定层，必须显式收掉旧内容
+      // 非对战模式 / 混战（右侧没有 BOT 场地画布）BOT 场地隐藏：外侧 overlay 是挂在 body 上的固定层，必须显式收掉旧内容
       hideOverflowCanvas(ovOutR);
       ovOutSig.bot = "";
     }
@@ -2288,99 +2791,20 @@ function draw(){
      translate3d 会生成合成层，dpr=1.25 时按 0.5 设备像素重采样 → 画布反而变糊。 */
   applyFieldTransform(shakeX + garbageJitterX, shakeY + garbageJitterY);
   const W = cvBoard.width, H = cvBoard.height;
-  ctxB.clearRect(0,0,W,H);
-  ctxB.fillStyle = "#080b18"; ctxB.fillRect(0,0,W,H);
-  // 棋盘行 → 画布 y：画布顶部对应 FIELD_TOP_ROW（普通 19.5 行；预留模式 18）
-  const rowY = function(r){ return (r - FIELD_TOP_ROW) * cell; };
-
-  // 顶部高亮区：普通 2.5 行；预留模式 4 行（单块 22 行画布，从可视区最上方开始，无接缝）
-  const tintRows = TOP_TINT + (overflowReserveOn() ? 1.5 : 0);
-  const tintH = px(tintRows * cell);
-  const tint = ctxB.createLinearGradient(0, 0, 0, Math.max(1, tintH));
-  tint.addColorStop(0, "rgba(46,230,246,.13)");
-  tint.addColorStop(0.55, "rgba(46,230,246,.10)");
-  tint.addColorStop(1, "rgba(46,230,246,.07)");
-  ctxB.fillStyle = tint;
-  ctxB.fillRect(0, 0, W, tintH);
-  const hair = Math.max(1, Math.round(dpr));
-  ctxB.fillStyle = "rgba(46,230,246,.22)";
-  ctxB.fillRect(0, Math.max(0, tintH - hair), W, hair);
-
-  // 井壁与网格：整数设备像素实心线（不用 stroke，避免半像素抗锯齿成两行灰边）
-  const gridLw = Math.max(1, Math.round(dpr)), gridHalf = gridLw >> 1;
-  ctxB.fillStyle = "rgba(120,140,200,.10)";
-  for(let c=1;c<COLS;c++){
-    ctxB.fillRect(px(c*cell) - gridHalf, 0, gridLw, H);
-  }
-  for(let r=Math.ceil(FIELD_TOP_ROW);r<TOT;r++){
-    const gy = px(rowY(r)) - gridHalf;
-    if(gy < 0 || gy > H) continue;
-    ctxB.fillRect(0, gy, W, gridLw);
-  }
-
-  // 固定块（含上方露出的半格缓冲行）；正在消除的行先跳过，稍后整行覆盖
-  // 按「块编号」分组后再画：图案皮肤需要把整块四连方裁剪出来，纹路才能跨格子连续
-  const groups = new Map();
-  for(let r=Math.max(0, Math.ceil(FIELD_TOP_ROW)-1);r<TOT;r++){
-    if(clearing && clearing.indexOf(r) >= 0) continue;
-    for(let c=0;c<COLS;c++){
-      const cd = board[r][c]; if(!cd) continue;
-      let g = groups.get(cd.id);
-      if(!g){ g = { t: cd.t, id: cd.id, cells: [] }; groups.set(cd.id, g); }
-      g.cells.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(rowY(r)), y1: px(rowY(r+1)) });
-    }
-  }
-  for(const g of groups.values()){
-    drawPieceGroup(ctxB, g.cells, g.t, function(q, dr, dc){
-      const rr = q.r + dr, cc = q.c + dc;
-      if(rr < 0 || rr >= TOT || cc < 0 || cc >= COLS) return false;
-      const nb = board[rr][cc];
-      return !!nb && nb.id === g.id;
-    }, 1);
-  }
-  // 消行闪白：整行一条矩形，而不是逐格填充。
-  // 逐格 fillRect 在小数格子宽度下会留下 1px 竖缝，看起来像“断成几列”；
-  // 同时保持足够亮度并让透明度始终合法，避免闪烁中突然变透明或 fillStyle 赋值失效。
-  if(clearing){
-    const pulse = 0.5 + 0.5 * Math.sin(clearAcc / 22);
-    const a = 0.72 + 0.18 * pulse;
-    ctxB.fillStyle = "rgba(255,255,255," + a.toFixed(3) + ")";
-    for(const r of clearing){
-      const y0 = px(rowY(r)), y1 = px(rowY(r + 1));
-      ctxB.fillRect(0, y0, W, Math.max(1, y1 - y0));
-    }
-  }
-  // 超屏视野：缓冲行里的已锁方块 + 高位当前块（只影响绘制；放在当前块分支之前，cur 为空时也要画）
-  drawOverflowLeft();
-  if(cur){
-    // 幽灵
-    if(tune.ghost){
-      const gy = ghostY();
-      if(gy !== cur.y){
-        for(const p of occupied(cur.type, cur.rot, cur.x, gy)){
-          const c = p[0], r = p[1]; if(r < 0) continue;
-          ghostBlock(ctxB, c*cell, rowY(r), cell, COLOR[cur.type]);
-        }
-      }
-    }
-    // 当前块：同样按“同一块内部不描边”的方式画，轮廓就是这块四连方的形状
-    const curCells = occupied(cur.type, cur.rot, cur.x, cur.y).filter(function(p){ return p[1] >= 0; });
-    const curSet = {};
-    for(const p of curCells) curSet[p[1] + "," + p[0]] = 1;
-    const curList = curCells.map(function(p){
-      const c = p[0], r = p[1];
-      return { r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(rowY(r)), y1: px(rowY(r+1)) };
-    });
-    drawPieceGroup(ctxB, curList, cur.type, function(q, dr, dc){
-      return !!curSet[(q.r + dr) + "," + (q.c + dc)];
-    }, grounded ? 0.92 : 1);
-  }
+  /* 主场地：统一渲染器（和 BOT 场地 / 混战里每块场地同一份实现） */
+  FieldView.drawStack(ctxB, FieldView.metrics(cell, dpr, FIELD_TOP_ROW), {
+    board: board, clearing: clearing, clearAcc: clearAcc, cur: cur,
+    ghostY: (cur && tune.ghost) ? ghostY() : null,
+    alpha: grounded ? 0.92 : 1,
+    tintRows: TOP_TINT + (overflowReserveOn() ? 1.5 : 0),
+    between: function(){ drawOverflowLeft(); }
+  }, FIELD_THEMES.player);
   // 垃圾行抬升预览：叠加在最上层（只多画一条虚线，不改游戏状态；没有待受攻击时什么都不画）
   drawGarbagePreview(ctxB, board, gpPendingLinesLeft(), W, H, "player");
   // 方块阻挡预警：下一块「实际生成位」的红色 ❌（可见区 → 主场地；上方 → 顶部 overlay）+ HOLD / 场地红色外发光
   bwDrawSpawnX(ctxB, cvBoard, "player", board, queue[0], gpPendingLinesLeft(), W, H);
   bwUpdateSide("player");
-  bwUpdateSide("bot");   // 非对战模式右场地隐藏：这里顺手清掉可能残留的红影
+  bwUpdateSide("bot");   // 非对战模式/混战右场地隐藏：这里顺手清掉可能残留的红影
   gpTopEnd("player");
 }
 /* 方块皮肤
@@ -2573,13 +2997,9 @@ let botMiniSig = "";
 function drawBotMini(){
   const cvH = el("cvBotHold"), cvN = el("cvBotNext");
   if(!cvH || !cvN) return;
-  const cs = miniCell;
-  const gap = cs * 0.5;
-  const holdSlot = cs * 2;
-  const nextSlot = cs * 2 + gap;
-  const cssW = cs * 4.5;
   const slots = 5;
-  const sig = [miniCell, dpr, holdSlot, nextSlot, cssW, BotField.hold,
+  const lay = FieldView.miniLayout(miniCell, slots, false);
+  const sig = [miniCell, dpr, lay.cssW, lay.holdSlot, lay.nextSlot, BotField.hold,
     BotField.canHold ? 1 : 0, BotField.queue.slice(0, slots).join(""),
     BotField.queueEnd.slice(0, slots).join("")].join("|");
   if(sig === botMiniSig) return;
@@ -2591,38 +3011,17 @@ function drawBotMini(){
     ctx.clearRect(0, 0, cv.width, cv.height);
     return ctx;
   };
-  const hc = setMini(cvH, cssW, holdSlot);
+  const hc = setMini(cvH, lay.cssW, lay.holdBoxH);
+  const nc = setMini(cvN, lay.nextW, lay.nextH);
   cvH.style.opacity = BotField.canHold ? "" : "0.35";
-  if(BotField.hold) drawPieceInBox(hc, BotField.hold, 0, 0, cssW, holdSlot, cs);
-  const nc = setMini(cvN, cssW, slots * nextSlot);
-  for(let i=0;i<slots;i++){
-    if(!BotField.queue[i]) continue;
-    drawPieceInBox(nc, BotField.queue[i], 0, i * nextSlot, cssW, holdSlot, cs);
-  }
-  const lineLen = Math.round(cs * 4.5 * dpr);
-  const lineThick = Math.max(1, Math.round(dpr));
-  nc.fillStyle = "rgba(143,154,196,.55)";
-  for(let i=0;i<slots && i<BotField.queue.length;i++){
-    if(!BotField.queueEnd[i]) continue;
-    const cy = (i * nextSlot + holdSlot + gap / 2) * dpr;
-    nc.fillRect(0, Math.round(cy - lineThick / 2), lineLen, lineThick);
-  }
+  FieldView.drawMini(hc, nc, lay,
+    { hold: BotField.hold, canHold: BotField.canHold, queue: BotField.queue, queueEnd: BotField.queueEnd }, dpr);
 }
 
 function drawMini(force){
-  if(versusMode()) drawBotMini();   // BOT 侧的预览先画，别被下面的签名缓存挡掉
-  const cs = miniCell;
-  const gap = cs * 0.5; // Next 每块之间的半格间隔
-  const holdSlot = cs * 2;
-  const nextSlot = cs * 2 + gap;
-  const cssW = cs * 4.5;
-  // 手机竖屏空间紧张：Next 横向排成一行；桌面保持竖排。
-  // 横排时每格必须容得下最宽的 I（4 格），否则相邻预览会叠在一起。
-  const hGap = Math.max(2, Math.round(cs * 0.3));
-  const hSlot = cs * 4.5 + hGap;
-  const nextW = nextHorizontal ? nextSlots * hSlot - hGap : cssW;
-  const nextH = nextHorizontal ? holdSlot : nextSlots * nextSlot;
-  const sig = [cell, miniCell, dpr, nextSlots, nextHorizontal ? 1 : 0, cssW, nextW, nextH, holdSlot, nextSlot, hSlot, holdType, canHold ? 1 : 0, queue.slice(0,nextSlots).join(""), queueEnd.slice(0,nextSlots).join("")].join("|");
+  if(versusMode() && !meleeMode()) drawBotMini();   // BOT 侧的预览先画，别被下面的签名缓存挡掉
+  const lay = FieldView.miniLayout(miniCell, nextSlots, nextHorizontal);
+  const sig = [cell, miniCell, dpr, nextSlots, nextHorizontal ? 1 : 0, lay.cssW, lay.nextW, lay.nextH, lay.holdSlot, lay.nextSlot, lay.hSlot, holdType, canHold ? 1 : 0, queue.slice(0,nextSlots).join(""), queueEnd.slice(0,nextSlots).join("")].join("|");
   if(!force && sig === miniSig) return;
   miniSig = sig;
   const setMini = function(cv, cssW2, cssH){
@@ -2630,36 +3029,12 @@ function drawMini(force){
     cv.width = Math.round(cssW2 * dpr); cv.height = Math.round(cssH * dpr);
     const ctx = cv.getContext("2d");
     ctx.clearRect(0,0,cv.width,cv.height);
-    return { ctx:ctx };
+    return ctx;
   };
-  const a = setMini(cvHold, cssW, holdSlot);
+  const hc = setMini(cvHold, lay.cssW, lay.holdBoxH);
   cvHold.style.opacity = canHold ? "" : "0.35"; // 本块已用掉暂存：整块预览变暗
-  if(holdType){
-    drawPieceInBox(a.ctx, holdType, 0, 0, cssW, holdSlot, cs);
-  } // 暂存为空时留白，不画任何文字
-  const b = setMini(cvNext, nextW, nextH);
-  for(let i=0;i<nextSlots;i++){
-    if(!queue[i]) continue;
-    // 每块占 4.5×2 格的槽位（I 也能完整放下，并给袋分隔线留出宽度）
-    if(nextHorizontal) drawPieceInBox(b.ctx, queue[i], i * hSlot, 0, cs * 4.5, holdSlot, cs);
-    else drawPieceInBox(b.ctx, queue[i], 0, i * nextSlot, cssW, holdSlot, cs);
-  }
-  // 每袋最后一块与下一块之间的空隙正中，画一条 4.5 格长的细线标出 7-bag 分界
-  const lineLen = Math.round(cs * 4.5 * dpr);
-  const lineThick = Math.max(1, Math.round(dpr));
-  b.ctx.fillStyle = "rgba(143,154,196,.55)";
-  for(let i=0;i<nextSlots && i<queue.length;i++){
-    if(!queueEnd[i]) continue;
-    if(nextHorizontal){
-      // 横排：竖线，落在本槽右缘与下一槽左缘之间的空隙中线
-      const cx = (i * hSlot + cs * 4.5 + hGap / 2) * dpr;
-      b.ctx.fillRect(Math.round(cx - lineThick / 2), 0, lineThick, Math.round(holdSlot * dpr));
-    } else {
-      // 竖排：横线，落在本槽底边与下一槽顶边之间的空隙中线
-      const cy = (i * nextSlot + holdSlot + gap / 2) * dpr;
-      b.ctx.fillRect(Math.round(nextW / 2 * dpr - lineLen / 2), Math.round(cy - lineThick / 2), lineLen, lineThick);
-    }
-  }
+  const nc = setMini(cvNext, lay.nextW, lay.nextH);
+  FieldView.drawMini(hc, nc, lay, { hold: holdType, canHold: canHold, queue: queue, queueEnd: queueEnd }, dpr);
 }
 
 /* SECTION: fx & toast */
@@ -3442,12 +3817,23 @@ function updateHud(){
   put(["hScore", "sScore"], score);
   put(["hLines", "sLines"], lines);
   put(["hLevel", "sLevel"], level);
-  el("sMode").textContent = versusMode() ? "人机对战" : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))));
+  el("sMode").textContent = versusMode() ? ("人机对战 · " + versusPresetInfo().short) : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))));
   el("sSpeed").textContent = gravityText();
   el("sTime").textContent = fmtTime(playMs);
   el("sPps").textContent = ppsNow().toFixed(2);
   el("btnPause").textContent = paused ? "继续" : "暂停";
-  el("btnStart").textContent = (running && !over) ? "重开" : "开始";
+  /* 只改文本节点：别用 textContent（会把「重开」按钮里的进度条 <i> 一起清掉） */
+  (function(){
+    const b = el("btnStart");
+    if(!b) return;
+    const label = (running && !over) ? "重开" : "开始";
+    let tn = null;
+    for(let i = 0; i < b.childNodes.length; i++){
+      if(b.childNodes[i].nodeType === 3){ tn = b.childNodes[i]; break; }
+    }
+    if(tn){ if(tn.nodeValue !== label) tn.nodeValue = label; }
+    else b.insertBefore(document.createTextNode(label), b.firstChild);
+  })();
   /* 单人反噬/核弹练习：提供「结算本局」按钮，不必自己堆到顶就能看评估卡 */
   const settleBtn = el("btnSettle");
   if(settleBtn){
@@ -3513,24 +3899,96 @@ function renderTuneHints(){
    state = { board, hold, next, cur, pieces, canHold }
    board 为 TOT×COLS 的二维数组，空格为 null，否则为方块类型字符串 "I"/"J"/... */
 let vsPieceUid = 0;
-const BotField = (function(){
+/* ---------- 一块「BOT / 对手」场地 ----------
+   一个实例 = 一块独立场地（棋盘 / 队列 / 当前块 / Hold / 待受攻击 / 计划 / 统计）。
+   1v1（玩家页、实验室页）用下面的单例 `BotField`：它的 atk / garbagePending / plan / prePlan
+   用 getter/setter 直接代理到引擎原来的全局变量（botAtk / botGarbagePending / vsBotPlan /
+   vsBotPrePlan），所以 1v1 行为与重构前完全一致；
+   3~8 人混战用 `makeBotField({...})` 另建 N-1 个实例，每个实例自带这些状态，互不干扰。 */
+function makeBotField(cfg){
+  const C = cfg || {};
   const F = {
     board: [], bag: [], queue: [], queueEnd: [], cur: null, hold: null, canHold: true,
     pieces: 0, lines: 0, dead: false, combo: -1, b2b: false, b2bChain: 0,
-    clearing: null, clearAcc: 0, spawnWait: null, clutchPending: false
+    clearing: null, clearAcc: 0, spawnWait: null, spawnHold: false, clutchPending: false,
+    /* 混战实例：按当前规则（马拉松 1 级）下落 + 锁定延迟；1v1 单例保持 0G（不传 gravity） */
+    gravityOn: !!C.gravity, gravAcc: 0, lockAcc: 0, grounded: false,
+    /* 实例自带的「进攻 / 受击 / 计划」状态；legacy 单例在下面被 defineProperty 覆盖成全局代理 */
+    atk: [], garbagePending: 0, plan: [], prePlan: [], uid: 0,
+    stats: C.stats || { pieces: 0, lines: 0, clear: [0, 0, 0, 0, 0], atk: 0, taken: 0, maxH: 0, spin: 0 },
+    name: C.name || "", side: C.side || "B",
+    /* 音效 / HOLD 下方消行文字 / 对战日志：混战里这些只给主场地或干脆关掉 */
+    sound: C.sound !== false, clearInfo: C.clearInfo !== false, log: C.log !== false,
+    onAttack: typeof C.onAttack === "function" ? C.onAttack : function(){},
+    onClear: typeof C.onClear === "function" ? C.onClear : null
   };
+  if(C.legacy){
+    Object.defineProperty(F, "atk", { get: function(){ return botAtk; }, set: function(v){ botAtk = v; } });
+    Object.defineProperty(F, "garbagePending", { get: function(){ return botGarbagePending; }, set: function(v){ botGarbagePending = v; } });
+    Object.defineProperty(F, "plan", { get: function(){ return vsBotPlan; }, set: function(v){ vsBotPlan = v; } });
+    Object.defineProperty(F, "prePlan", { get: function(){ return vsBotPrePlan; }, set: function(v){ vsBotPrePlan = v; } });
+    Object.defineProperty(F, "stats", { get: function(){ return vsStats.B; } });
+    F.traceBegin = function(p){ try{ botTraceBegin(p); }catch(e){} };
+    F.traceEnd = function(p){ try{ botTraceEnd(p); }catch(e){} };
+    F.checkPreview = function(p){ try{ botCheckPreview(p, "__botPreviewRefB"); }catch(e){} };
+    F.logEvent = function(msg){ try{ vsLogEvent("B", msg); }catch(e){} };
+    F.nextUid = function(){ return ++vsPieceUid; };
+    F.onAttack = function(atk){
+      const before = atkTotal(playerAtk);
+      resolveAttack(botAtk, playerAtk, atk);
+      /* 只有真的压进玩家攻击条才闪（被玩家自己待受抵消掉的部分不算「受击」） */
+      if(atkTotal(playerAtk) > before) flashAttackSource();
+    };
+    F.takeGarbage = function(lines){ botTakeGarbage(lines); };
+  } else {
+    F.traceBegin = function(){};
+    F.traceEnd = function(){};
+    F.checkPreview = function(){};
+    F.logEvent = function(){};
+    F.nextUid = function(){ return ++F.uid; };
+    F.takeGarbage = function(lines){
+      const hole = Math.floor(garbRand() * COLS);
+      const topout = riseGarbageRowsOn(F.board, lines, hole, function(){ return { t: "G", id: ++F.uid }; });
+      if(F.cur && !liftPieceOnRise(F.cur, F.fits)){ F.dead = true; F.cur = null; }
+      if(topout) F.dead = true;
+    };
+  }
   const makeBoard = function(){ const b = []; for(let r=0;r<TOT;r++) b.push(new Array(COLS).fill(0)); return b; };
+  /* 每块场地的方块序列来源：
+     · legacy（1v1 单例）：完全走原来的两条路（同序列 = seqNext("B")，否则 botBagRand()）；
+     · 混战实例：
+       - 「同序列」开启 → seqNext("M1"…"M8") 各自独立游标走同一条 seqBags → 每名玩家第 N 块都相同；
+       - 关闭 → 本实例自己的 7-bag 随机流（种子 = 本局种子 ^ 序号），与谁先抽块无关 → 同种子可复现。 */
+  F.seqKey = C.legacy ? "B" : ("M" + (((C.index | 0) + 1) >>> 0));
+  F.bagState = 0;
+  F.bagRand = function(){
+    if(!F.bagState) return Math.random();
+    let x = F.bagState;
+    x ^= x << 13; x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5; x >>>= 0;
+    F.bagState = x;
+    return x / 4294967296;
+  };
+  if(!C.legacy){
+    const seed0 = (typeof bagSeedActive === "function") ? (bagSeedActive() >>> 0) : 1;
+    F.bagState = ((seed0 ^ Math.imul(0x9E3779B9, (C.index | 0) + 1)) >>> 0) || 1;
+  }
   F.reset = function(){
     F.board = makeBoard(); F.bag = []; F.queue = []; F.queueEnd = [];
     F.cur = null; F.hold = null; F.canHold = true; F.pieces = 0; F.lines = 0; F.dead = false;
     F.combo = -1; F.b2b = false; F.b2bChain = 0;
-    F.clearing = null; F.clearAcc = 0; F.spawnWait = null; F.clutchPending = false;
+    F.clearing = null; F.clearAcc = 0; F.spawnWait = null; F.spawnHold = false; F.clutchPending = false;
+    F.gravAcc = 0; F.lockAcc = 0;
+    F.atk.length = 0; F.garbagePending = 0; F.plan = []; F.prePlan = [];
+    const s = F.stats;
+    s.pieces = 0; s.lines = 0; s.clear = [0, 0, 0, 0, 0]; s.atk = 0; s.taken = 0; s.maxH = 0; s.spin = 0;
     F.ensureQueue(); F.spawn();
   };
   F.ensureQueue = function(){
     /* 【挖掘挑战页 additive 钩子】BOT 实时试做：右场地重放题面解法，队列必须与左侧题面完全相同。
        其它页面 window.__digBotQueue 不存在 → 完全走原逻辑。 */
-    if(typeof window !== "undefined" && window.__digBotQueue){
+    if(C.legacy && typeof window !== "undefined" && window.__digBotQueue){
       const dq = window.__digBotQueue;
       while(F.queue.length < 6 && dq.idx < dq.list.length){
         F.queue.push(dq.list[dq.idx++]);
@@ -3540,50 +3998,69 @@ const BotField = (function(){
       return;
     }
     while(F.queue.length < 6){
+      /* 「同序列」：每名玩家一个独立游标，走同一条 seqBags → 大家的第 N 块完全一样。
+         1v1 用 "B"（保持原行为），混战每个实例用 M1…M8。 */
       if(labSameSeq){
-        const t = seqNext("B");
-        F.queue.push(t); F.queueEnd.push(seqCursor.B.pos === 7);
+        const key = F.seqKey;
+        const t = seqNext(key);
+        F.queue.push(t); F.queueEnd.push(seqCursor[key].pos === 7);
         continue;
       }
+      /* 独立序列：1v1 用共享的 botBagRand（原行为）；
+         混战实例用本场地自己的 bagRand（种子由本局种子 + 序号派生，可复现） */
       if(!F.bag.length){
         F.bag = TYPES.slice();
-        for(let i=F.bag.length-1;i>0;i--){ const j = Math.floor(Math.random()*(i+1)); const t = F.bag[i]; F.bag[i] = F.bag[j]; F.bag[j] = t; }
+        for(let i=F.bag.length-1;i>0;i--){
+          const j = Math.floor((C.legacy ? botBagRand() : F.bagRand()) * (i + 1));
+          const t = F.bag[i]; F.bag[i] = F.bag[j]; F.bag[j] = t;
+        }
       }
       const t = F.bag.pop();
       F.queue.push(t); F.queueEnd.push(F.bag.length === 0);
     }
   };
   F.fits = function(type, rot, x, y){
-    for(const p of occupied(type, rot, x, y)){
-      const c = p[0], r = p[1];
-      if(c < 0 || c >= COLS || r >= TOT) return false;
-      if(r >= 0 && F.board[r][c]) return false;
-    }
+    return boardFitsOn(F.board, type, rot, x, y);
+  };
+  /* fieldStepFall 需要的三个动作（和玩家侧同一套语义：重力下落不改 lastAction） */
+  F.canFall = function(){ return !!F.cur && F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1); };
+  F.dropOne = function(){
+    if(!F.cur) return false;
+    if(!F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1)) return false;
+    F.cur.y += 1;
     return true;
   };
-  F.spawn = function(type){
-    if(botGarbagePending > 0 && !type){
-      const g = botGarbagePending; botGarbagePending = 0;
-      botTakeGarbage(g);
+  F.lockNow = function(){ F.lock(); };
+  /* spawn(type, fromHold)：
+     · fromHold=true 表示「Hold 换牌重新生成块」→ 只生成块，**不抬垃圾**（和玩家侧同规则）；
+     · 抬垃圾只发生在正常出块入口，且此时 cur 一定为 null（先抬垃圾 → 再取块 → 再找生成位）；
+     · 如果 hard 之后还排了动作（见 vsBotPrePlan），开头的 cw/ccw 作为下一块的「预旋转」参与生成位判定，
+       这样极端情况下能生成在「旋转后」才放得下的位置。 */
+  F.spawn = function(type, fromHold){
+    /* 绝对回合制：不是 BOT 的回合 → 不出块（连开局那块也不出，且不消耗队列）；
+       等轮到 BOT 时 F.update 的 spawnHold 分支会自己调 F.spawn()。 */
+    if(C.legacy && !type && turnSpawnBlockedFor("B", F.pieces, pieces)){ F.spawnHold = true; return; }
+    F.spawnHold = false;   // 真正出块了：等待态清掉（正常路径由 F.update 在出块前清；这里兜底）
+    if(!fromHold && F.garbagePending > 0){
+      const g = F.garbagePending; F.garbagePending = 0;
+      F.takeGarbage(g);
       if(F.dead) return;
     }
     F.ensureQueue();
     let t = type;
     if(!t){ t = F.queue.shift(); F.queueEnd.shift(); F.ensureQueue(); }
-    let spot = null;
-    for(let up=0; up<=SPAWN_UP && !spot; up++){
-      const x = t === "O" ? 4 : 3, y = BUF - up;
-      if(F.fits(t, 0, x, y)) spot = { x:x, y:y };
-    }
-    /* Clutch：和玩家侧同规则 —— 这一手紧跟在一次消行之后，标准生成区（含向上 2 格）被堵时，
-       继续向上抬到最近的可生成高度；抬到矩阵顶端仍放不下才算真顶出。 */
-    if(!spot && F.clutchPending) spot = findSpawnClutch(t);
-    F.clutchPending = false;
+    const preRot = fieldTakePreRot(F);
+    let spot = findSpawnSpotOn(F.board, t, preRot);
+    /* 同玩家侧：clutchPending 表示「上一次锁定消了行」，不在出块时清；
+       本次 Hold 换出的块如果生成区仍被堵，也能 Clutch 抬升（下一次锁定再刷新）。 */
+    if(!spot && F.clutchPending) spot = findSpawnClutchOn(F.board, t, preRot);
     if(!spot){ F.dead = true; F.cur = null; return; } // 顶出：停手，等下一局
-    F.cur = { type:t, rot:0, x:spot.x, y:spot.y };
-    F.lastAction = "spawn"; F.lastKick = 0;
+    F.cur = { type:t, rot:spot.rot, x:spot.x, y:spot.y };
+    F.lastAction = "spawn"; F.lastKick = spot.kick || 0;
+    F.gravAcc = 0; F.lockAcc = 0;
     F.canHold = true;
-    try{ botTraceBegin(F.cur); }catch(e){}
+    fieldFlushPreToPlan(F);   // 预输入里剩下的非旋转动作，放回计划头部按普通动作执行
+    F.traceBegin(F.cur);
   };
   F.move = function(dx){
     if(!F.cur) return false;
@@ -3592,7 +4069,8 @@ const BotField = (function(){
   };
   F.rotate = function(dir){
     if(!F.cur) return false;
-    if(F.cur.type === "O") return true;
+    /* O 块旋转不改变姿态，但按准则同样算一次「成功旋转」（和玩家侧 tryRotate 一致） */
+    if(F.cur.type === "O"){ F.lastAction = "rotate"; F.lastKick = 0; return true; }
     const from = F.cur.rot, to = (from + dir + 4) % 4;
     const table = kickTable(F.cur.type)[String(from) + String(to)] || [[0,0]];
     for(const k of table){
@@ -3606,14 +4084,16 @@ const BotField = (function(){
   };
   F.drop = function(){
     if(!F.cur) return false;
-    if(F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1)){ F.cur.y += 1; return true; }
+    /* 和玩家侧 tryMove(dy>0) 一致：软降算一次「移动」→ lastAction 变 "fall"，
+       旋转之后再软降就不再是 T-Spin（之前 BOT 侧不清 rotate，会多判 T-Spin）。 */
+    if(F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1)){ F.cur.y += 1; F.lastAction = "fall"; return true; }
     return false;
   };
   F.holdPiece = function(){
     if(!F.cur || !F.canHold) return false;
     const prev = F.hold;
     F.hold = F.cur.type;
-    F.spawn(prev || undefined);
+    F.spawn(prev || undefined, true);   // Hold：只重新生成块，不抬垃圾
     F.canHold = false;
     return true;
   };
@@ -3664,33 +4144,33 @@ const BotField = (function(){
   F.lock = function(){
     if(!F.cur) return;
     let _bacts = [];
-    try{ const _btr = botTraceGet("B"); if(_btr && _btr.acts) _bacts = _btr.acts.slice(); }catch(e){}
-    try{ botTraceEnd(F.cur); }catch(e){}
-    try{ botCheckPreview(F.cur, "__botPreviewRefB"); }catch(e){}
+    if(C.legacy){
+      try{ const _btr = botTraceGet("B"); if(_btr && _btr.acts) _bacts = _btr.acts.slice(); }catch(e){}
+    }
+    F.traceEnd(F.cur);
+    F.checkPreview(F.cur);
     const cells = occupied(F.cur.type, F.cur.rot, F.cur.x, F.cur.y);
     /* BOT 侧逐块快照：和玩家侧 playLog 同口径，导出后可直接看 BOT 堆叠/换牌 */
-    try{
-      botPlayLog.push({ type:F.cur.type, board:botBoardLines(), next:F.queue.slice(0,5), hold:F.hold||null,
-        rot:F.cur.rot, x:F.cur.x, y:F.cur.y, lines:0,
-        holdUsed: _bacts.indexOf("hold") >= 0, acts: _bacts, at:Date.now() });
-      if(botPlayLog.length > 800) botPlayLog.shift();
-    }catch(e){}
+    if(C.legacy){
+      try{
+        botPlayLog.push({ type:F.cur.type, board:botBoardLines(), next:F.queue.slice(0,5), hold:F.hold||null,
+          rot:F.cur.rot, x:F.cur.x, y:F.cur.y, lines:0,
+          holdUsed: _bacts.indexOf("hold") >= 0, acts: _bacts, at:Date.now() });
+        if(botPlayLog.length > 800) botPlayLog.shift();
+      }catch(e){}
+    }
     const badLock = botCheckLock(F.board, cells);
     if(badLock.overlap || badLock.float || badLock.oob) botLogLock(F.board, F.cur, cells, badLock);
-    // T-Spin 判定：最后一次动作是旋转，且落点满足 3 角
+    // T-Spin 判定：最后一次动作是旋转，且落点满足 3 角（共享实现，和玩家侧同口径）
     let spin = null;
     if(F.cur.type === "T" && F.lastAction === "rotate"){
-      const cs = botTCorners(F.board, F.cur.rot, F.cur.x, F.cur.y);
+      const cs = tSpinCornersOn(F.board, F.cur.rot, F.cur.x, F.cur.y);
       if(cs.filled >= 3) spin = { spin: true, mini: !cs.frontBoth && F.lastKick !== 4 };
     }
-    const id = ++vsPieceUid;
-    for(const p of cells){
-      const c = p[0], r = p[1];
-      if(r >= 0 && r < TOT && c >= 0 && c < COLS) F.board[r][c] = { t: F.cur.type, id: id };
-    }
-    const full = [];
-    for(let r=0;r<TOT;r++){ let s = true; for(let c=0;c<COLS;c++) if(!F.board[r][c]){ s = false; break; } if(s) full.push(r); }
-    try{ if(botPlayLog.length) botPlayLog[botPlayLog.length-1].lines = full.length; }catch(e){}
+    const id = F.nextUid();
+    /* 写方块 + 扫满行：和玩家侧共用同一份实现 */
+    const full = writePieceCellsOn(F.board, F.cur.type, F.cur.rot, F.cur.x, F.cur.y, function(){ return { t: F.cur.type, id: id }; });
+    if(C.legacy){ try{ if(botPlayLog.length) botPlayLog[botPlayLog.length-1].lines = full.length; }catch(e){} }
     if(full.length){
       /* 和玩家侧一致：满行先标成「正在消除」，塌陷推迟到动画结束（F.update 里做）——
          否则右侧的满行会瞬间消失，看不到闪白和塌陷，也没有出块间隔。 */
@@ -3698,7 +4178,7 @@ const BotField = (function(){
       F.clearing = full;
       F.clearAcc = 0;
     }
-    F.clutchPending = full.length > 0;   // 和玩家侧 clutchPending 同口径：刚消过行 → 下一块可 Clutch
+    F.clutchPending = full.length > 0;   // 和玩家侧同口径：本次锁定消了行 → 下一次锁定前出块 / Hold 换牌都可 Clutch
     /* 机器人的攻击要和玩家侧同一套规则：全消 / B2B / Combo 都会影响附加伤害。
        以前这里写死 attackLines(n, spin, false, false)，所以右边连续消行（Combo）
        和 B2B 的附加攻击全丢了。 */
@@ -3712,30 +4192,39 @@ const BotField = (function(){
         for(let c=0;c<COLS;c++) if(F.board[r][c]){ perfectAfter = false; break; }
       }
     }
-    if(perfectAfter && typeof showBotAllClear === "function") showBotAllClear();
+    if(perfectAfter && F.clearInfo && typeof showBotAllClear === "function") showBotAllClear();
     const hardBot = full.length >= 4 || (spin && spin.spin && full.length > 0) || perfectAfter;
     const isB2Bbot = full.length > 0 && hardBot && !!F.b2b;
     const comboNow = full.length > 0 ? (F.combo + 1) : F.combo;
     const extraAtkBot = full.length > 0 ? sfxComboAttack(comboNow) : 0;
     // 对战：消行 -> 产生攻击（先抵消自己，再送给对手）；没消行 -> 吃下最下方一波
     if(versusMode()){
-      const st = vsStats.B;
+      const st = F.stats;
       st.pieces++;
       if(full.length > 0){
         st.lines += full.length; st.clear[full.length] = (st.clear[full.length] || 0) + 1;
         if(spin) st.spin++;
         const atk = attackLines(full.length, spin || { spin:false }, isB2Bbot, perfectAfter, extraAtkBot);
-        if(atk > 0){ st.atk += atk; resolveAttack(botAtk, playerAtk, atk); }
-        if(window.__atkClear){
+        if(atk > 0){
+          st.atk += atk;
+          /* 附带这次消行的音效参数：混战里别的玩家吃到这波攻击时，要能复现**完全相同**的消行音 */
+          F.onAttack(atk, { n: full.length, spin: spin, b2b: isB2Bbot, extra: extraAtkBot, perfect: perfectAfter, combo: comboNow });
+        }
+        if(C.legacy && window.__atkClear){
           try{ window.__atkClear("B", { n:full.length, spin:!!(spin && spin.spin), mini:!!(spin && spin.mini),
             b2b:isB2Bbot, pc:perfectAfter, combo:comboNow, chain:isB2Bbot ? F.b2bChain + 1 : 0,
             atk:atk, comboAtk:extraAtkBot }); }catch(e){}
         }
-        vsLogEvent("B", "消" + full.length + "行（" + F.cur.type + (spin ? (spin.mini ? "/Mini T-Spin" : "/T-Spin") : "") + (isB2Bbot ? "/B2B" : "") + (comboNow > 1 ? "/C" + comboNow : "") + (perfectAfter ? "/PC" : "") + "）攻" + atk + " 待受" + atkTotal(botAtk));
-      } else if(botAtk.length){
-        const g = botAtk.shift();
-        botGarbagePending += g; st.taken += g;
-        vsLogEvent("B", "无消行 吃垃圾 " + g + " 行（余 " + atkTotal(botAtk) + "）");
+        if(F.log) F.logEvent("消" + full.length + "行（" + F.cur.type + (spin ? (spin.mini ? "/Mini T-Spin" : "/T-Spin") : "") + (isB2Bbot ? "/B2B" : "") + (comboNow > 1 ? "/C" + comboNow : "") + (perfectAfter ? "/PC" : "") + "）攻" + atk + " 待受" + atkTotal(F.atk));
+        if(F.onClear){
+          try{ F.onClear({ n: full.length, spin: !!(spin && spin.spin), mini: !!(spin && spin.mini),
+            b2b: isB2Bbot, pc: perfectAfter, combo: comboNow, chain: isB2Bbot ? F.b2bChain + 1 : 0,
+            atk: atk, comboAtk: extraAtkBot }); }catch(e){}
+        }
+      } else if(F.atk.length){
+        const g = F.atk.shift();
+        F.garbagePending += g; st.taken += g;
+        if(F.log) F.logEvent("无消行 吃垃圾 " + g + " 行（余 " + atkTotal(F.atk) + "）");
       }
       st.maxH = Math.max(st.maxH, stackHeight(F.board));
     }
@@ -3747,16 +4236,20 @@ const BotField = (function(){
       else F.b2bChain = 0;
       F.b2b = hardBot;
     }
-    if(tune.sound){
+    if(F.sound && tune.sound){
       try{
         if(full.length){
           sfxClear(full.length, spin, isB2Bbot, extraAtkBot);
+          /* B2B 的「那一记镲声」和左侧同一条规则：左侧 applyScore 里有
+             `if(isB2B) sfxCymbal()`，这里以前只调了 sfxClear（只有音级上移、没有镲），
+             所以右侧连续四消听起来「没有 B2B 音效」。 */
+          if(isB2Bbot) sfxCymbal();
           if(perfectAfter) sfxPerfectClear();
           if(F.combo > 0) sfxCombo(F.combo);
         }else if(!(spin && spin.spin)) sfxLock();
       }catch(e){}
     }
-    try{
+    if(F.clearInfo) try{
       const sp = el("botClrSpin"), ls = el("botClrLines"), bb = el("botClrB2b"), cb = el("botClrCombo");
       /* 只有「真的消了行」才改写内容：没消行的落子完全不动它。
          否则 BOT 每 ~300ms 落一块就会把文字立刻抹掉，而左侧是保留 1 秒再淡出 —— 这就是看起来不一致的原因。 */
@@ -3777,6 +4270,8 @@ const BotField = (function(){
       }
     }catch(e){}
     F.pieces++;
+    /* 绝对回合制：BOT 这块落定 → 轮到玩家（只对 1v1 legacy 单例；混战实例不参与）。 */
+    if(C.legacy && versusMode() && versusPreset() === "alt") turnSide = "P";
     F.cur = null;
     /* 有消行 → 等动画结束再塌陷、再出块（见 F.update）；没消行 → 走普通出块间隔 */
     if(!F.clearing) F.spawnWait = 0;
@@ -3791,7 +4286,9 @@ const BotField = (function(){
     F.board = keep;
     F.clearing = null; F.clearAcc = 0;
   };
-  /* 每帧推进：消行动画 → 塌陷 → 出块间隔 → 真正出块（时长和玩家侧同一套） */
+  /* 每帧推进：消行动画 → 塌陷 → 出块间隔 → 真正出块（时长和玩家侧同一套）。
+     回合制 1v1：出块间隔走完但本侧领先 2 块 → 进 F.spawnHold，只等对手追平；
+     追平当帧立即出块（不重走出块间隔、也不是每 80ms 重试一次）。 */
   F.update = function(dt){
     if(F.dead) return;
     if(F.clearing){
@@ -3801,8 +4298,20 @@ const BotField = (function(){
     }
     if(F.spawnWait !== null){
       F.spawnWait += dt;
-      if(F.spawnWait >= Math.max(0, Number(tune.spawnWait) || 0)){ F.spawnWait = null; F.spawn(); }
+      if(F.spawnWait >= Math.max(0, Number(tune.spawnWait) || 0)){
+        F.spawnWait = null;
+        if(C.legacy && turnSpawnBlockedFor("B", F.pieces, pieces)) F.spawnHold = true;
+        else F.spawn();
+      }
+      return;
     }
+    if(F.spawnHold){
+      if(!turnSpawnBlockedFor("B", F.pieces, pieces)){ F.spawnHold = false; F.spawn(); }
+      return;
+    }
+    /* 混战场地：下落 + 锁定延迟和玩家场地走**同一份** fieldStepFall，
+       参数也来自同一套模式规则（speedMs() / lockDelayMs()）。1v1 不传 gravity，仍是 0G。 */
+    if(F.gravityOn && F.cur) fieldStepFall(F, dt, speedMs(), lockDelayMs());
   };
   F.toState = function(){
     const b = [];
@@ -3817,16 +4326,21 @@ const BotField = (function(){
       pieces: F.pieces, canHold: F.canHold,
       b2b: F.b2b, combo: F.combo,
       /* 与内置规划器对齐的补充信息：待受攻击（总量 + 每一波）、消行数、四消数 */
-      garbage: versusMode() ? atkTotal(botAtk) : 0,
+      garbage: versusMode() ? atkTotal(F.atk) : 0,
       garbageOpp: versusMode() ? atkTotal(playerAtk) : 0,
-      garbageWaves: versusMode() ? botAtk.slice() : [],
+      garbageWaves: versusMode() ? F.atk.slice() : [],
       garbageOppWaves: versusMode() ? playerAtk.slice() : [],
       lines: F.lines,
       /* 四消数：Worker 用 state.quads / state.quadsOpp 喂 vsStats[side].clear[4]，
          少了这两个字段，异步路径的「打完四消后进入 stack 整理 6 块」永远不会触发。
-         ⚠ BotField 自己没有 clear[] 数组（只有消行动画用的 F.clearing），四消数在 vsStats.B 里。 */
-      quads: (vsStats && vsStats.B && vsStats.B.clear && vsStats.B.clear[4]) | 0,
+         ⚠ 四消数不在 BotField 自己身上（它只有消行动画用的 F.clearing），在 F.stats.clear 里。 */
+      quads: (F.stats && F.stats.clear && F.stats.clear[4]) | 0,
       quadsOpp: (vsStats && vsStats.P && vsStats.P.clear && vsStats.P.clear[4]) | 0,
+      /* 显式声明「这份 state 是给右侧对手 BOT 的」：经典规划器用 state.__side 区分 A/B
+         （统计归侧 / 目标侧 / 实验室「预判四消」只对 A 生效）。左/实验室 playerState 传 "A"，
+         这里补 "B"，让约定不再靠 undefined 的隐含分支（模拟器 makeState 一直两侧都传）。
+         内置 DeepSeek-Quad / Hydrogen-TSpin 都不读这个字段。 */
+      __side: "B",
       /* Backfire 测试台：让规划器知道「这一手自己打出的攻击会变成下一块的垃圾」 */
       backfire: !!(typeof window !== "undefined" && (window.__backfire || window.__nuke)),
       /* 综合预设（portfolio）：每步比较通用/Backfire/VS 三套预设 */
@@ -3853,8 +4367,38 @@ const BotField = (function(){
       })()
     };
   };
+  /* 单实例的「计划」推进：hard 之后剩下的动作转入 prePlan（下一块预输入），
+     和全局 botShiftPlan 同一套语义，但读写的是这个字段自己的两个数组。 */
+  F.shiftPlan = function(){
+    if(!F.plan || !F.plan.length) return null;
+    const a = F.plan.shift();
+    if(a === "hard" && F.plan.length){
+      F.prePlan = F.plan.slice();
+      F.plan = [];
+    }
+    return a;
+  };
   return F;
-})();
+}
+/* 下一块预旋转方向：消耗 prePlan 头部连续的 cw/ccw（和旧 botPreTakeRot 同义，按字段取） */
+function fieldTakePreRot(F){
+  const q = F.prePlan || [];
+  let dir = 0;
+  while(q.length){
+    const a = q[0];
+    if(a === "cw" || a === "ccw"){ dir = (a === "cw") ? 1 : 3; q.shift(); continue; }
+    break;
+  }
+  return dir;
+}
+/* 预输入里剩下的非旋转动作无法在出块前生效 → 放回计划头部按普通动作执行 */
+function fieldFlushPreToPlan(F){
+  const q = F.prePlan || [];
+  if(q.length){ F.plan = q.concat(F.plan || []); q.length = 0; }
+}
+/* 1v1 使用的单例：atk / garbagePending / plan / prePlan 全部代理到引擎原来的全局变量，
+   所以玩家页 / 实验室页的既有行为（含自检、日志、导出）不受影响。 */
+const BotField = makeBotField({ legacy: true, side: "B" });
 
 /* 默认 AI：枚举旋转 / 横移位置，用「高度 + 空洞 + 起伏 - 消行」打分，再拆成动作序列。
    botSpawnProbe 是「落完这一手之后要出的那一块」，用来判断会不会把生成区堵死（等于直接输）。 */

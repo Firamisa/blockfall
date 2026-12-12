@@ -3,5 +3,10 @@
   "source": "方块狂潮.html",
   "engine": "../../shared/engine.js",
   "styles": ["style.css"],
-  "scripts": ["../../shared/deepseek-quad.js", "../../shared/hydrogen-tspin.js", "../../shared/bgm.js", "../../shared/coldclear/cc-wasm-data.js", "../../shared/coldclear/cc-adapter.js", "patch.js", "script-2.js"]
+  "scripts": ["../../shared/deepseek-quad.js", "../../shared/hydrogen-tspin.js", "../../shared/bgm.js", "../../shared/coldclear/cc-wasm-data.js", "../../shared/coldclear/cc-adapter.js", "patch.js", "melee.js", "script-2.js", "../../shared/menu.js"],
+  "workerSources": {
+    "quad": "../../shared/deepseek-quad.js",
+    "h2": "../../shared/hydrogen-tspin.js",
+    "zero": "../../shared/deepseek-zero.js"
+  }
 }

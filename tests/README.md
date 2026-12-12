@@ -26,6 +26,8 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 | battledig | 挖掘救援：可见 7 块、无时间预算、确定性 | ✓ | ✓ | ✓ |
 | stackbeam | 堆叠 beam 规划可执行 + 确定性 | ✓ | ✓ | ✓ |
 | holdiquad | hold-I 两步四消前瞻（截图局面） | ✓ | ✓ | ✓ |
+| online | 本地联机服务器：2 人加入、落块、攻击 500ms 生效延迟、**200ms 延迟下无伤害穿透** | ✓ | ✓ | ✓ |
+| botsfx | 右侧 B2B 镲声（音效调用序列）+ **多实例场地互不干扰** + 单步等待只冻 BOT 动作、不冻场地推进 | ✓ | ✓ | ✓ |
 | training | 确定性单人垃圾训练（无对手/CC，同 seed 可复现） | — | ✓ | ✓ |
 | syntax | 三页构建语法检查（`tools/build.mjs --check`） | ✓ | ✓ | ✓ |
 | solo | 旧规划器单人（`tools/sim/lab-sim.mjs`，well/dig/sequence） | 3×150 | 5×200 | 5×200 |
@@ -34,7 +36,7 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 | backfire | **历史/内部**：反噬预设（Nuke/挖掘兜底仍用其评分） | — | 2×100 | 2×100 |
 | portfolio | **历史/内部**：综合预设（已无 UI 入口） | — | 1×50 | 1×50 |
 | share | `--share` 构建 dist/ | — | — | ✓ |
-| browser | 真实 Chrome：实验室页 Worker 起来 + 对局推进 + 玩家页可加载 | — | — | ✓ |
+| browser | 真实 Chrome：实验室页 Worker 起来 + 对局推进 + 玩家页可加载 + **3~8 人混战（5 人）跑通（BOT 规划在 Worker 里）** + **主菜单两级导航/返回/中途退出** | — | — | ✓ |
 
 ## golden 规则
 
@@ -50,4 +52,12 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 - `normalize.mjs`：模拟器输出 → 稳定行为结构（剔计时、盘面哈希）
 - `golden/*.json`：快照（fast / standard 两档分开存）
 - `bot-exports.test.mjs`：BOT 导出文件冒烟
+- `bot-sfx-wait.test.mjs`：引擎 BOT 侧「音效 / 等待」对齐（右侧 B2B 镲声、单步暂停钩子）
 - `browser-smoke.mjs`：--full 的浏览器冒烟
+- `fixtures/menu-nav-probe.js`：主菜单导航探针（首屏单人/多人、返回、确认框、混战人数、中途退出）
+- `fixtures/attack-ui-probe.js`：攻击条逐行对齐 + 受击来源高亮（1v1 黄框 / 混战面板黄底）
+- `fixtures/das-tap-probe.js`：DAS「按下那格被挡住 → 局面一变就补 1 格」+ 普通 DAS/ARR 回归
+- `fixtures/hard-guard-probe.js`：防止误硬降（窗口内硬降无效 / 窗口后恢复 / 硬降锁定不算 / 开关与窗口=0）
+- `fixtures/lock-reset-probe.js`：锁定重置次数审计（左右/顺逆/180/tap/DAS/新最低行/用尽）
+- `fixtures/restart-guard-probe.js`：重开防误触（单击提示 / 双击 / 长按进度条 / R 连按两次 / 非对局直接开始）
+- `fixtures/melee-layout-probe.js`：混战布局（最多 2 行、HOLD/NEXT 同时显示或隐藏、不裁切）
