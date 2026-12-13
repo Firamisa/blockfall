@@ -95,6 +95,9 @@ button{font:inherit;color:inherit}
 }
 .overlay.hide{display:none}
 .overlay h2{margin:0;font-size:26px;letter-spacing:3px}
+.overlay.countdown{background:transparent;backdrop-filter:none;pointer-events:none;justify-content:center;padding-top:18px}
+.overlay.countdown h2{font-size:56px;line-height:1;letter-spacing:8px;color:var(--accent);text-shadow:0 2px 18px rgba(0,0,0,.85)}
+.overlay.countdown p{display:none}
 .overlay p{margin:0;color:var(--dim);font-size:13px;line-height:1.75;max-width:34ch}
 .overlay .kbd{color:var(--accent);font-weight:600}
 .mode-pick{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;margin:2px 0 2px}
@@ -405,7 +408,7 @@ body.melee .col.side{flex:0 0 auto}
   box-shadow:0 0 0 2px rgba(255,214,64,.85),0 0 18px rgba(255,214,64,.30);transition:background .12s,border-color .12s}
 .mpanel.src-hit .mp-name{color:#ffe27a}
 /* 1v1：BOT 打过来的攻击进了攻击条 → BOT 场地黄框闪 1s（引擎 flashAttackSource 加 .src-hit） */
-#botWrap.src-hit #botBoard{box-shadow:0 0 0 2px rgba(255,214,64,.9),0 0 22px rgba(255,214,64,.35)}
+#botWrap.src-hit .board-box{box-shadow:0 0 0 2px rgba(255,214,64,.9),0 0 22px rgba(255,214,64,.35)}
 #botWrap.src-hit .bot-tag{color:#ffe27a}
 /* 自己出局：场地（board + HOLD/NEXT）照样变灰，名次用 DOM 叠在中间、不被压暗 */
 body.melee.you-out #board,body.melee.you-out #cvHold,body.melee.you-out #cvNext{filter:grayscale(.85);opacity:.4}

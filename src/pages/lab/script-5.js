@@ -1959,10 +1959,16 @@
        以前用 (r-BUF)*ch、ch 按 ROWS 算，整体会往上偏半格、格子还被拉高 2.5%。 */
     var wr = wrap.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
     var bx = canvas.clientLeft || 0, by = canvas.clientTop || 0;
-    var cw = (canvas.clientWidth || cr.width) / COLS;
-    var ch = (canvas.clientHeight || cr.height) / VIS_ROWS;
+    /* 场地画布现在向上多画了「场地上方」的透明缓冲行（单块绘制区）：
+       可视化层要按「场地那 20.5 行」对齐，不能直接用整张画布的高度（否则整体上移 + 拉伸）。 */
+    var sideKey = (id === "vizA") ? "player" : "bot";
+    var upCss = (typeof FIELD_UP_DEV === "object" && FIELD_UP_DEV) ? ((FIELD_UP_DEV[sideKey] | 0) / (dpr || 1)) : 0;
+    var fieldW = (canvas.clientWidth || cr.width);
+    var fieldH = Math.max(1, (canvas.clientHeight || cr.height) - upCss);
+    var cw = fieldW / COLS;
+    var ch = fieldH / VIS_ROWS;
     if(!(cw > 0) || !(ch > 0)) return;
-    var ox = cr.left - wr.left + bx, oy = cr.top - wr.top + by;
+    var ox = cr.left - wr.left + bx, oy = cr.top - wr.top + by + upCss;
     v.style.inset = "0";
     var colors = { well: "rgba(80,150,255,.26)", dig: "rgba(255,120,80,.26)", stack: "rgba(200,200,200,.16)" };
     var names = { well: "建井", dig: "挖掘", stack: "进攻/整理" };
@@ -1973,7 +1979,7 @@
       band.style.width = cw + "px";
       band.style.top = oy + "px";
       band.style.bottom = "auto";
-      band.style.height = (ch * VIS_ROWS) + "px";
+      band.style.height = fieldH + "px";
       band.style.background = colors[goal] || colors.stack;
     } else {
       band.style.display = "none";
@@ -2006,13 +2012,14 @@
         }
       } else {
         var boardW = canvas.width || Math.round(cw * COLS * (dpr || 1));
-        var boardH = canvas.height || Math.round(ch * VIS_ROWS * (dpr || 1));
+        /* 只覆盖场地那 20.5 行（画布上方是透明缓冲行，不参与落点预览） */
+        var boardH = Math.max(1, Math.round(fieldH * (dpr || 1)));
         if(pre.width !== boardW || pre.height !== boardH){ pre.width = boardW; pre.height = boardH; }
         pre.style.display = "block";
         pre.style.left = ox + "px";
         pre.style.top = oy + "px";
         pre.style.width = cr.width + "px";
-        pre.style.height = cr.height + "px";
+        pre.style.height = fieldH + "px";
         var pctx = pre.getContext("2d");
         pctx.setTransform(1, 0, 0, 1, 0, 0);       // 直接按设备像素画 = 与主场地同一网格
         pctx.clearRect(0, 0, pre.width, pre.height);

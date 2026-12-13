@@ -1,6 +1,11 @@
-﻿/* ============================================================================
+/* ============================================================================
    简易联机服务器（本地测试用，零依赖）
    ----------------------------------------------------------------------------
+   · 游戏内联机测试（2026-12-12）：本文件现在同时提供静态页面，可直接
+     GET /game 打开**开发版玩家页**（方块狂潮.html）—— 页面里的「多人模式 →
+     在线混战（测试）」就连这个服务器。也可以照旧用 file:// 打开游戏页：
+     所有响应都带 `Access-Control-Allow-Origin: *`，并处理 OPTIONS 预检。
+   · 页面里的在线客户端见 src/pages/player/online.js。
    设计要点（为什么不会有「伤害穿透」）：
    · **服务器权威**：所有玩家的场地都在服务器上、用同一份规则源码跑
      （tools/server/field-rules-node.mjs 直接从 engine.js 抽函数），客户端只发动作、
@@ -14,7 +19,9 @@
    · 每 tick 服务器按固定顺序结算：应用输入 → 到点攻击 → 场地 update（含下落/锁定/消行）。
    · 可选 `--reorder=120`：先缓存 120ms 再按生成时间排序（用延迟换更宽的网络抖动容忍）。
    端点：
-     GET  /                    联机页（tools/server/online.html）
+     GET  /                    旧联机小样（tools/server/online.html）
+     GET  /game                **开发版玩家页**（方块狂潮.html，游戏内「在线混战（测试）」用）
+     GET  /src/*               页面用的静态资源（只开放 src/）
      POST /join   {name,bot}   → {id, token}
      POST /input  {id,token,acts,genTime}
      GET  /state?id=&token=&since=
@@ -27,9 +34,46 @@
    ========================================================================== */
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { loadFieldRules } from "./field-rules-node.mjs";
+
+const ROOT_DIR = path.resolve(import.meta.dirname, "..", "..");
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".txt": "text/plain; charset=utf-8",
+};
+/* 游戏页可能从 file:// 打开（Origin: null），所以联机接口必须允许任意来源；
+   在线客户端只发自定义 JSON 请求，POST 会先发 OPTIONS 预检。 */
+function setCors(res){
+  res.setHeader("access-control-allow-origin", "*");
+  res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+  res.setHeader("access-control-allow-headers", "content-type");
+  res.setHeader("access-control-max-age", "600");
+}
+function serveFile(res, full, type){
+  fs.readFile(full, (err, buf) => {
+    if(err){
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("not found");
+      return;
+    }
+    res.writeHead(200, { "content-type": type || "application/octet-stream", "cache-control": "no-store" });
+    res.end(buf);
+  });
+}
 
 const TICK_MS = 16;
 const INPUT_DELAY_TICKS = 6;          // 兼容旧客户端的提示值（现在用生成时间 + 重排窗口）
@@ -43,6 +87,7 @@ function xorshift(seed){ let s = (seed >>> 0) || 1; return function(){ s ^= s <<
 export function startServer(opts = {}){
   const R = loadFieldRules();
   const port = opts.port != null ? opts.port : 8787;
+  const host = opts.host || "127.0.0.1";
   const rng = xorshift(opts.seed || 20261211);
   const testMode = !!(opts.test || process.env.ONLINE_TEST === "1");
   const reorderMs = opts.reorder != null ? opts.reorder : DEFAULT_REORDER_MS;
@@ -181,7 +226,7 @@ export function startServer(opts = {}){
     const field = R.createField({ index: players.size, name: name });
     const p = {
       id: id, token: token, name: name || ("玩家" + (players.size + 1)), bot: !!bot,
-      field: field, alive: true, pending: [], claims: [], currentGenTime: 0, prevGarbage: 0,
+      field: field, alive: true, place: 0, pending: [], claims: [], currentGenTime: 0, prevGarbage: 0,
       stats: { sent: 0, received: 0, canceled: 0, eaten: 0, lateInputs: 0, inputs: 0, clears: 0 },
       lastSeen: nowMs(),
     };
@@ -224,6 +269,8 @@ export function startServer(opts = {}){
       if(p.field.dead){
         p.alive = false;
         p.field.dead = true;
+        /* 名次 = 出局后还活着的人数 + 1（和单机混战同口径），客户端用它显示「第 N 名」 */
+        if(!p.place) p.place = [...players.values()].filter((q) => q.alive).length + 1;
       }
     }
     /* 只剩一个活人 → 本局结束后 3 秒重开 */
@@ -233,7 +280,7 @@ export function startServer(opts = {}){
   let roundEndAt = 0;
   function resetRound(){
     for(const p of players.values()){
-      p.alive = true; p.pending.length = 0; p.claims.length = 0; p.currentGenTime = 0; p.prevGarbage = 0;
+      p.alive = true; p.place = 0; p.pending.length = 0; p.claims.length = 0; p.currentGenTime = 0; p.prevGarbage = 0;
       p.stats = { sent: 0, received: 0, canceled: 0, eaten: 0, lateInputs: 0, inputs: 0, clears: 0 };
       p.field.reset();
       p.field.onAttack = (atk) => { const left = cancelWaves(p, atk); if(left > 0){ const g = p.currentGenTime || serverMs; const c = { owner: p, genTime: g, left: left, sent: [] }; p.claims.push(c); routeAttack(p, left, g, c); } };
@@ -259,7 +306,7 @@ export function startServer(opts = {}){
       }
     }
     return {
-      id: p.id, name: p.name, bot: p.bot, alive: p.alive,
+      id: p.id, name: p.name, bot: p.bot, alive: p.alive, place: p.place || 0,
       board: boardRows(F), cur: cells, curType: F.cur ? F.cur.type : null,
       hold: F.hold, next: F.queue.slice(0, 5), atk: F.atk.slice(),
       pending: p.pending.map((w) => ({ rows: w.rows, left: Math.max(0, w.activeAt - serverMs) })),
@@ -294,11 +341,40 @@ export function startServer(opts = {}){
   }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    setCors(res);
     try{
+      if(req.method === "OPTIONS"){
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if(req.method === "GET" && url.pathname === "/favicon.ico"){
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       if(req.method === "GET" && (url.pathname === "/" || url.pathname === "/online.html")){
         const html = fs.readFileSync(path.join(import.meta.dirname, "online.html"), "utf8");
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(html);
+        return;
+      }
+      /* 游戏内联机测试：直接打开开发版玩家页（页面里的相对路径 src/... 由下面的静态路由提供） */
+      if(req.method === "GET" && (url.pathname === "/game" || url.pathname === "/game/" || url.pathname === "/game.html")){
+        serveFile(res, path.join(ROOT_DIR, "方块狂潮.html"), MIME[".html"]);
+        return;
+      }
+      if(req.method === "GET" && url.pathname.startsWith("/src/")){
+        let rel = "";
+        try{ rel = decodeURIComponent(url.pathname).replace(/^\/+/, ""); }catch(e){ rel = ""; }
+        const full = path.resolve(ROOT_DIR, rel);
+        const srcRoot = path.join(ROOT_DIR, "src") + path.sep;
+        if(!full.startsWith(srcRoot)){
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+          res.end("forbidden");
+          return;
+        }
+        serveFile(res, full, MIME[path.extname(full).toLowerCase()]);
         return;
       }
       if(req.method === "GET" && url.pathname === "/time"){
@@ -398,7 +474,7 @@ export function startServer(opts = {}){
     }, TICK_MS);
     timer.unref && timer.unref();
     return new Promise((resolve) => {
-      server.listen(port, "127.0.0.1", () => resolve(server.address().port));
+      server.listen(port, host, () => resolve(server.address().port));
     });
   }
   function close(){
@@ -411,9 +487,31 @@ export function startServer(opts = {}){
 if(process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)){
   const idx = process.argv.findIndex((a) => a.startsWith("--port="));
   const port = idx >= 0 ? parseInt(process.argv[idx].split("=")[1], 10) : 8787;
-  const srv = startServer({ port: port, test: process.env.ONLINE_TEST === "1" });
+  const hidx = process.argv.findIndex((a) => a.startsWith("--host="));
+  const host = hidx >= 0 ? process.argv[hidx].split("=")[1] : "127.0.0.1";
+  const open = process.argv.includes("--open");
+  const srv = startServer({ port: port, host: host, test: process.env.ONLINE_TEST === "1" });
   srv.start().then((p) => {
-    console.log("[online] 本地联机服务器: http://127.0.0.1:" + p + "/  （Ctrl+C 结束）");
-    console.log("[online] 打开多个浏览器标签页，各填一个名字即可多人同场；测试模式加 ONLINE_TEST=1");
+    const gameUrl = "http://127.0.0.1:" + p + "/game";
+    console.log("[online] 本地联机服务器: http://127.0.0.1:" + p + "/  （host=" + host + " · Ctrl+C 结束）");
+    console.log("[online] 游戏内测试: " + gameUrl + "  →  多人模式 → 在线混战（测试）");
+    console.log("[online] 多开窗口/标签页，各填一个名字即可真人同场；旧小样页仍在 /online.html");
+    if(host === "0.0.0.0"){
+      try{
+        const nets = os.networkInterfaces();
+        for(const name in nets){
+          for(const a of nets[name] || []){
+            if(a && a.family === "IPv4" && !a.internal) console.log("[online] 局域网地址: http://" + a.address + ":" + p + "/game（朋友用这个）");
+          }
+        }
+      }catch(e){}
+    }
+    if(open){
+      try{
+        const cmd = process.platform === "win32" ? "cmd" : (process.platform === "darwin" ? "open" : "xdg-open");
+        const args = process.platform === "win32" ? ["/c", "start", "", gameUrl] : [gameUrl];
+        import("node:child_process").then(({ spawn }) => { spawn(cmd, args, { stdio: "ignore", detached: true }).unref(); });
+      }catch(e){}
+    }
   });
 }

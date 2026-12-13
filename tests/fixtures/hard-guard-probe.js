@@ -18,39 +18,39 @@
   pickMode("versus");
 
   /* ① 自动锁定 → 新块出场（spawn 20 < 窗口 200）→ 窗口内硬降无效（且场上确实有块） */
-  fresh(20, true, 200); await w(50);
-  autoLock(); await w(60);
+  fresh(20, true, 200); await w(120);
+  autoLock(); await w(120);
   var p = pieces; var hasCur = !!cur; hardDrop();
   o.inWindow = { pieces: pieces, dropped: pieces !== p, cur: hasCur };
 
   /* ② 窗口过后（>200ms）同一块再按 → 正常硬降 */
-  await w(220);
+  await w(450);
   var p2 = pieces; hardDrop();
   o.afterWindow = { pieces: pieces, dropped: pieces === p2 + 1 };
 
   /* ③ 关掉开关：窗口内也照常硬降 */
   fresh(20, false, 200); await w(50);
-  autoLock(); await w(60);
+  autoLock(); await w(120);
   var p3 = pieces; hardDrop();
   o.guardOff = { pieces: pieces, dropped: pieces === p3 + 1 };
 
   /* ④ 连续两次硬降：硬降锁定不写 lastAutoLockAt，第二次不该被挡
         （窗口设得很大 300ms，第二次在 120ms 内按下 → 若被"硬降锁定"误武装就会挡住） */
-  fresh(10, true, 300); await w(50);
+  fresh(10, true, 300); await w(120);
   var p4 = pieces; hardDrop();
   await w(120);
   var spawned = !!cur; hardDrop();
   o.doubleHardDrop = { pieces: pieces, both: pieces === p4 + 2, spawned: spawned };
 
   /* ⑤ spawnWait(150) > 窗口(50)：下一块出场时窗口早已结束，硬降正常 */
-  fresh(150, true, 50); await w(50);
-  autoLock(); await w(180);
+  fresh(150, true, 50); await w(120);
+  autoLock(); await w(450);
   var p5 = pieces; hardDrop();
   o.longSpawn = { pieces: pieces, dropped: pieces === p5 + 1 };
 
   /* ⑥ 窗口设为 0 = 关闭 */
   fresh(20, true, 0); await w(50);
-  autoLock(); await w(60);
+  autoLock(); await w(120);
   var p6 = pieces; hardDrop();
   o.zeroWindow = { pieces: pieces, dropped: pieces === p6 + 1 };
 

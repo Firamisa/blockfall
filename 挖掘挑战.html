@@ -274,11 +274,11 @@
           <div class="switch" id="swGhost" role="switch" tabindex="0"></div>
         </div>
         <div class="field">
-          <label>超屏视野<i>场地顶部额外显示 2 行缓冲视野（默认开启）：默认直接画到场地上方外侧，不改变场地尺寸</i></label>
+          <label>超屏视野<i>场地顶部额外显示缓冲视野（默认开启）：场地本身仍是 20.5 行，地形 / 当前块 / 阴影块 / 抬升预览 / 阻挡提示画在场地画布向上溢出的透明区域，可以一直显示到屏幕最上方（盖在顶栏上方）</i></label>
           <input type="checkbox" id="inOverflow" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
         </div>
         <div class="field">
-          <label>预留超屏空间<i>关闭（默认）：场地保持原尺寸，方块直接画到场地上方外侧；开启：缩小场地并预留顶部空间（22.5 行布局）。仅在「超屏视野」开启时生效</i></label>
+          <label>预留超屏空间<i>关闭（默认）：场地保持原尺寸，缓冲行画在场地画布上方的透明区域；开启：缩小场地并把缓冲行算进布局（22 行单画布）。仅在「超屏视野」开启时生效</i></label>
           <input type="checkbox" id="inOverflowReserve" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
         </div>
         <div class="field">

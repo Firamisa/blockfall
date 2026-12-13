@@ -455,7 +455,7 @@ A/B（同一局面，`case-iwell-2.json`）：
 3. `BOT_QUAD_FILL_W`（C，井带 4 行填充率² 奖励）先取消 → 0，随后按要求改回 **10**（原 20）；
    权重为 0 时那一段会整段跳过（不白扫 36 格）。
 
-`bandPen` 最终口径（[bot-planner.js:1198](../../src/shared/bot-planner.js)）：
+`bandPen` 最终口径（`bot-planner.js:1198`，该文件已拆分进 `src/shared/bot/`）：
 
 - 只在建井期（`botProtectWell`）且这一手不新造洞（`newHoleN === 0`）时计算；
 - 逐对 `d = |h[c] − h[c−1]|`（只扫相邻**墙列**）；`BOT_WELL_BAND = 2`（≤2 行不罚），
@@ -628,7 +628,7 @@ Worker 的 `wx` 回传 `why / flexHits / flexHits2 / newWell`，`botHoldWhy` 每
 两局前 50 块完全一致，**第 51 块开始分叉**——同一局面（T / hold Z / next ISLOJ / canHold=false / 同一场地）
 第一局给 `["hard"]`、第二局给 7 步转置。
 
-**根因**：`botSequencePlan` 是 anytime 搜索（[bot-planner.js:2489](../src/shared/bot-planner.js)）：
+**根因**：`botSequencePlan` 是 anytime 搜索（`bot-planner.js:2489`，该文件已拆分进 `src/shared/bot/`）：
 深度 3 必算完（保底），深度 4/5 只有落在 `BOT_THINK_MS(30ms)` 剩余预算内才采用。
 **冷页面/新 Worker（第一局）JIT 慢 → 只跑深度 3；重开时 Worker 热 → 深度 4/5 跑得完**，于是同种子不同计划；
 正常抖动也会在某个「深一层更优」的块上分叉。离线复现（`_debug/probe/case-diverge50.json`）：
@@ -820,7 +820,7 @@ Worker 的 `wx` 回传 `why / flexHits / flexHits2 / newWell`，`botHoldWhy` 每
 
 ### 1. T-Spin 执行（已修，有数据）
 
-根因（`docs/ts-audit-report.md`）：`BOT_TS_INPLACE_ONLY=1` 把踢墙型全部跳过 → 28 条真实 TSD/TST 命中 **0/28**；
+根因（`docs/交接/已过时/ts-audit-report.md`）：`BOT_TS_INPLACE_ONLY=1` 把踢墙型全部跳过 → 28 条真实 TSD/TST 命中 **0/28**；
 评估层 `botTSpinPotential` 却照样奖励踢墙型 TSD 形状 → 「为了 T-Spin 摆造型，却永远兑现不了」。
 
 修复（`src/shared/bot-planner.js`）：
@@ -882,7 +882,7 @@ Worker 的 `wx` 回传 `why / flexHits / flexHits2 / newWell`，`botHoldWhy` 每
 
 ### 3. 挖掘 / 目标状态机（大幅改善，剩余 2 个边缘用例）
 
-根因见 `docs/dig-audit-report.md`。本轮修复（`bot-planner.js`）：
+根因见 `docs/交接/已过时/dig-audit-report.md`。本轮修复（`bot-planner.js`）：
 - **dig 生命周期**：进入时记录 `botGoalDigAt/DigHoles/DigCoverSum/DigWell`；新增 `BOT_DIG_STALE=6`
   （连续 6 块 holes/coverSum 都没降 → 认定挖不动，退出冷却）；dig 退出不再用「高度<=8」这种矮就退出的条件，
   也不再每两块把 `noDig` 往前推（旧逻辑会把 off-well dig 永久锁死）；预判 dig 用**锁定的目标井列**判定退出，防井列重挑抖动；
@@ -2113,7 +2113,7 @@ j-2 洞龄奖励 / m-1 洞质量奖励 / m-2 洞龄优先 / m-3 无攻击洞处�
   - **对 CC(minNodes=2000) 250 上限 16 种子实测**：base 平均存活 97.9（seeds1-8 131.8 / seeds9-16 64.1，全部 0 胜）；`HOLD_BONUS_IN_BEAM=1` 96.6（seeds9-16 +32%，但强种子 3/4/7 退化、自对弈 1胜3负，仅 seed6 出现首次击杀 CC）；`DIG_RESCUE_V2=1` seeds1-8 存活 1.07× 但攻击 0.92×；`BEAM_FRESH` 0.46×、`EFF_H_GARBAGE` 0.94×、吃垃圾风险+紧急占井（含 maxH/有效高度门控）均「弱种子改善、强种子退化、平均持平或下降」。
   - **采纳结论：本轮不修改生产默认值**（DEPTH=3、全部开关默认关），按准入标准（存活≥1.10× 且攻击不降、≥10/16 种子不变差、p50≤180ms）全部不达标；分析/工具/开关/文档作为下一轮基础。
   - **回归**：`node tools/gen-bots.mjs` 已重新生成 `bots/AI-A-简单BOT.js`；`node tests/run.mjs` fast 全绿、`--standard` 全绿；golden 未变（默认行为不变）；未重新构建三页（避免覆盖用户 WIP 的 `AI对打实验室.html`，下次改默认值后统一 build）。
-  - 文档：`docs/bot-architecture-20261204.md`（本轮实验与判定）、`docs/HANDOFF-20261204-bot-round2.md`（交接：下一步 E8 性能重构→depth4/评估重校准、DIG 预算档位、判定口径修正）。
+  - 文档：`docs/bot-architecture-20261204.md`（本轮实验与判定）、`docs/交接/HANDOFF-20261204-bot-round2.md`（交接：下一步 E8 性能重构→depth4/评估重校准、DIG 预算档位、判定口径修正）。
 - 2026-12-04 16:36~17:10 · **对战 BOT 评测口径改为「垃圾训练」+ 新口径重排（不改生产默认值）**
   - 用户反馈：不要直接用对 CC 的胜负/存活当主指标（用户自己也只和 CC 打平手，CC 的 T-Spin 更激进）；改用确定性垃圾测试或降低难度来测优化水平。
   - 新增主口径工具：`_debug/bot-opt/bench-training.mjs`（`runTraining` 确定性垃圾波次，env none/low/mid/std/heavy；指标=存活/atkOut·100⁻¹/四消·100⁻¹/atk·line⁻¹/avgHoles/p90 高度/taken·rises/p50）+ `summarize-train.mjs`；辅助口径：`bench-cc.mjs` 新增 `--minNodes=`（降低 CC 难度）。协议文档：`docs/bot-eval-protocol-20261204.md`。
@@ -2475,3 +2475,135 @@ CC 落点排第 1：50.0%；前 3：59.2%；前 5：68.4%；前 10：78.1%；>10
   `bots/DeepSeek-Zero.js`（1KB 适配器）、`tests/config.mjs`（fast 加 zero 套件）、README bots 列表。
 - 回归：`node tests/run.mjs` fast **11 套件全绿**（新增 zero 套件）；`tools/build.mjs --share` 四页 0 错；
   `tools/gen-bots.mjs --check` 通过。未提交。
+
+## 2026-12-13 · 场地与场地上方合并成「单块绘制区」（照攻击条的做法）
+
+### A) 改了什么
+
+- 以前「场地」和「场地上方」是两块画布：主场地 `#board` / `#botBoard` 只画 20.5 行可见区，
+  缓冲行方块画在透明 `#overflowOut` 上，垃圾抬升预览的超屏段 / 生成位 ❌ 的超屏段又画在
+  `#gpTopOverlay` 上。两块画布各自按自己的矩形裁切，接缝处会出现半格错位 / 断线，
+  而且要维护两套坐标，移植到别的渲染后端（如千星 Lua 版）很别扭。
+- 现在照**攻击条**的做法：只有一块场地画布，但它向上溢出到屏幕最上方；
+  **场地仍然只有 20.5 行**，上方溢出的部分是透明的。
+  - 新增 `#boardBox` / `#botBox`（只占 20.5 行场地，负责 wrap 布局 + **场地外观** + 「场地区域」几何）；
+    `#board` / `#botBoard` 绝对定位在盒子里、`bottom:0` 贴场地底边，位图高 = `cellDev × 场地行数 + FIELD_UP_DEV`；
+  - 场地底色 / 1px 边框 / 外阴影从画布搬到盒子上（JS 复制原计算样式），画布本身透明：
+    所以「实心板」永远只有 20.5 行，不会变成一块更高的黑色板子；
+  - `FIELD_UP_DEV` = 场地顶到**屏幕最上方**的距离（最多 20 行），不要求整行，按设备像素取；
+    画布向上溢出的区域只画地形 / 当前块 / 阴影块 / 垃圾抬升预览 / 生成位 ❌，
+    一直画到屏幕顶边，并且**盖在顶栏上面**；
+  - 画布 `pointer-events:none`：内容可以盖住顶栏按钮，但点击会穿透到顶栏
+    （实测 `elementFromPoint` 在场地正上方的顶栏处命中的是 `.topbar` / 按钮，不是画布）；
+  - 场地顶那 20.5 行仍然是深色底 + 网格 + 顶部高亮；上方透明区不再画底色 / 网格 / 高亮，
+    只保留内容（这就是「其他内容超出场地范围」）；
+  - 地形 / 当前块 / 阴影块 / 垃圾抬升预览 / 生成位 ❌ 全部画在这同一块画布上（`FieldView.metrics`
+    多了 `upRows` / `y0` 偏移，`rowY(r)` 统一为「场地顶 + (r - FIELD_TOP_ROW) × cell」）。
+- 可见场地的 **cell / 尺寸 / 位置逐项不变**（`#overflowautotest` 用 `#boardBox` 量 `LAYOUT_SAME`）；
+  `#overflowautotest` / `#pixelautotest` / `#garbageautotest` / `#blockwarnautotest` 四个哈希自检
+  全部按单块画布重写。
+- 「预留超屏空间」保留：22 行单画布（不向上溢出）；「超屏视野」开关照旧（关闭时画布 = 只有场地）。
+- 场地红色外发光（方块阻挡预警）改画在 `#boardBox` / `#botBox` 上（画布透明，画在画布上会看不到）。
+- 删除了 `#overflowOut` / `#overflowBoard` / `#gpTopOverlay` 三套 overlay 画布及其几何 / 绘制 / 自检辅助
+  （旧存档里残留的元素会在 `layoutOverflow()` 里清掉）。
+
+### B) 验证
+
+- 四个哈希自检在 1280×900 全 PASS：
+  - `#overflowautotest=1`：`SURF_UP_ON=144 SURF_H_ON=718 FIELD_H=574 SURF_TOP=0.00 EMPTY_ABOVE_PX=0
+    CUR_ABOVE_L=392 ON_ABOVE_L=2584 LAYOUT_SAME=1 TOGGLE=1 SAVED=1 PERSIST=1
+    ATK_NORMAL_ALIGN=1 OV_MASK_ALIGN=1 RESERVE_ROWS=22 RESERVE_UP_ZERO=1 RESERVE_TINT=1 RESULT=PASS`；
+  - `#pixelautotest=1`：`BOARD_DEV=280x718 FIELD_DEV=574 SURF_UP=144 SURF_TOP_DEV=0.00
+    SURF_BOTTOM_GAP_DEV=0.00 SURF_LEFT_GAP_DEV=0.00 ABOVE_COL_X=... SEAM_PX=2 GP_LINE_PX=...
+    X_CELLS=4/4 RESULT=PASS`；
+  - `#garbageautotest=1` 25 项、`#blockwarnautotest=1` 39 项全 PASS。
+- 1920×1080：`upDev=90`（画布顶 = 屏幕 y=0，实心场地 90..951）；1280×900：`upDev=144`（场地 144..718）；
+  800×600 紧凑布局：`upDev=159`（场地 159..405，上方透明区里的方块也会盖到 HOLD/NEXT 与顶栏上）。
+  三种尺寸下实心场地都只有 20.5 行，cell / 尺寸 / 位置都不变。
+- `node tests/run.mjs` fast **18 套件全绿**；`tools/build.mjs --share` 四页 0 错（dist 已重建）。
+- 浏览器冒烟 `node tests/run.mjs --full --only=browser`：只有一个**既有**失败
+  （「混战没有按菜单里选的人数开局」——上一局放弃时 `countdownActive` 还没结束，混战的
+  `runCountdown` 直接 return；用改动前的 `dist/方块狂潮-单文件.html` 跑同一探针复现完全相同的失败，
+  与本改动无关）。
+
+## 2026-12-13 · 混战开局改为复用引擎的倒计时 / 首块流程（修 BOT 抢跑、开局残局、首块被吞）
+
+### A) 根因
+
+- 混战之前是「菜单先跑 3-2-1 → `Melee.enter` 里再 `origStart()` 重置 + 出第一块」：
+  - 倒计时期间画面还是**上一局的残局 / 残块**（`mode` 都还没切到 versus），倒计时结束才突然清场；
+  - 上一局的倒计时如果还没结束（放弃本局时 `countdownActive` 仍为 true），
+    `runCountdown` 会直接 return → 混战**开不起来**（浏览器冒烟第 12 项的那个失败）；
+  - `enter` 里先出第一块再 `createBots()`，BOT 第一块不受 PPS 节流，开局就抢跑
+    （TODO 里记的「首块抢跑：6s 8 块 ≈1.3 PPS」）；
+  - 首块和残局切换发生在同一瞬间，玩家看到自己的块凭空消失/换块，像「吞块」。
+- 结论：混战把「开局」重写了一遍，没有复用引擎已经调好的 `start(true) + runCountdown +
+  首块预输入结算`。
+
+### B) 改法（复用引擎，不再自己拼）
+
+- 引擎抽出 `spawnFirstAfterCountdown()`：`startWithCountdown` 和混战共用的「倒计时结束出第一块」
+  （先结算倒计时期间的按住 DAS / 预旋转 / 预暂存，再 `spawn()`，最后兜底 `if(!cur) spawn()` 防首块被吞）。
+- `makeBotField.reset(empty)` 新增可选参数：`empty=true` 只重置空场 + 填队列，不出第一块
+  （混战倒计时期间用；不会消耗队列里的块）。
+- `Melee.enter(n, {countdown:true})`（`Melee.start`）顺序改为：
+  1. 建面板 / BOT 实例（空场）→ 2. `origStart(true)`：引擎 `start(true)` 清掉任何旧倒计时、
+     reset 成**空场地 + HOLD/NEXT**、`running=true`（倒计时期间输入照常计入蓄力）→
+     3. `runCountdown(beginOffline, "混战", {keepRunning:true})` → 4. 倒计时结束
+     `spawnFirstAfterCountdown()`（玩家）+ `paceBotStart()`（BOT 同时出第一块）。
+- `paceBotStart()`：每个 BOT 的第一次输入至少等 `1000 / PPS`（PPS=1.2 → 0.83s），
+  修首块抢跑；之后仍按平均 PPS 收敛。
+- `begun` 闸门：倒计时期间 `stepBots` 直接 return（BOT 不动作、不出块、不吃垃圾）。
+- `Melee.start` / 菜单 `startMelee` / 旧「混战」按钮 / 重开全部走同一条
+  `start(true)+runCountdown` 路径；`Melee.enter(n)`（自测直调 / 在线）仍即时开局，
+  但也会 `paceBotStart()`（在线由快照驱动，不额外出块）。
+- 顺带修：`tests/fixtures/attack-ui-probe.js` 的攻击条行高从 `board.height/行数` 改成
+  `board.width/10`（场地画布现在向上多画了透明缓冲行，位图高 ≠ 场地 20.5 行）。
+
+### C) 验证
+
+- 菜单 5 人混战：倒计时 3-2-1 期间 `melee=true / begun=false / cur=null`（空场地，不再有残块）；
+  倒计时结束玩家与 4 个 BOT 同时出第一块；BOT 首块保持约 0.83s 后才开始输入（不再抢跑），
+  稳态 1.2 PPS（8s/12s/16s/20s 采样：6/11/16/21 块）。
+- 马拉松倒计时进行中直接开混战：旧倒计时被取消，重新走 3-2-1，混战正常开局
+  （浏览器冒烟的「混战按菜单选的 5 人开局并能中途退出」由 FAIL → PASS）。
+- `#overflowautotest` / `#pixelautotest` / `#garbageautotest` / `#blockwarnautotest` 仍全 PASS；
+  `node tests/run.mjs` fast 18 套件全绿；`node tests/run.mjs --full --only=browser` **整项 PASS**
+  （含攻击条 3 波逐行对齐、混战 BOT 节拍/留白/名次、主菜单进出）。
+- `tools/build.mjs --share` 四页 0 错（dist 已重建）。
+
+## 2026-12-13 · 练习 AI 提示 / 实验室可视化 / 挖掘结果卡改用「场地区域」对齐
+
+- 根因：场地画布现在向上多画了一段透明缓冲行（单块绘制区），画布 rect 的高度 ≠ 场地 20.5 行；
+  页面里凡是拿画布 rect / `board.height ÷ 行数` 当场地几何的叠加层都会整体上移 upDev。
+- 修法：
+  - `src/pages/player/patch.js` `drawHint()`：提示框 y 加 `FIELD_UP_DEV.player`，并去掉
+    `rr < ceil(FIELD_TOP_ROW)` 的裁剪（生成位被抬高 / Clutch 时提示也能画在场地上方透明区）；
+  - `src/pages/lab/script-5.js` `updateViz()`：`fieldH = clientHeight - upCss`、`oy += upCss`，
+    井列高亮 / 目标洞 / 落点预览 `.viz-pre` 只覆盖场地区域（原来是整张画布，整体上移 + 拉伸）；
+  - `src/pages/dig/dig.js` `digResultAlign()`：结果卡对齐 `fieldBoxFor("player")`（没有时退回画布）；
+  - `tests/fixtures/attack-ui-probe.js`：攻击条行高 `board.height / 行数` → `board.width / 10`。
+- 验证：
+  - 练习提示：扫描画布提示色（75% 叠底）像素包围盒 = 理论格矩形（±线宽 2 设备像素），PASS；
+    截图 `docs/交接/img/img-aihint-aligned.png`；
+  - 实验室：`.viz-pre` rect = `#boardBox` rect（144,201,280×574），画布 0..718；
+    截图 `docs/交接/img/img-lab-viz-aligned.png`；
+  - 四个哈希自检 / fast 18 套件 / `--full --only=browser` 全 PASS；`--share` 四页 0 错。
+- 交接文档：`docs/交接/HANDOFF-20261213-field-surface-melee-start.md`（含三块改动的完整说明）。
+
+## 2026-12-13 · 混战 BOT 被顶出时会卡一下（canvas 首次中文字形初始化 + 名次每帧重画）
+
+- 根因：`drawPanel()` 在 BOT 出局后**每一帧**都画「第 N 名」覆盖层（`fillRect` + 大号
+  `fillText`）。第一次在 canvas 上 `fillText` 中文会触发字体加载 / 字形栅格化，实测**首次约
+  280~350ms**（同一字体后续字号只需 ~3.5ms）；所以只有**第一个** BOT 被顶出时卡，后面几个不卡。
+- 修法（melee.js）：
+  - 页面加载时用与覆盖层相同的字体栈在 8×8 离屏 canvas 上画一次「第8名」预热（字号无关，
+    成本在字体初始化），把一次性成本留在加载阶段；
+  - `eliminate()` 里把 `p.deadDrawn` 置 false，`drawPanel()` 对已出局面板只在第一次画覆盖层，
+    之后直接 return（面板内容不再变化）；`layoutBots()` 重设画布尺寸 / 在线快照更新名次时
+    重置 `deadDrawn` 重画一次。
+- 验证（5 人混战，headless）：
+  - 修前：第一次顶出 BOT 时 288ms 长任务 + 299.8ms 掉帧；
+  - 修后：4 个 BOT 逐个顶出（`takeGarbage(30)`）均无长任务，最大帧 44.5ms（最后一个触发结算），
+    常态 18~21ms；出局覆盖层「第 5 名」正常显示，面板保留最后一帧。
+  - `node tests/run.mjs` fast 18 套件全绿；`--full --only=browser` 整项 PASS；`--share` 四页 0 错。

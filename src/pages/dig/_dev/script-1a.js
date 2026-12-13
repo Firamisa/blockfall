@@ -105,6 +105,10 @@ const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, reset
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
 function practiceMode(){ return tune.mode === "practice"; }
+/* 训练场模式：练习 / 反噬 / 核弹 / 垃圾训练。开局不显示倒计时。 */
+function trainingMode(){ return practiceMode() || soloBackfireMode() || soloNukeMode() || garbageTrainMode(); }
+/* 大师模式：固定 20G，从 M10（内部等级 20）开始，只做锁定延迟/重置压力的挑战。 */
+function masterMode(){ return tune.mode === "master"; }
 /* 【挖掘挑战页 additive 钩子】实时试做展开右侧 BOT 场地时，引擎模式会临时切到 versus（双场地排版），
    但玩家自己这一侧必须继续按「练习模式」规则玩（无限 HOLD、撤销等）。
    这个标志只由挖掘挑战页在实时试做期间设置，其它页面恒为 false/未定义。 */
@@ -116,8 +120,8 @@ function versusMode(){ return tune.mode === "versus"; }
    混战管理器接管（N-1 块场地），不再走引擎的单个 tickBot / drawBotBoard。 */
 function meleeMode(){ return versusMode() && typeof window !== "undefined" && !!window.__melee; }
 
-/* 人机对战规则预设（用户 2026-12-12）：不同预设只改「出块 / BOT 输入节奏」与结算指标，
-   攻击、消行、0G、锁定、垃圾等规则完全一致。tune.versusPreset 存 id；versusPps 只给 pps 用。 */
+/* 人机对战规则预设（用户 2026-12-12）：不同预设只改「出块 / BOT 输入节奏」与结算指标；
+   攻击基础规则一致，但 PPS 控速按混战规则额外带 500ms 攻击生效延迟。 */
 const VERSUS_PRESETS = [
   { id:"lead", name:"领先 2 块", sub:"BOT 先放", short:"领先 2 块",
     spawn:"任一方已放置块数比对手多 2 → 该方延迟出块，等对手追上",
@@ -126,7 +130,7 @@ const VERSUS_PRESETS = [
     metric:"line", metricName:"攻/行" },
   { id:"pps", name:"PPS 控速", sub:"混战同规则", short:"PPS 控速",
     spawn:"不按块数停顿，双方各自出块",
-    field:"1 级下落 1000ms/格 · 锁定 500ms · 重置 15 次",
+    field:"1 级下落 1000ms/格 · 锁定 500ms · 重置 15 次 · 攻击延迟 500ms 生效",
     bot:"每放下一块按平均 PPS 推后下一块的输入（不延迟出块 / 消行）",
     metric:"minute", metricName:"攻/分" },
   { id:"alt", name:"绝对回合制", sub:"玩家先放", short:"玩家先放",
@@ -181,6 +185,7 @@ function endlessRules(){
 function resetLimit(){ return endlessRules() ? Infinity : Math.max(0, Number(tune.resets) || 0); }
 
 const STORE_KEYS = "blockfall.keys.v1", STORE_TUNE = "blockfall.tune.v1", STORE_BEST = "blockfall.best.v1", STORE_RECORDS = "blockfall.records.v1";
+const STORE_BEST_MASTER = "blockfall.best.master.v1", STORE_RECORDS_MASTER = "blockfall.records.master.v1";
 const MAX_FALL = 20; // 强制下压（重置额度用尽后的 forcedFall）：单帧最多 20 格、逐格检测碰撞
 /* 最高速度 20G = 每 1/60 秒最多 20 格（= 1200 格/秒），换算成「每格最短间隔 ms」。
    重力与软降都按这个**时间基**计算：30/60/120/144Hz 下实际下落速度一致（不再按帧封顶）。
@@ -189,11 +194,9 @@ const MIN_FALL_MS = (1000 / 60) / MAX_FALL; // ≈0.8333ms/格 = 20G 上限
 
 /* 速度：全部等级都用标准公式直接算（见 speedMs），公式值快于 20G 时由 MIN_FALL_MS 封顶；
    下落用时间累加器，实际速度与帧率无关。 */
-/* 锁定延迟：19 级及以前完全用设置滑块；20 级起把高阶锁定表的 M1 映射到 20 级，
-   之后每级对应 M2、M3……，并取「滑块值」与「该级表值」中的较小值，保证不会更宽松。
-   表只有 M1–M21 共 21 档（491.6 → 91.6），20 级以后每升一级就换一档；40 级封顶在 M21。
-   之前这张表被补成了 30 项、前 10 项都是 491.6，导致 20–29 级表值一直是 491.6，
-   和默认滑块 500ms 几乎一样 → “超过 20G 后锁定延迟没有变短”。 */
+/* 锁定延迟：19 级及以前完全用设置滑块；20 级起对齐 M10–M30：
+   20 级 = M10（491.6），21 级 = M11（460）…… 40 级 = M30（91.6），41 级起封顶 M30。
+   表共 21 档；每级取「滑块值」与「该级表值」中的较小值，保证不会更宽松。 */
 const HIGH_LOCK_MS = [
   491.6, 460, 420, 380, 340, 291.6, 280, 260, 250, 220, 191.6,
   190, 180, 170, 160, 141.6, 140, 130, 120, 110, 91.6
@@ -201,7 +204,7 @@ const HIGH_LOCK_MS = [
 function lockTableIndex(){
   const lv = Math.max(1, level);
   if(lv < 20) return -1;
-  return Math.min(HIGH_LOCK_MS.length - 1, lv - 20); // 20 级 = M1
+  return Math.min(HIGH_LOCK_MS.length - 1, lv - 20); // 20 级 = M10
 }
 function lockDelayMs(){
   if(endlessRules()) return Infinity; // 练习 / 对战：不自动锁定
@@ -211,14 +214,14 @@ function lockDelayMs(){
   return Math.min(slider, HIGH_LOCK_MS[idx]);
 }
 function fmtMs(ms){ return Number.isInteger(ms) ? String(ms) : ms.toFixed(1); }
-/* 锁定延迟文案：20 级起标出当前生效的档位，方便确认表值有没有真的压下来 */
+/* 锁定延迟文案：20 级起标出当前生效的 M 档位，方便确认表值有没有真的压下来 */
 function lockText(){
   if(endlessRules()) return "∞";
   const ms = lockDelayMs();
   const idx = lockTableIndex();
   if(idx < 0) return fmtMs(ms) + "ms";
   const table = HIGH_LOCK_MS[idx];
-  return fmtMs(ms) + "ms（M" + (idx + 1) + (ms < table ? " · 滑块更短" : "") + "）";
+  return fmtMs(ms) + "ms（M" + (idx + 10) + (ms < table ? " · 滑块更短" : "") + "）";
 }
 function clearDelayMs(){
   const v = Number(tune.clearWait);
@@ -237,9 +240,15 @@ const CLEAR_WORD = { 1:"SINGLE", 2:"DOUBLE", 3:"TRIPLE", 4:"QUAD" };
 let best = 0;
 try{ best = Number(localStorage.getItem(STORE_BEST) || 0); }catch(e){}
 if(!isFinite(best) || best < 0) best = 0; // 防止本地存储被写入坏值 / 访问被禁用
+let bestMaster = 0;
+try{ bestMaster = Number(localStorage.getItem(STORE_BEST_MASTER) || 0); }catch(e){}
+if(!isFinite(bestMaster) || bestMaster < 0) bestMaster = 0;
 let playMs = 0, pieces = 0, hudLevel = 1; // 本局有效用时 / 已放置块数（暂停时间不计入用时）
 let running = false, paused = false, over = false, pausedByModal = false;
 let gravityAcc = 0, lockAcc = 0, lockResets = 0, lockFloorRow = 0, grounded = false;
+/* 本帧是否发生过“被挡后恢复”的补落：补落已经算作这一帧的下落，
+   fieldStepFall 不再叠加整帧 dt，SDF 从补落那一刻重新计时。 */
+let softCatchUpFrame = false;
 let forceLock = false;
 let hardDropLock = false; // 本次锁定是否由硬降触发：决定播放硬降音还是锁定音
 /* 自动锁定的时刻（performance.now）：给「防止误硬降」用 —— 自动锁定后的一小段时间内忽略硬降键，
@@ -412,7 +421,8 @@ function preSel(id, key, freq){
   if(mode === "off") return;
   if(mode === "click"){
     if(!down) return;                 // 松开不解除
-    if(!inWindow()) return;           // 只在方块出现前的窗口内锁存
+    /* 倒计时也视为“第一块出现前的窗口”：旋转 / 暂存点一下即锁存，出块时结算。 */
+    if(!inWindow() && !countdownActive) return;
     if(action === "cw"){ pre.cwDown = true; pre.lastDir = 1; }
     else if(action === "ccw"){ pre.ccwDown = true; pre.lastDir = -1; }
     else if(action === "hold") pre.holdDown = true;
@@ -431,7 +441,7 @@ function preSel(id, key, freq){
                于是同一段物理按住时间会被记短/记长，手感更"软"，但和帧节奏绑在一起。 */
 /* 计时固定为「按键真正发生的时刻」：卡顿只会让这一帧晚点处理，不会把卡顿算进按住时长。 */
 function shiftClock(evTs){ return eventClock(evTs); }
-function pressShift(side, evTs){
+function pressShift(side, evTs, noMove){
   updateHeldClock();   // 先把两侧的按住时长刷新到此刻，日志里的 t 才是真实值
   const at = shiftClock(evTs);
   const lag = gameNow() - at;
@@ -447,6 +457,7 @@ function pressShift(side, evTs){
   held.active = side;
   // 场上没有方块（消行 / 出块窗口里按下的）：这一下按键的 1 格留到出块时补
   st.pending = !cur;
+  if(noMove){ st.tap = false; return; } // 倒计时：只登记按住，不移动、不产生 tap
   const x0 = cur ? cur.x : null;
   tryMove(side === "L" ? -1 : 1, 0);
   /* 按下这一格被墙/方块挡住 → 记下来，等局面一变（下落 / 旋转 / 左右移动 / 出块）
@@ -573,18 +584,27 @@ function saveTune(){
   }catch(e){}
 }
 
-/* SECTION: local records（本地成绩记录，只存于当前浏览器） */
-function loadRecords(){
+/* SECTION: local records（本地成绩记录，只存于当前浏览器；马拉松 / 大师分开） */
+function loadRecords(key){
   try{
-    const v = JSON.parse(localStorage.getItem(STORE_RECORDS));
+    const v = JSON.parse(localStorage.getItem(key));
     if(!Array.isArray(v)) return [];
     return v.filter(function(r){ return r && typeof r.score === "number" && isFinite(r.score); })
       .sort(function(a, b){ return b.score - a.score; }).slice(0, 10);
   }catch(e){ return []; }
 }
-let records = loadRecords();
+let records = loadRecords(STORE_RECORDS);
+let masterRecords = loadRecords(STORE_RECORDS_MASTER);
 if(records.length && records[0].score > best) best = records[0].score; // 最高分与记录保持一致
-function saveRecords(){ try{ localStorage.setItem(STORE_RECORDS, JSON.stringify(records)); }catch(e){} }
+if(masterRecords.length && masterRecords[0].score > bestMaster) bestMaster = masterRecords[0].score;
+let recordView = "marathon"; // 记录页当前查看：马拉松 / 大师
+function saveRecords(mode){
+  try{
+    const key = mode === "master" ? STORE_RECORDS_MASTER : STORE_RECORDS;
+    const list = mode === "master" ? masterRecords : records;
+    localStorage.setItem(key, JSON.stringify(list));
+  }catch(e){}
+}
 function pw2(n){ return (n < 10 ? "0" : "") + n; }
 function fmtTime(ms){
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -595,31 +615,49 @@ function fmtDate(ts){
   const d = new Date(ts || Date.now());
   return pw2(d.getMonth() + 1) + "-" + pw2(d.getDate()) + " " + pw2(d.getHours()) + ":" + pw2(d.getMinutes());
 }
-function addRecord(entry){
+function addRecord(entry, mode){
   if(!entry || !(entry.score > 0)) return;
-  records.push(entry);
-  records.sort(function(a, b){ return (b.score - a.score) || (b.lines - a.lines) || (b.time - a.time); });
-  records = records.slice(0, 10);
-  saveRecords();
-  renderRecords();
+  const m = mode === "master" ? "master" : "marathon";
+  const list = m === "master" ? masterRecords : records;
+  list.push(entry);
+  list.sort(function(a, b){ return (b.score - a.score) || (b.lines - a.lines) || (b.time - a.time); });
+  if(m === "master") masterRecords = list.slice(0, 10);
+  else records = list.slice(0, 10);
+  saveRecords(m);
+  if(recordView === m) renderRecords();
 }
 function renderRecords(){
   const box = el("recordRows");
   const empty = el("recordEmpty");
+  if(!box) return;
+  const isMaster = recordView === "master";
+  const list = isMaster ? masterRecords : records;
   box.textContent = "";
-  if(!records.length){ if(empty) empty.style.display = ""; return; }
-  if(empty) empty.style.display = "none";
-  records.forEach(function(r, i){
+  if(empty){
+    empty.textContent = isMaster
+      ? "还没有大师模式记录。大师模式从 M10 开始，成绩单独保存在这里，最多 10 条。"
+      : "还没有记录。完成一局马拉松后成绩会自动保存在这里，最多保留 10 条。";
+    empty.style.display = list.length ? "none" : "";
+  }
+  if(!list.length) return;
+  list.forEach(function(r, i){
     const tr = document.createElement("tr");
     const rank = document.createElement("td"); rank.textContent = "#" + (i + 1);
     const sc = document.createElement("td"); const b = document.createElement("b"); b.textContent = r.score; sc.appendChild(b);
     const ln = document.createElement("td"); ln.textContent = r.lines || 0;
-    const lv = document.createElement("td"); lv.textContent = r.level || 1;
+    const lv = document.createElement("td"); lv.textContent = isMaster ? ("M" + Math.max(10, (r.level || 20) - 10)) : (r.level || 1);
     const tm = document.createElement("td"); tm.textContent = fmtTime((r.time || 0) * 1000);
     const dt = document.createElement("td"); dt.textContent = fmtDate(r.at); dt.style.color = "var(--dim)";
     tr.appendChild(rank); tr.appendChild(sc); tr.appendChild(ln); tr.appendChild(lv); tr.appendChild(tm); tr.appendChild(dt);
     box.appendChild(tr);
   });
+}
+function setRecordView(v){
+  recordView = v === "master" ? "master" : "marathon";
+  const mb = el("recTabMarathon"), ms = el("recTabMaster");
+  if(mb) mb.classList.toggle("on", recordView === "marathon");
+  if(ms) ms.classList.toggle("on", recordView === "master");
+  renderRecords();
 }
 
 /* SECTION: piece geometry */
@@ -946,7 +984,12 @@ function turnSpawnBlockedFor(side, myPieces, oppPieces){
   return (myPieces - oppPieces) >= 2;
 }
 /* 每帧对战时钟（PPS 控速 / 攻/分）：只在 running && !paused && !over 时调用，暂停不计。 */
-function versusMatchTick(dt){ if(versusMode() && !meleeMode()) vsActiveMs += dt; }
+function versusMatchTick(dt){
+  if(versusMode() && !meleeMode()){
+    vsActiveMs += dt;
+    matureAtkStaged();
+  }
+}
 /* PPS 控速（混战同规则）：返回 true = 这一拍先不给 BOT 输入；F.update 照常跑，
    出块 / 消行 / 塌陷都不延迟。每放下一块按「本局平均 PPS」对比目标，超速只推后下一块的输入。 */
 function versusBotPpsLocked(){
@@ -1572,10 +1615,13 @@ function applyScore(n, spin, fullRows){
   const lv = level; // 本次消除按“升级前”的等级结算，升级从下一次落块开始生效
   if(n > 0){
     lines += n;
-    /* 只有「马拉松模式」提升等级：练习 / 对战 / 反噬 / 核弹都固定 1 级（用户 2026-12-09 指定） */
+    /* 马拉松：每 10 行升 1 级；大师模式：固定 20G，等级只决定 M 档（从 M10 开始，每 10 行升一档，M30 封顶） */
     if(tune.mode === "marathon"){
       const levelNow = Math.floor(lines / 10) + 1;
       if(levelNow > level){ level = levelNow; toast("LEVEL " + level, true); bgmAccent("levelup"); }
+    } else if(tune.mode === "master"){
+      const levelNow = Math.min(40, 20 + Math.floor(lines / 10));
+      if(levelNow > level){ level = levelNow; toast("M" + (level - 10), true); bgmAccent("levelup"); }
     }
   }
   // 全消（Perfect Clear）也算困难线：既能开启 B2B，也能延续 B2B
@@ -1655,6 +1701,12 @@ function applyScore(n, spin, fullRows){
       if(spin && spin.spin) st.spin = (st.spin | 0) + 1;
       const atk = attackLines(n, spin, isB2B, perfect, extraAtk);
       if(atk > 0){
+        /* 在线混战的来击音效：把这一拍的消行信息留给页面侧（online.js）随攻击一起发出去。
+           离线模式没有读取者，等于 no-op。 */
+        try{
+          window.__lastAtkInfo = { n:n, spin:!!(spin && spin.spin), mini:!!(spin && spin.mini),
+            b2b:!!isB2B, perfect:!!perfect, combo:combo, extra:extraAtk|0, atk:atk|0 };
+        }catch(e){}
         st.atk += atk;
         /* Nuke：攻击「直接」变垃圾（下一块 spawn 前按 cap 抬回自己，不进攻击条队列）；
            Backfire：先按正常对局规则抵消自己的待受攻击，剩余「发给自己」压回 playerAtk；
@@ -1724,17 +1776,17 @@ function isBoardEmpty(exclude){
 function cnLines(n){ return ["","单行","双行","三行","四行"][n] || (n + " 行"); }
 
 /* SECTION: game lifecycle */
-function reset(){
+function reset(spawnFirst){
   board = [];
   for(let r=0;r<TOT;r++) board.push(new Array(COLS).fill(0));
   bag = []; queue = []; queueEnd = []; holdType = null; canHold = true;
   bagSeedReset();              // 同一种子 → 每一局都从同一袋序列重新开始；随机模式则生成本局种子
   try{ if(window.__updateSeedUI) window.__updateSeedUI(); }catch(e){}
   if(labSameSeq) seqReset();   // 新局：两侧游标归零，从同一条 bag 序列重新开始
-  score = 0; lines = 0; level = 1; combo = -1; b2b = false; tspins = 0;
+  score = 0; lines = 0; level = masterMode() ? 20 : 1; combo = -1; b2b = false; tspins = 0;
   b2bChain = 0; lastClear = { spin:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
   try{ window.__resetN = (window.__resetN || 0) + 1; }catch(e){}
-  if(versusMode()){ versusPresetReset(); BotField.gravityOn = versusPpsFieldRules(); vsBotPlan = []; vsBotPrePlan = []; playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
+  if(versusMode()){ versusPresetReset(); BotField.gravityOn = versusPpsFieldRules(); vsBotPlan = []; vsBotPrePlan = []; playerAtk = []; botAtk = []; playerAtkStaged = []; botAtkStaged = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
   else if(soloBackfireMode() || soloNukeMode()){ playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0; window.__bfPush = 0; window.__bfApplied = 0; }
   playMs = 0; pieces = 0; hudLevel = 0; shakeX = 0; shakeY = 0; shakeVX = 0; shakeVY = 0; shakeTargetX = 0; shakeTargetY = 0; garbageJitterMag = 0; garbageJitterX = 0; garbageJitterY = 0; pieceUid = 0; // hudLevel=0 让下一次刷新强制重算“重力”显示
   gravityAcc = 0; lockAcc = 0; lockResets = 0; grounded = false; forceLock = false; forcedFall = false;
@@ -1748,10 +1800,110 @@ function reset(){
   if(soloBackfireMode() || soloNukeMode()){ try{ bfSoloInitPressure(); }catch(e){} }
   if(garbageTrainMode()){ try{ garbageTrainReset(); }catch(e){} }
   ensureQueue();
-  spawn(null, false);
+  if(spawnFirst === false){ cur = null; curSpawn = null; }
+  else spawn(null, false);
 }
-function start(){
-  reset(); running = true;
+let countdownTimer = 0, countdownActive = false, countdownToken = 0;
+function trainingCountdownSkip(){ return trainingMode(); }
+/* 训练场以外的模式（玩家页的马拉松 / 大师 / 人机对战，以及菜单里的混战）开局前 3-2-1。
+   直接调 start() 的入口（自测脚本、实验室/挖掘页）不经过这里；重开现在也走这里。 */
+function countdownEnabled(){
+  try{
+    if(!document.body || document.body.getAttribute("data-page") !== "player") return false;
+    if(trainingCountdownSkip()) return false;
+    return tune.mode === "marathon" || tune.mode === "master" || tune.mode === "versus";
+  }catch(e){ return false; }
+}
+function countdownLabel(){
+  if(masterMode()) return "大师模式";
+  if(versusMode()) return (typeof window !== "undefined" && window.__melee) ? "混战" : "人机对战";
+  return "马拉松";
+}
+function runCountdown(done, label, opts){
+  opts = opts || {};
+  if(countdownActive) return;
+  countdownActive = true;
+  const token = ++countdownToken;
+  const text = label || countdownLabel();
+  if(!opts.keepRunning){
+    try{ if(running){ running = false; clearInputState(); } }catch(e){}
+  }
+  let n = 3;
+  const tick = function(){
+    if(token !== countdownToken) return;
+    if(n > 0){
+      try{ showOverlay(String(n), "准备开始 · " + text, "", "countdown"); }catch(e){}
+      n--;
+      countdownTimer = setTimeout(tick, 1000);
+    } else {
+      countdownActive = false;
+      try{ hideOverlay(); }catch(e){}
+      try{ done(); }catch(e){}
+    }
+  };
+  tick();
+}
+/* 倒计时结束后的第一块（玩家侧）：与 startWithCountdown 完全同一套，混战也复用它。
+   预输入（方向按住计入 DAS / 旋转 / 暂存）在这里结算；任何边界情况没出块就补一次，
+   避免「第一块被吞」。 */
+function spawnFirstAfterCountdown(){
+  capHeldAtSpawn();
+  const hasPre = pre.cwDown || pre.ccwDown || pre.holdDown;
+  try{
+    if(hasPre) spawnFirstWithPre();
+    else spawn(null, false);
+  }catch(e){}
+  /* 防御：任何边界情况没出块时补第一块，避免“第一块被吞”。 */
+  if(!cur && !over){ try{ spawn(null, false); }catch(e){} }
+  countdownActive = false;
+}
+function startWithCountdown(){
+  if(countdownActive) return;
+  if(!countdownEnabled()){ start(); return; }
+  /* 延迟出块：先 reset 出空场地 / HOLD / NEXT，但第一块留到倒计时结束再 spawn。
+     倒计时期间输入照常接收（没有当前块，所以不会误操作）；结束后补出第一块。 */
+  start(true);
+  runCountdown(spawnFirstAfterCountdown, null, { keepRunning: true });
+}
+/* 倒计时结束的预输入结算：先出第一块；若预暂存则把它换进 HOLD、出下一块，
+   预旋转作用在最终出场的块上。这样第一块一定会出现，不会被 resolvePreInput 的队列路径吞掉。 */
+function spawnFirstWithPre(){
+  const rotOn = preModeOf("rot") !== "off";
+  const dir = rotOn ? preRotDir() : 0;
+  const holdOn = pre.holdDown && preModeOf("hold") !== "off";
+  clearPreInput();
+  if(holdOn){
+    spawn(null, false);
+    if(cur) doHold();
+    if(cur && dir) tryRotate(dir);
+  } else {
+    spawn(null, false, dir);
+  }
+}
+/* 倒计时结束：把按住时间折算成 DAS 蓄力，最多算到 DAS 满；
+   之后仍按正常 ARR 节奏移动，不会因为 3 秒倒计时一次性滑到底。 */
+function capHeldAtSpawn(){
+  const now = gameNow();
+  const das = Math.max(0, Number(tune.das) || 0);
+  for(const k of ["L", "R"]){
+    const st = held[k];
+    if(!st.down) continue;
+    const charged = Math.min(Math.max(0, now - st.downAt), das);
+    st.t = charged;
+    st.downAt = now - charged;
+    /* 已经蓄满的 DAS 对应“马上走第一格”，但不要让倒计时里的时间再折算成额外 ARR 位移：
+       下一次 ARR 从出块这一帧之后重新算。 */
+    st.next = Math.max(tune.das, charged + Math.max(tune.arr, 1));
+    st.charged = false;
+    st.blocked = false;
+    st.dcdUntil = 0; st.dcdT = 0;
+  }
+}
+try{ window.startWithCountdown = startWithCountdown; window.runCountdown = runCountdown; }catch(e){}
+function start(deferSpawn){
+  if(countdownTimer){ clearTimeout(countdownTimer); countdownTimer = 0; }
+  countdownActive = false; countdownToken++;
+  reset(!deferSpawn); running = true;
   layout();   // 换模式 / 首次开局后按当前模式（特别是有没有 versus 双场地）重新排版
   if(versusMode()){ vsLogBegin(); inLogReset(); }
   ensureAudio();
@@ -1808,17 +1960,24 @@ function finish(){
   if(versusMode()){ finishVersus(false); return; }
   over = true; running = false; cur = null;
   clearInputState();
-  // 本地记录与最高分只统计马拉松模式；练习 / 反噬练习模式不计入
+  // 本地记录与最高分：马拉松 / 大师各自独立；练习 / 反噬 / 核弹不计入
+  const master = masterMode();
   const ranked = !playerPracticeLike() && !soloBackfireMode() && !soloNukeMode();
-  const record = ranked && score > best;
-  if(record){ best = score; try{ localStorage.setItem(STORE_BEST, String(best)); }catch(e){} }
+  const bestNow = master ? bestMaster : best;
+  const record = ranked && score > bestNow;
+  if(record){
+    if(master){ bestMaster = score; try{ localStorage.setItem(STORE_BEST_MASTER, String(bestMaster)); }catch(e){} }
+    else { best = score; try{ localStorage.setItem(STORE_BEST, String(best)); }catch(e){} }
+  }
   const pps = playMs > 0 ? pieces / (playMs / 1000) : 0;
-  if(ranked) addRecord({ score:score, lines:lines, level:level, tspins:tspins, time:Math.round(playMs / 1000), at:Date.now() });
+  if(ranked) addRecord({ score:score, lines:lines, level:level, tspins:tspins, time:Math.round(playMs / 1000), at:Date.now() }, master ? "master" : "marathon");
+  const levelText = master ? ("M" + Math.max(10, level - 10)) : level;
   showOverlay("本局结束",
-    "得分 " + score + " · 消行 " + lines + " · 等级 " + level + " · T-Spin " + tspins + " 次" +
+    "得分 " + score + " · 消行 " + lines + " · 等级 " + levelText + " · T-Spin " + tspins + " 次" +
     " · 落块 " + pieces + " · 用时 " + fmtTime(playMs) + " · PPS " + pps.toFixed(2) +
     (record ? "　★ 新纪录" : "") +
-    (ranked ? "" : (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局", "resume");
+    (ranked ? (master ? "　（大师模式 · 单独排行榜）" : "") :
+      (garbageTrainMode() ? "　（垃圾训练不计入记录）" : (soloNukeMode() ? "　（核弹练习不计入记录）" : (soloBackfireMode() ? "　（反噬练习不计入记录）" : "　（练习模式不计入记录）")))), "再来一局", "resume");
   /* 单人反噬练习：本局结束 → 在场地遮罩上显示「本局表现评估卡」（含洞指标 / 评级 / 导出 JSON） */
   if(soloBackfireMode() || soloNukeMode()){ try{ bfEvalOpen(); }catch(e){ try{ console.warn("bfEvalOpen", e); }catch(_){} } }
   bgmEndMusic();
@@ -1833,7 +1992,7 @@ function settleSoloRun(){
   finish();
 }
 function togglePause(){
-  if(!running || over) return;
+  if(countdownActive || !running || over) return;
   paused = !paused;
   if(paused){
     clearInputState();
@@ -1847,6 +2006,7 @@ function togglePause(){
    因此统一 clamp 到 20G（MIN_FALL_MS）。重力用「时间累加器」下落，速度与帧率无关。 */
 function speedMs(){
   if(endlessRules()) return Infinity; // 练习 / 对战：重力固定 0，不随等级变化
+  if(masterMode()) return MIN_FALL_MS; // 大师模式固定 20G
   const lv = Math.max(1, level);
   const f = 0.8 - (lv - 1) * 0.007;
   const raw = Math.max(0.01, Math.pow(Math.max(0.05, f), lv - 1) * 1000);
@@ -1854,6 +2014,11 @@ function speedMs(){
 }
 /* 1G = 每帧 1 格 = 16.67ms/格，用于显示 */
 function speedG(){ return 16.6667 / speedMs(); }
+/* 自然重力是否已经到 20G（马拉松 19 级起由 MIN_FALL_MS 封顶）。
+   练习 / 对战没有自然重力，不算。20G 下直接落到支撑面，不再逐格显示下落过程。 */
+function is20GGravity(){
+  return !endlessRules() && speedMs() <= MIN_FALL_MS + 1e-9;
+}
 /* 重力文案：只有两种单位——1G 以上写 G（19 级起由 20G 上限封顶，统一 20G），
    1G 以下直接写每格毫秒数（早期等级写成 G 只有 0.0x，看不出差距）。 */
 function gravityText(){
@@ -1873,6 +2038,58 @@ function fallInterval(){
   const g = speedMs(); // 已经是 ≥ MIN_FALL_MS
   if(!held.soft) return g;
   return Math.min(g, softIv);
+}
+
+/* 软降「恢复可下落」的立即补落：
+   按住软降时方块本来被挡住（grounded=true），一旦因为横移 / 旋转 / 局面变化
+   重新出现下落空间，就立刻落下去，不等下一个 SDF 间隔。
+   · 普通重力 / 软降：只补 1 格，之后按 SDF 计时；
+   · 自然重力 20G：直接落到支撑面（不显示下落过程），再按 20G 的锁定逻辑处理。 */
+function softDropCatchUp(){
+  if(!cur || clearing) return false;
+  const g20 = is20GGravity();
+  if(!held.soft && !g20) return false;
+  if(!grounded || !playerCanFall()) return false;
+  if(g20){
+    let n = 0;
+    while(n++ < TOT && PLAYER_FIELD_ADAPTER.dropOne()){}
+    gravityAcc = 0;
+    softCatchUpFrame = true;
+    grounded = !playerCanFall();
+    return true;
+  }
+  const ok = PLAYER_FIELD_ADAPTER.dropOne();   // tryMove(0,1) + 软降计分
+  if(ok){
+    gravityAcc = 0;                            // 这一格算“补落”，下一格重新按 SDF
+    softCatchUpFrame = true;                   // 本帧不再叠加 dt
+    grounded = false;
+  }
+  return ok;
+}
+/* 一帧内的 DAS / ARR 横移 + 每格之后的软降补落 + 「按下那格被挡住」的补位。 */
+function stepHorizontalMoves(){
+  for(const k of ["L","R"]){
+    const st = held[k];
+    if(!st.down) continue;
+    if(st.dcdUntil && gameNow() < st.dcdUntil) continue; // 跨块接续延迟：窗口内不移动、不续 ARR
+    let guard = 0;
+    while(held.active === k && !st.blocked && !forceLock && st.t >= st.next && guard++ < 30){
+      if(!tryMove(k === "L" ? -1 : 1, 0)){ st.blocked = true; break; }
+      st.tap = false;   // 已经移动过（按下那格也补上了），别在下面重复补
+      if(tune.arr === 0) st.next = st.t;
+      else st.next += Math.max(tune.arr, 1);
+      /* 每横移一格都尝试补落：离开支撑面就立刻落 1 格，然后重新按 SDF 计时。
+         补落后 grounded=false，后面的横移格不会再触发，不会一次掉好几格。 */
+      softDropCatchUp();
+    }
+  }
+  /* 按下那格被挡住的补位：局面一变（上一帧的下落 / 刚转的方向 / 左右移动）就补 1 格，
+     不必等 DAS 充满。放在 DAS 之后：DAS 已经动过的一侧 tap 已在上面清掉。 */
+  retryTapBuffer();
+}
+/* 当前块下方是否还有下落空间（等价于「悬空」）。 */
+function playerCanFall(){
+  return !!cur && !clearing && fits(cur.type, cur.rot, cur.x, cur.y + 1);
 }
 
 /* SECTION: loop */
@@ -1929,6 +2146,13 @@ function loop(ts){
   if(!prevTs) prevTs = ts;
   let dt = ts - prevTs; prevTs = ts;
   if(dt > 100) dt = 100;
+  /* 倒计时：本局已经 reset / spawn，场地按开局状态正常画出来；
+     只冻结物理与输入结算，不盖黑整块场地。 */
+  if(countdownActive){
+    updateHud();
+    draw(); drawMini();
+    return;
+  }
   // 横移计时按真实按键时刻刷新（见 updateHeldClock），不受这一帧 dt 的影响
   updateHeldClock();
   if(dt > 40) ilog("!!STALL", "本帧 dt=" + dt.toFixed(0) + "ms（主线程被卡；横移按真实按住时长算，不受影响）");
@@ -2009,29 +2233,28 @@ function loop(ts){
   }
 
   // DAS / ARR 横移：左右各自独立充能，仅最后按下且仍按住的一侧执行移动
-  for(const k of ["L","R"]){
-    const st = held[k];
-    if(!st.down) continue;
-    if(st.dcdUntil && gameNow() < st.dcdUntil) continue; // 跨块接续延迟：窗口内不移动、不续 ARR
-    let guard = 0;
-    while(held.active === k && !st.blocked && !forceLock && st.t >= st.next && guard++ < 30){
-      if(!tryMove(k === "L" ? -1 : 1, 0)){ st.blocked = true; break; }
-      st.tap = false;   // 已经移动过（按下那格也补上了），别在下面重复补
-      if(tune.arr === 0) st.next = st.t;
-      else st.next += Math.max(tune.arr, 1);
+  softCatchUpFrame = false;
+  stepHorizontalMoves();
+  // 没有发生横移、但局面变化（旋转等）腾出空间时，也要尝试补落
+  softDropCatchUp();
+  if(is20GGravity()){
+    /* 20G：直接落到支撑面，不显示逐格下落过程；落地后按锁定延迟计时。 */
+    let n = 0;
+    while(n++ < TOT && PLAYER_FIELD_ADAPTER.dropOne()){}
+    gravityAcc = 0;
+    grounded = !playerCanFall();
+    if(grounded){
+      lockAcc += dt;
+      if(lockAcc >= lockDelayMs()) lockPiece();
     }
+  } else {
+    // 下落：重力与软降共用同一条时间累加通道，软降时取两者中更快的那个。
+    // 关键：iv 已经保证 ≥ MIN_FALL_MS（20G = 0.8333ms/格），所以**不需要按帧限步**：
+    // 每帧最多下落 dt/iv 格（30fps 40 格、60fps 20 格、120fps 10 格…），
+    // 格/秒恒定 = 1200（20G 时），帧率高低不再影响实际速度；低帧率也不会变慢。
+    // 每一格都单独走 tryMove 的碰撞检测，所以一帧补多格也不会穿模。
+    fieldStepFall(PLAYER_FIELD_ADAPTER, softCatchUpFrame ? 0 : dt, fallInterval(), lockDelayMs());
   }
-  /* 按下那格被挡住的补位：局面一变（上一帧的下落 / 刚转的方向 / 左右移动）就补 1 格，
-     不必等 DAS 充满。放在 DAS 之后：DAS 已经动过的一侧 tap 已在上面清掉。 */
-  retryTapBuffer();
-  // 下落：重力与软降共用同一条时间累加通道，软降时取两者中更快的那个。
-  // 关键：iv 已经保证 ≥ MIN_FALL_MS（20G = 0.8333ms/格），所以**不需要按帧限步**：
-  // 每帧最多下落 dt/iv 格（30fps 40 格、60fps 20 格、120fps 10 格…），
-  // 格/秒恒定 = 1200（20G 时），帧率高低不再影响实际速度；低帧率也不会变慢。
-  // 每一格都单独走 tryMove 的碰撞检测，所以一帧补多格也不会穿模。
-  /* 下落 + 锁定延迟：和每一个 BOT 场地共用同一份规则实现（参数来自当前模式：
-     1v1 = 0G / 不自动锁定，混战 = 马拉松 1 级 1000ms/格 + 500ms 锁定）。 */
-  fieldStepFall(PLAYER_FIELD_ADAPTER, dt, fallInterval(), lockDelayMs());
   // 空中不强制清零 lockAcc：向上踢墙后落回原高度时保留旧计时，
   // 只有落到新的最低行（上面的 fall 分支）才会重置。
   frameEnd();
@@ -2196,9 +2419,103 @@ function layout(){
    画布顶部对应的矩阵行坐标 = TOT - fieldRows（普通 19.5、预留 18）。 */
 let FIELD_TOP_ROW = 19.5;
 function fieldRowsNow(){ return overflowReserveOn() ? (VIS_ROWS + OVER_ROWS) : VIS_ROWS; }function fieldTopRowNow(){ return TOT - fieldRowsNow(); }
+/* ============================================================
+   SECTION: 单块场地绘制区（场地只有 20.5 行，场地外的内容画在同一张画布的透明区域）
+   ------------------------------------------------------------
+   以前「场地上方」是第二块画布（#overflowOut / #gpTopOverlay）：两块画布各自裁切，
+   接缝处容易出现半格错位 / 断线，移植到别的渲染后端也要维护两套坐标。
+   现在照攻击条的做法：只有一块场地画布，绝对定位、底边贴场地底边、向上溢出到屏幕最上方。
+   · 场地那 20.5 行是实心板（深色底 + 网格 + 顶部高亮），大小 / 位置与旧版完全一致；
+     外观（底色 + 1px 边框 / 阴影）挂在 #boardBox 上，所以「板子」永远只有 20.5 行。
+   · 画布向上溢出的部分是**透明**的：只有地形 / 当前块 / 幽灵 / 垃圾抬升预览 / 生成位 ❌
+     画出去，可以一直画到屏幕顶边、盖在顶栏上面（画布 pointer-events:none，顶栏按钮仍可点）。
+
+   DOM：wrap → div#boardBox（只占场地 20.5 行，负责布局 / 场地外观 / 场地区域几何）
+                     └ canvas#board（绝对定位 bottom:0，位图 = 场地 + 上方 N 设备像素）
+   N = 场地顶到屏幕最上方的距离（最多 20 行）；关闭「超屏视野」或预留模式时 N=0。 */
+const FIELD_UP_ROWS = { player: 0, bot: 0 };   // 本次布局：画布在场地顶上方多画几行
+const FIELD_UP_DEV = { player: 0, bot: 0 };    // 对应设备像素 = cellDev * rows
+function fieldSideKey(side){ return side === "bot" ? "bot" : "player"; }
+function fieldBoxFor(side){
+  const id = side === "bot" ? "botBox" : "boardBox";
+  return document.getElementById(id);
+}
+/* 场地画布外面套一个「只占场地大小」的盒子：画布绝对定位到底边，
+   盒子负责布局（wrap 的 flex 居中 / 尺寸）和「场地矩形」几何（遮罩 / 评估卡对齐用）。
+   ★ 场地外观（深色底 + 1px 边框 / 阴影）放在盒子上，画布本身透明：
+     这样场地**只有 20.5 行**是「实心板」，画布向上溢出的那一段完全透明，
+     只有地形 / 当前块 / 幽灵 / 预览线 / ❌ 画出去——不会变成一块更高的黑色板子。 */
+function ensureFieldBox(cv){
+  if(!cv) return null;
+  const id = (cv.id === "botBoard") ? "botBox" : "boardBox";
+  let box = document.getElementById(id);
+  if(box && cv.parentElement === box) return box;
+  const parent = cv.parentElement;
+  if(!parent) return null;
+  if(!box){
+    box = document.createElement("div");
+    box.id = id;
+    box.className = "board-box";
+    box.style.cssText = "position:relative;display:block;flex:0 0 auto;min-width:0;background:transparent;";
+    parent.insertBefore(box, cv);
+  }
+  if(cv.parentElement !== box) box.appendChild(cv);
+  /* 底边贴盒子底边：盒子 = 场地 20.5 行，画布向上溢出到场地顶上方。 */
+  cv.style.position = "absolute";
+  cv.style.left = "0";
+  cv.style.bottom = "0";
+  cv.style.top = "auto";
+  /* 场地外观从画布搬到盒子：画布（含向上溢出的透明区域）不再有底色 / 外框 / 阴影。
+     画布也不再接收指针事件：上方溢出的部分可以盖在顶栏按钮上，但不能挡住点击。 */
+  if(box.dataset.frameInit !== "1"){
+    box.dataset.frameInit = "1";
+    try{
+      const cs = getComputedStyle(cv);
+      if(cs){
+        box.style.background = cs.backgroundColor;
+        if(cs.boxShadow && cs.boxShadow !== "none") box.style.boxShadow = cs.boxShadow;
+        if(cs.borderRadius && cs.borderRadius !== "0px") box.style.borderRadius = cs.borderRadius;
+      }
+    }catch(e){}
+    cv.style.background = "transparent";
+    cv.style.boxShadow = "none";
+    cv.style.pointerEvents = "none";
+  }
+  return box;
+}
+/* 场地顶上方还能画多高（设备像素）：一直算到屏幕最上方（y=0），最多矩阵顶 20 行。
+   只在「超屏视野」开启且非预留模式时使用；预留模式把缓冲行算进场地布局（22 行），不再向上溢出。
+   不要求整行：空间可能只有半行多一点，按实际设备像素取（场地顶仍然逐像素对齐）。 */
+function fieldUpDevNow(box){
+  if(!box || !overflowViewOn() || overflowReserveOn()) return 0;
+  const wrap = box.parentElement;
+  if(!wrap) return 0;
+  let cs;
+  try{ cs = getComputedStyle(wrap); }catch(e){ return 0; }
+  if(!cs || cs.display === "none") return 0;
+  const br = box.getBoundingClientRect();
+  if(!(br.height > 2)) return 0;
+  const spaceDev = Math.round(br.top * dpr);       // 场地顶 → 屏幕最上方
+  if(!(spaceDev > 2)) return 0;
+  return Math.max(0, Math.min(Math.round(20 * cellDev), spaceDev));
+}
+/* 场地画布 = 设备像素精确：位图 = cellDev*COLS × cellDev*场地行数 + 上方行数（都是整数），
+   CSS 尺寸 = 位图/dpr（可带小数），并解除 max-width / max-height 造成的二次缩放。 */
 function sizeFieldCanvas(cv){
   if(!cv) return;
-  const wDev = cellDev * COLS, hDev = cellDev * fieldRowsNow();
+  const side = fieldSideKey(cv.id === "botBoard" ? "bot" : "player");
+  const box = ensureFieldBox(cv);
+  const wDev = cellDev * COLS, fieldHDev = cellDev * fieldRowsNow();
+  /* 1) 先摆好布局盒（画布不参与布局，尺寸变化不会移动场地） */
+  if(box){
+    box.style.width = (wDev / dpr) + "px";
+    box.style.height = (fieldHDev / dpr) + "px";
+  }
+  /* 2) 量场地顶上方剩余空间 → 画布向上多画这么多设备像素 */
+  const upDev = fieldUpDevNow(box);
+  FIELD_UP_DEV[side] = upDev;
+  FIELD_UP_ROWS[side] = upDev / cellDev;
+  const hDev = fieldHDev + upDev;
   if(cv.width !== wDev) cv.width = wDev;
   if(cv.height !== hDev) cv.height = hDev;
   const b = canvasBorderBox(cv);   // #board 现在 border:0；保留补偿逻辑以兼容旧样式
@@ -2225,15 +2542,18 @@ function snapFieldWraps(){
     snap.x = 0; snap.y = 0;
     if(!wrap || !cv) continue;
     if(getComputedStyle(wrap).display === "none"){ wrap.style.left = ""; wrap.style.top = ""; continue; }
+    /* 对齐的基准是「场地盒子」（画布底边 = 盒子底边，但画布向上溢出到场地顶上方，
+       画布自己的 top 不是场地顶）。 */
+    const anchor = fieldBoxFor(side) || cv;
     /* 先清掉上一轮的偏移 / 震动 transform，量到的才是真正的布局位置 */
     wrap.style.transform = "";
     wrap.style.left = "";
     wrap.style.top = "";
     let shiftX = 0, shiftY = 0;
     for(let pass = 0; pass < 2; pass++){
-      const rect = cv.getBoundingClientRect();
+      const rect = anchor.getBoundingClientRect();
       if(!(rect.width > 2) || !(rect.height > 2)){ shiftX = 0; shiftY = 0; break; }
-      const b = canvasBorderBox(cv);
+      const b = canvasBorderBox(anchor);
       const left = rect.left + b.l, top = rect.top + b.t;
       const dx = Math.round(left * dpr) / dpr - left;
       const dy = Math.round(top * dpr) / dpr - top;
@@ -2262,72 +2582,32 @@ function applyFieldTransform(sx, sy){
 }
 function px(n){ return Math.round(n * dpr); }
 /* SECTION: 超屏视野（overflow view）
-   在主场地可见区（VIS_ROWS = 20.5 行）上方显示 OVER_ROWS 行缓冲视野里的方块：
+   在主场地可见区（VIS_ROWS = 20.5 行）上方显示缓冲视野里的方块：
    已锁方块（含垃圾格 G）与处于高位的当前块。只影响绘制 / 布局，
    碰撞、计分、BOT 决策等游戏逻辑仍然只用原来的 10×40 矩阵。
 
-   两套显示方案（由设置决定）：
-   ① 默认「外侧悬空」：场地布局与关闭超屏视野时完全一样（20.5 行预算、cell 不变、位置不变）。
-      缓冲行方块画在一块 position:fixed 的透明 overlay canvas 上，叠在页面空间里向上延伸，
-      不占布局。没有缓冲内容时 overlay 全透明 → 视觉上完全不存在（没有常驻暗条 / 占位）。
+   单块绘制区（见上面的 sizeFieldCanvas）：只有一块场地画布，场地那 20.5 行是实心板
+   （外观在 #boardBox 上），画布向上溢出到屏幕最上方的那一段是**透明**的。
+   照攻击条的做法绝对定位、底边贴场地底边。可见场地尺寸 / 位置完全不变。
+   两套模式：
+   ① 默认（overflowReserve=false）：画布向上多画 FIELD_UP_DEV 设备像素（场地顶到屏幕顶，最多 20 行）；
+      地形 / 当前块 / 阴影块 / 垃圾抬升预览 / 生成位 ❌ 画在透明区域里，可以盖在顶栏上面。
    ② overflowReserve === true（可选开关，默认关，仅在超屏视野开启时生效）：
-      旧的「22 行」方案 —— cell 按 20.5+OVER_ROWS 行预算缩小，顶部条带是 board-wrap 的
-      流式子元素、占布局内空间，主场地整体下移。
-   两套方案的坐标映射一致：条带底边与主场地可见区顶边（矩阵行 19.5）重合，
-   y(r) = (r - BUF + 0.5 + OVER_ROWS) * cell。行 18 完整显示在画布外，行 19 上半格在画布、
-   下半格在主场地顶部半格，接缝连续；高出行 19 的当前块格子也会画到画布外侧。
-   画布位图保持透明（深色底由 CSS background 提供 / 外侧模式只在有内容时按内容包围盒画一块
-   深色底），这样测试钩子用 getImageData 的非透明像素就能真正量到“有没有画东西”。 */
-let ovCvL = null, ovCvR = null;          // 预留模式：board-wrap 里的流式条带
-let ovOutL = null, ovOutR = null;        // 默认模式：body 上 position:fixed 的透明 overlay
-const ovOutSig = { player:"", bot:"" };  // overlay 几何签名缓存：位置没变就不写样式
-function ovCanvasFor(side){
-  const id = side === "bot" ? "overflowBot" : "overflowBoard";
-  let cv = document.getElementById(id);
-  if(cv) return cv;
-  const wrap = document.getElementById(side === "bot" ? "botWrap" : "boardWrap");
-  const boardCv = document.getElementById(side === "bot" ? "botBoard" : "board");
-  if(!wrap || !boardCv) return null;
-  cv = document.createElement("canvas");
-  cv.id = id;
-  cv.className = "overflow-view";
-  cv.setAttribute("aria-hidden", "true");
-  /* 内联样式：两页共用同一引擎，模板不必重复维护；视觉与 #board 保持同一套深色底 / 细边框 / 阴影。
-     边框用 box-shadow 外圈代替 border：不占盒模型，条带内容尺寸可以和场地内容盒严格相等。 */
-  cv.style.cssText = "display:none;width:0;height:0;background:#080b18;border:0;border-radius:0;" +
-    "box-shadow:0 0 0 1px var(--line),0 0 0 1px #000 inset,0 -12px 30px rgba(0,0,0,.42);touch-action:none;";
-  wrap.insertBefore(cv, boardCv);
-  return cv;
-}
-/* 默认外侧模式的 overlay：挂在场地 wrap 里（与攻击条同一思路：position:absolute + 底部/顶部对齐），
-   高度可以超出场地画布向上延伸；因为是 wrap 的子元素，屏幕震动/布局变化会跟着场地一起动，
-   不需要每帧用 getBoundingClientRect 同步。透明、不接收鼠标事件，也不影响布局。 */
-function ovOuterCanvasFor(side){
-  const id = side === "bot" ? "overflowOutBot" : "overflowOut";
-  let cv = document.getElementById(id);
-  if(cv) return cv;
-  cv = document.createElement("canvas");
-  cv.id = id;
-  cv.className = "overflow-out";
-  cv.setAttribute("aria-hidden", "true");
-  cv.style.cssText = "position:absolute;left:0;top:0;display:none;width:0;height:0;pointer-events:none;z-index:5;" +
-    "background:transparent;border:0;padding:0;margin:0;";
-  const wrap = document.getElementById(side === "bot" ? "botWrap" : "boardWrap");
-  if(wrap) wrap.appendChild(cv);
-  else (document.body || document.documentElement).appendChild(cv);
-  return cv;
-}
+      把 OVER_ROWS 行算进场地布局（22 行单画布），cell 按 22 行预算取小，不再向上溢出。
+   两种模式的坐标映射一致：场地顶在画布 y = FIELD_UP_DEV[side]，
+   y(r) = 场地顶 + (r - FIELD_TOP_ROW) * cell；r < FIELD_TOP_ROW 的缓冲行落在画布上方。 */
+/* 旧的「第二块画布」方案已删除：缓冲行 / 高亮 / 垃圾预览 / 生成位 ❌ 全部画在场地画布上（见 sizeFieldCanvas）。 */
 function ensureOverflowCanvases(){
-  if(!ovCvL) ovCvL = ovCanvasFor("player");
-  if(!ovCvR) ovCvR = ovCanvasFor("bot");
-  if(!ovOutL) ovOutL = ovOuterCanvasFor("player");
-  if(!ovOutR) ovOutR = ovOuterCanvasFor("bot");
+  /* 旧方案的两块 overlay（#overflowBoard 预留条带 / #overflowOut 外侧悬空）已废弃：
+     现在缓冲行直接画在场地画布上方（单块绘制区，见 sizeFieldCanvas）。
+     这里只负责把旧版本留下的元素清掉，避免它们叠在新画布上。 */
+  removeLegacyOverlayCanvases();
 }
-function hideOverflowCanvas(cv){
-  if(!cv) return;
-  cv.style.display = "none";
-  cv.style.width = "0px"; cv.style.height = "0px";
-  if(cv.width || cv.height){ cv.width = 0; cv.height = 0; }
+function removeLegacyOverlayCanvases(){
+  for(const id of ["overflowBoard", "overflowBot", "overflowOut", "overflowOutBot", "gpTopOverlay", "gpTopOverlayBot"]){
+    const e = document.getElementById(id);
+    if(e && e.parentNode) e.parentNode.removeChild(e);
+  }
 }
 function botWrapVisible(){
   const w = el("botWrap");
@@ -2335,35 +2615,9 @@ function botWrapVisible(){
 }
 /* 预留模式的流内条带：内容位图 = cellDev*COLS × cellDev*OVER_ROWS（整数设备像素），
    CSS 尺寸 = 位图/dpr；它与场地画布同宽、同一设备像素网格，条带内容底边正好接场地内容顶边。 */
-function sizeOverflowStrip(cv){
-  if(!cv) return;
-  const wDev = cellDev * COLS, hDev = cellDev * OVER_ROWS;
-  if(cv.width !== wDev) cv.width = wDev;
-  if(cv.height !== hDev) cv.height = hDev;
-  const b = canvasBorderBox(cv);
-  cv.style.display = "block";
-  cv.style.width = (wDev / dpr + b.l + b.r) + "px";
-  cv.style.height = (hDev / dpr + b.t + b.b) + "px";
-  cv.style.maxWidth = "none";
-}
-/* 布局后调用：预留模式按当前 cell 摆好流内条带（并把 wrap 改竖排）；
-   外侧模式的 overlay 位置在 draw() 里按场地 rect 实时同步；关闭 / 预留 / BOT 隐藏时清零隐藏。 */
+/* 布局后调用：清理旧版 overlay 元素（现在不需要第二块画布）。 */
 function layoutOverflow(){
-  ensureOverflowCanvases();
-  const reserve = overflowReserveOn();
-  const items = [
-    { cv: ovCvL, wrap: el("boardWrap") },
-    { cv: ovCvR, wrap: el("botWrap") }
-  ];
-  for(const it of items){
-    if(it.wrap) it.wrap.style.flexDirection = "";   // 预留模式已改为单块 22 行画布，不再竖排条带
-    if(it.cv) hideOverflowCanvas(it.cv);            // 旧的流内条带不再使用
-  }
-  // 外侧 overlay：只在「超屏视野开 + 非预留模式」时显示；BOT 场地不可见时右侧也清零
-  ovOutSig.player = ""; ovOutSig.bot = "";
-  const outer = overflowViewOn() && !reserve;
-  if(!outer){ hideOverflowCanvas(ovOutL); hideOverflowCanvas(ovOutR); return; }
-  if(!botWrapVisible()) hideOverflowCanvas(ovOutR);
+  removeLegacyOverlayCanvases();
 }
 /* ---------- overlay 与场地共用的设备像素网格 ----------
    把「场地画布内容盒」的几何一次算清（CSS / 设备像素都给）。超屏视野的外侧 overlay、
@@ -2373,237 +2627,11 @@ function layoutOverflow(){
      · 纵向：overlay 底边 = 场地内容盒顶边（整数设备像素），overlay 里行 r 的顶边
        = H + (r-19.5)*cellDev；
      · 位置写成「目标设备像素 / dpr」的 CSS 值，和场地共用同一设备像素网格。 */
-function fieldContentGeom(boardCv){
-  if(!boardCv || !boardCv.getBoundingClientRect) return null;
-  const rect = boardCv.getBoundingClientRect();
-  if(!(rect.width > 2) || !(rect.height > 2)) return null;
-  const b = canvasBorderBox(boardCv);
-  const w = rect.width - b.l - b.r, h = rect.height - b.t - b.b;
-  if(!(w > 2) || !(h > 2)) return null;
-  const wrap = boardCv.parentElement || document.body;
-  const wr = wrap && wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : { left: 0, top: 0 };
-  const wb = wrap ? canvasBorderBox(wrap) : { l: 0, t: 0 };
-  /* 场地 wrap 已吸附到整数设备像素，round 只是消掉浮点误差；overlay 是 wrap 内的绝对定位
-     元素（包含块 = wrap 的 padding box / 边框内沿），所以位置要换成相对 wrap 的 CSS 偏移。 */
-  return {
-    wDev: cellDev * COLS,          // 与场地画布位图宽严格一致
-    hDev: cellDev * fieldRowsNow(),
-    cellDev: cellDev,
-    leftDev: Math.round((rect.left + b.l) * dpr),
-    topDev: Math.round((rect.top + b.t) * dpr),
-    wrapPadLeft: wr.left + wb.l,
-    wrapPadTop: wr.top + wb.t
-  };
-}
-/* 顶部 overlay 的完整几何：位图尺寸 + 相对 wrap 的 CSS 位置。
-   maxUpRows = 向上最多画几行（外侧超屏视野 19.5 行；垃圾预览 / ❌ 顶部 overlay 20 行）。
-   高度取「场地顶边到视口顶」与 maxUpRows 的较小值，至少半格（与旧行为一致）。 */
-function fieldTopOverlayGeom(boardCv, maxUpRows){
-  const g = fieldContentGeom(boardCv);
-  if(!g) return null;
-  const spaceUpDev = Math.max(0, g.topDev);
-  const maxUpDev = Math.max(1, Math.round(maxUpRows * cellDev));
-  const hDev = Math.max(Math.round(cellDev / 2), Math.min(spaceUpDev, maxUpDev));
-  return {
-    wDev: g.wDev, hDev: hDev, cellDev: g.cellDev,
-    leftDev: g.leftDev, topDev: g.topDev,
-    leftCss: g.leftDev / dpr - g.wrapPadLeft,          // overlay 左边（相对 wrap padding box）
-    topCss: (g.topDev - hDev) / dpr - g.wrapPadTop     // overlay 上边：底边 = 场地内容顶边
-  };
-}
-/* 只在几何变化时改样式 / 位图尺寸（每帧 draw 都会调用，避免无谓的样式失效） */
-function ovPlaceOuter(cv, g, sigKey){
-  if(!cv || !g) return;
-  const sig = [g.leftCss.toFixed(3), g.topCss.toFixed(3), g.wDev, g.hDev, dpr].join("|");
-  if(ovOutSig[sigKey] !== sig){
-    ovOutSig[sigKey] = sig;
-    cv.style.display = "block";
-    cv.style.width = (g.wDev / dpr) + "px";
-    cv.style.height = (g.hDev / dpr) + "px";
-    cv.style.left = g.leftCss.toFixed(4) + "px";
-    cv.style.top = g.topCss.toFixed(4) + "px";
-    if(cv.width !== g.wDev) cv.width = g.wDev;
-    if(cv.height !== g.hDev) cv.height = g.hDev;
-  }else if(cv.style.display === "none"){
-    cv.style.display = "block";
-  }
-}
-function ovRowY(r){ return (r - BUF + 0.5 + OVER_ROWS) * cell; }
-/* 画预留模式的流内条带（旧方案）：boardRef = 主矩阵（玩家 board / BOT BotField.board），
-   curPiece = 当前块，clearRows = 正在消除的行（与主场地一样先跳过）。 */
-function drawOverflowView(cv, boardRef, curPiece, clearRows, curAlpha, divider, side){
-  if(!cv || !overflowReserveOn() || cv.style.display === "none") return;
-  const W = cv.width, H = cv.height;
-  if(!W || !H) return;
-  const ctx = cv.getContext("2d");
-  ctx.clearRect(0, 0, W, H);
-  /* 预留模式：条带底部 1.5 行补上生成区高亮，使高亮从 22 行可视区最上方开始、
-     合计 4 行（条带 1.5 + 主场地 2.5）。渐变按主场地高亮的斜率向上外推，
-     条带底边颜色 = 主场地高亮顶边颜色 → 两段拼起来是一条连续渐变的色带，没有接缝/色差。 */
-  const isBot = side === "bot";
-  const tintRgb = isBot ? "255,110,150" : "46,230,246";
-  const mainTopA = isBot ? 0.10 : 0.13;              // 主场地高亮顶边（= 条带底边）
-  const slope = isBot ? (0.06 / 2.5) : (0.06 / 2.5); // 主场地高亮向下淡出的斜率（每行）
-  const stripTopA = mainTopA + 1.5 * slope;
-  const tg = ctx.createLinearGradient(0, 0, 0, Math.max(1, H));
-  tg.addColorStop(0, "rgba(" + tintRgb + "," + stripTopA.toFixed(3) + ")");
-  tg.addColorStop(1, "rgba(" + tintRgb + "," + mainTopA.toFixed(3) + ")");
-  ctx.fillStyle = tg;
-  ctx.fillRect(0, 0, W, H);
-  const hair = Math.max(1, Math.round(dpr));
-  /* 网格：竖线贯穿；横线只画缓冲行边界（画布底边另画一条有颜色的分隔线）。
-     用 fillRect 画整数设备像素宽度的实心线（不用 stroke）：坐标全在整数设备像素上，
-     线宽 = round(dpr) 设备像素，线内纯色、没有抗锯齿灰边。 */
-  const lw = Math.max(1, Math.round(dpr));
-  const half = lw >> 1;
-  ctx.fillStyle = "rgba(120,140,200,.10)";
-  for(let c=1;c<COLS;c++){
-    const x = px(c*cell) - half;
-    ctx.fillRect(x, 0, lw, H);
-  }
-  /* 条带只显示矩阵行 18/19（行 19 上半格）；18 是行 18 顶边、19 是行 18/19 的交界。 */
-  for(let r=BUF-2; r<BUF; r++){
-    const y = px(ovRowY(r)) - half;
-    if(y < 0 || y > H) continue;
-    ctx.fillRect(0, y, W, lw);
-  }
-  // 已锁方块：矩阵行 18/19（行 19 上半格露出），和主场地行 19 下半格拼成完整一行
-  const groups = new Map();
-  for(let r=BUF-2; r<BUF; r++){
-    if(r < 0) continue;
-    if(clearRows && clearRows.indexOf(r) >= 0) continue;
-    for(let c=0;c<COLS;c++){
-      const cd = boardRef[r][c]; if(!cd) continue;
-      let g = groups.get(cd.id);
-      if(!g){ g = { t: cd.t, id: cd.id, cells: [] }; groups.set(cd.id, g); }
-      g.cells.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(ovRowY(r)), y1: px(ovRowY(r+1)) });
-    }
-  }
-  for(const g of groups.values()){
-    drawPieceGroup(ctx, g.cells, g.t, function(q, dr, dc){
-      const rr = q.r + dr, cc = q.c + dc;
-      if(rr < 0 || rr >= TOT || cc < 0 || cc >= COLS) return false;
-      const nb = boardRef[rr][cc];
-      return !!nb && nb.id === g.id;
-    }, 1);
-  }
-  // 当前块：只画落在缓冲行里的格子（visible 区里的格子由主场地画），
-  // same() 用整块的全部格子判断，跨画布接缝处不会被误画成断开的边。
-  if(curPiece){
-    const all = {};
-    const cells = [];
-    for(const q of occupied(curPiece.type, curPiece.rot, curPiece.x, curPiece.y)){
-      const c = q[0], r = q[1];
-      if(r < 0) continue;
-      all[r + "," + c] = 1;
-      if(r >= BUF) continue;
-      cells.push({ r: r, c: c, x0: px(c*cell), x1: px((c+1)*cell), y0: px(ovRowY(r)), y1: px(ovRowY(r+1)) });
-    }
-    if(cells.length){
-      drawPieceGroup(ctx, cells, curPiece.type, function(q, dr, dc){ return !!all[(q.r + dr) + "," + (q.c + dc)]; },
-        curAlpha == null ? 1 : curAlpha);
-    }
-  }
-  /* 条带底部不再画分隔线：高亮跨条带/主场地连续，任何一条横线都会被看成「接缝」。
-     行 18/19 的边界由网格线区分即可。 */
-}
-/* 默认外侧模式：把缓冲行内容画到场地画布外侧（上方）的透明 overlay 上。
-   boardCv = 主场地画布（#board / #botBoard），boardRef = 主矩阵，curPiece = 当前块，
-   clearRows = 正在消除的行（与主场地一致先跳过）。
-   没有缓冲内容时 overlay 直接 display:none —— 不画底、不留暗条、不占位、DOM 上也不可见。 */
-function drawOverflowOuter(cv, boardCv, boardRef, curPiece, clearRows, curAlpha, sigKey){
-  if(!cv) return;
-  const active = overflowViewOn() && !overflowReserveOn();
-  const g = active ? fieldTopOverlayGeom(boardCv, BUF - 0.5) : null;
-  if(!active || !g){
-    if(cv.style.display !== "none") hideOverflowCanvas(cv);
-    ovOutSig[sigKey] = "";
-    return;
-  }
-  // 位图尺寸由几何算出（与场地共用同一设备像素网格），内容为空时连样式都不写
-  const W = g.wDev, H = g.hDev;
-  if(!boardRef){
-    if(cv.style.display !== "none") hideOverflowCanvas(cv);
-    ovOutSig[sigKey] = "";
-    return;
-  }
-  /* 列 / 行坐标直接用设备像素格宽 cellDev（= 场地画布位图宽/COLS），不再用实测 rect 反推：
-     overlay 位图宽 == 场地位图宽，同一列在两边落在完全相同的设备像素列上。 */
-  const X0 = function(c){ return c * g.cellDev; };
-  const X1 = function(c){ return (c + 1) * g.cellDev; };
-  /* 纵向映射（画布坐标，顶=0、底=H）：画布底边 = 场地可见区顶边 = 矩阵行 19.5。
-     行 r 的顶边 y = H + (r − 19.5)×cellDev；cellDev 是偶数 → 半格也是整数设备像素。
-     高度 H 会随「场地顶到视口顶」的空间变化，所以上面能一直画到屏幕最上方。 */
-  const Y0 = function(r){ return H + (r - FIELD_TOP_ROW) * g.cellDev; };
-  const Y1 = function(r){ return H + (r - 18.5) * g.cellDev; };
-  /* 从「画布顶边还能看见的最上面一行」开始扫，向上最多到矩阵行 0 */
-  const startRow = Math.max(0, Math.min(BUF - 1, Math.floor(18.5 - H / g.cellDev)));
-  // 直接叠加：不画内容包围盒底色/描边（此前那层深色圆角框就是用户看到的外侧边框）。
-  // 已锁方块：从 startRow 开始、多取一行让半格接缝连续。
-  const groups = new Map();
-  for(let r = startRow; r < BUF; r++){
-    if(r < 0) continue;
-    if(clearRows && clearRows.indexOf(r) >= 0) continue;
-    for(let c = 0; c < COLS; c++){
-      const cd = boardRef[r][c]; if(!cd) continue;
-      const x0 = X0(c), x1 = X1(c), y0 = Y0(r), y1 = Y1(r);
-      let grp = groups.get(cd.id);
-      if(!grp){ grp = { t: cd.t, id: cd.id, cells: [] }; groups.set(cd.id, grp); }
-      grp.cells.push({ r: r, c: c, x0: x0, x1: x1, y0: y0, y1: y1 });
-    }
-  }
-  // 当前块：只画行号 < BUF 的格子（可见区里的格子由主场地画）；
-  // same() 用整块全部格子判断，跨 overlay 接缝不会被误画成断开。
-  let curCells = null, curSet = null;
-  if(curPiece){
-    curCells = []; curSet = {};
-    for(const q of occupied(curPiece.type, curPiece.rot, curPiece.x, curPiece.y)){
-      const c = q[0], r = q[1];
-      if(r < 0) continue;
-      curSet[r + "," + c] = 1;
-      if(r >= BUF) continue;
-      const x0 = X0(c), x1 = X1(c), y0 = Y0(r), y1 = Y1(r);
-      curCells.push({ r: r, c: c, x0: x0, x1: x1, y0: y0, y1: y1 });
-    }
-    if(!curCells.length) curCells = null;
-  }
-  if(!groups.size && !curCells){
-    // 没有缓冲内容：overlay 直接隐藏（下一次有内容时按签名重新定位 + 重建位图）
-    if(cv.style.display !== "none") hideOverflowCanvas(cv);
-    ovOutSig[sigKey] = "";
-    return;
-  }
-  ovPlaceOuter(cv, g, sigKey);
-  const ctx = cv.getContext("2d");
-  ctx.clearRect(0, 0, W, H);
-  // 直接叠加在页面上：不画深色底/圆角框/描边，只画方块本体（与 AI 页可视化同风格）。
-  for(const grp of groups.values()){
-    drawPieceGroup(ctx, grp.cells, grp.t, function(q, dr, dc){
-      const rr = q.r + dr, cc = q.c + dc;
-      if(rr < 0 || rr >= TOT || cc < 0 || cc >= COLS) return false;
-      const nb = boardRef[rr][cc];
-      return !!nb && nb.id === grp.id;
-    }, 1);
-  }
-  if(curCells){
-    drawPieceGroup(ctx, curCells, curPiece.type, function(q, dr, dc){
-      return !!curSet[(q.r + dr) + "," + (q.c + dc)];
-    }, curAlpha == null ? 1 : curAlpha);
-  }
-}
 function drawOverflowLeft(){
-  if(overflowReserveOn()){
-    if(ovCvL) hideOverflowCanvas(ovCvL);   // 预留模式：缓冲行由 22 行主画布直接画，不再用条带
-    return;
-  }
-  drawOverflowOuter(ovOutL, cvBoard, board, cur, clearing, grounded ? 0.92 : 1, "player");
+  /* 已并入主画布：缓冲行由 FieldView.drawStack 直接画（见 sizeFieldCanvas / metrics.upRows）。 */
 }
 function drawOverflowBot(){
-  if(overflowReserveOn()){
-    if(ovCvR) hideOverflowCanvas(ovCvR);   // 同上
-    return;
-  }
-  drawOverflowOuter(ovOutR, el("botBoard"), BotField.board, BotField.cur, BotField.clearing, 1, "bot");
+  /* 同上。 */
 }
 /* ============================================================
    SECTION: 统一场地渲染（FieldView）
@@ -2630,41 +2658,58 @@ const FIELD_THEMES = {
   }
 };
 const FieldView = (function(){
-  /* 一块场地的像素口径：cell = CSS px/格，dpr = 设备像素比，fieldTopRow = 画布顶边对应的矩阵行 */
-  function metrics(cellIn, dprIn, fieldTopRowIn){
-    const m = { cell: cellIn, dpr: dprIn, fieldTopRow: fieldTopRowIn };
-    m.rowY = function(r){ return (r - m.fieldTopRow) * m.cell; };
+  /* 一块场地的像素口径：cell = CSS px/格，dpr = 设备像素比，fieldTopRow = 画布顶边对应的矩阵行。
+     opts.upRows = 场地顶上方还显示几行（单块绘制区：缓冲行 / 高位当前块 / 预览线可以画到场地外侧）。
+     场地顶在画布里的位置 = upRows 行，所以 rowY() 已经包含这段偏移；y<0 不再表示「画布外」，
+     而是「场地顶上方 0~upRows 行」——同一块画布继续画，不需要第二块 overlay。 */
+  function metrics(cellIn, dprIn, fieldTopRowIn, opts){
+    const o = opts || {};
+    const m = {
+      cell: cellIn, dpr: dprIn, fieldTopRow: fieldTopRowIn,
+      upRows: Math.max(0, Number(o.upRows) || 0)
+    };
+    m.y0Css = m.upRows * m.cell;                 // 场地顶在画布里的 CSS y
+    m.y0Dev = Math.round(m.y0Css * m.dpr);
+    m.firstRow = Math.max(0, Math.floor(m.fieldTopRow - m.upRows));
+    m.rowY = function(r){ return m.y0Css + (r - m.fieldTopRow) * m.cell; };
     m.px = function(n){ return Math.round(n * m.dpr); };
     return m;
   }
-  /* 棋盘：底色 → 顶部高亮条 → 网格 → 已锁方块（按块分组）→ 消行闪白 → [opts.between] → 当前块 / 幽灵 */
+  /* 棋盘：底色 → 顶部高亮条 → 网格 → 已锁方块（按块分组）→ 消行闪白 → [opts.between] → 当前块 / 幽灵
+     单块绘制区：画布 = 场地上方 upRows 行 + 场地本身（底边仍是场地底边），
+     所以 rowY() 带 y0 偏移；矩阵行 < fieldTopRow 的缓冲行会画在场地顶上方，不再需要第二块 overlay。 */
   function drawStack(ctx, m, st, theme, opts){
     opts = opts || {};
     const W = ctx.canvas.width, H = ctx.canvas.height;
     const cell = m.cell, rowY = m.rowY, px = m.px;
+    const y0 = px(m.y0Css || 0);                  // 场地顶在画布里的设备像素 y
+    const fieldH = Math.max(0, H - y0);            // 场地（20.5 行）自己的高度
     const boardRef = st.board;
+    /* 只有场地那 20.5 行是实心板；画布向上溢出的区域保持透明，
+       只画地形 / 当前块 / 幽灵 / 预览线 / ❌（它们会盖在顶栏上面）。 */
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "#080b18"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#080b18"; ctx.fillRect(0, y0, W, fieldH);
     const tintRows = (st.tintRows != null) ? st.tintRows : TOP_TINT;
     const tintH = px(tintRows * cell);
-    const grad = ctx.createLinearGradient(0, 0, 0, Math.max(1, tintH));
+    const grad = ctx.createLinearGradient(0, y0, 0, Math.max(1, y0 + tintH));
     for(const s of theme.tint) grad.addColorStop(s[0], s[1]);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, tintH);
+    ctx.fillRect(0, y0, W, Math.min(tintH, fieldH));
     const hair = Math.max(1, Math.round(m.dpr));
     ctx.fillStyle = theme.hair;
-    ctx.fillRect(0, Math.max(0, tintH - hair), W, hair);
+    ctx.fillRect(0, Math.max(0, y0 + Math.min(tintH, fieldH) - hair), W, hair);
     const gridLw = Math.max(1, Math.round(m.dpr)), gridHalf = gridLw >> 1;
     ctx.fillStyle = theme.grid;
-    for(let c=1;c<COLS;c++) ctx.fillRect(px(c*cell) - gridHalf, 0, gridLw, H);
-    for(let r=Math.ceil(m.fieldTopRow);r<TOT;r++){
+    for(let c=1;c<COLS;c++) ctx.fillRect(px(c*cell) - gridHalf, y0, gridLw, fieldH);
+    /* 横线只画在场地内（缓冲行不再有网格：上方是透明区） */
+    for(let r=Math.max(1, m.firstRow);r<TOT;r++){
       const gy = px(rowY(r)) - gridHalf;
-      if(gy < 0 || gy > H) continue;
+      if(gy < y0 || gy > H) continue;
       ctx.fillRect(0, gy, W, gridLw);
     }
     /* 固定块：按「块编号」分组后再画（图案皮肤需要整块裁剪，纹路才能跨格子连续） */
     const groups = new Map();
-    for(let r=Math.max(0, Math.ceil(m.fieldTopRow)-1);r<TOT;r++){
+    for(let r=m.firstRow;r<TOT;r++){
       if(st.clearing && st.clearing.indexOf(r) >= 0) continue;
       for(let c=0;c<COLS;c++){
         const cd = boardRef[r][c]; if(!cd) continue;
@@ -2774,38 +2819,31 @@ const FieldView = (function(){
   return { metrics: metrics, drawStack: drawStack, miniLayout: miniLayout, drawMini: drawMini, drawInto: drawInto };
 })();
 function draw(){
-  gpTopPassBegin();   // 每帧重置「顶部 overlay 用过没有」；用过的保持显示，没用过的在本帧末尾隐藏
   if(versusMode() && !meleeMode()) drawBotBoard();
-  else {
-    if(ovOutR && ovOutR.style.display !== "none"){
-      // 非对战模式 / 混战（右侧没有 BOT 场地画布）BOT 场地隐藏：外侧 overlay 是挂在 body 上的固定层，必须显式收掉旧内容
-      hideOverflowCanvas(ovOutR);
-      ovOutSig.bot = "";
-    }
-    gpTopEnd("bot");
-  }
   /* 攻击条：人机对战画双方；单人反噬练习只画自己的 backfirePending；其余模式清像素并隐藏 */
   drawAttackBars();
-  /* 屏幕震动：只位移玩家场地容器（含遮罩、飘字、overlay canvas）。
+  /* 屏幕震动：只位移玩家场地容器（含遮罩、飘字、单块绘制区）。
      设备像素吸附不在这里做（用 position:relative 的亚像素偏移，见 snapFieldWraps）：
      translate3d 会生成合成层，dpr=1.25 时按 0.5 设备像素重采样 → 画布反而变糊。 */
   applyFieldTransform(shakeX + garbageJitterX, shakeY + garbageJitterY);
   const W = cvBoard.width, H = cvBoard.height;
-  /* 主场地：统一渲染器（和 BOT 场地 / 混战里每块场地同一份实现） */
-  FieldView.drawStack(ctxB, FieldView.metrics(cell, dpr, FIELD_TOP_ROW), {
+  /* 主场地：统一渲染器（和 BOT 场地 / 混战里每块场地同一份实现）。
+     画布 = 场地 + 上方缓冲行（upRows），所以缓冲行 / 高位当前块 / 幽灵、
+     垃圾抬升预览与生成位 ❌ 都在这同一块画布上画，不再需要第二块 overlay。 */
+  FieldView.drawStack(ctxB, FieldView.metrics(cell, dpr, FIELD_TOP_ROW, {
+    upRows: FIELD_UP_ROWS.player
+  }), {
     board: board, clearing: clearing, clearAcc: clearAcc, cur: cur,
     ghostY: (cur && tune.ghost) ? ghostY() : null,
     alpha: grounded ? 0.92 : 1,
-    tintRows: TOP_TINT + (overflowReserveOn() ? 1.5 : 0),
-    between: function(){ drawOverflowLeft(); }
+    tintRows: TOP_TINT + (overflowReserveOn() ? 1.5 : 0)
   }, FIELD_THEMES.player);
   // 垃圾行抬升预览：叠加在最上层（只多画一条虚线，不改游戏状态；没有待受攻击时什么都不画）
   drawGarbagePreview(ctxB, board, gpPendingLinesLeft(), W, H, "player");
-  // 方块阻挡预警：下一块「实际生成位」的红色 ❌（可见区 → 主场地；上方 → 顶部 overlay）+ HOLD / 场地红色外发光
+  // 方块阻挡预警：下一块「实际生成位」的红色 ❌（可见区与场地上方同一块画布）+ HOLD / 场地红色外发光
   bwDrawSpawnX(ctxB, cvBoard, "player", board, queue[0], gpPendingLinesLeft(), W, H);
   bwUpdateSide("player");
   bwUpdateSide("bot");   // 非对战模式/混战右场地隐藏：这里顺手清掉可能残留的红影
-  gpTopEnd("player");
 }
 /* 方块皮肤
    ① flat  ：纯平面色（也是一种“图案”），块内完全平接，只在整块外圈有一点点明暗；
@@ -3816,8 +3854,8 @@ function updateHud(){
   };
   put(["hScore", "sScore"], score);
   put(["hLines", "sLines"], lines);
-  put(["hLevel", "sLevel"], level);
-  el("sMode").textContent = versusMode() ? ("人机对战 · " + versusPresetInfo().short) : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松"))));
+  put(["hLevel", "sLevel"], masterMode() ? ("M" + Math.max(10, level - 10)) : level);
+  el("sMode").textContent = versusMode() ? ("人机对战 · " + versusPresetInfo().short) : (garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : (masterMode() ? "大师" : "马拉松")))));
   el("sSpeed").textContent = gravityText();
   el("sTime").textContent = fmtTime(playMs);
   el("sPps").textContent = ppsNow().toFixed(2);
@@ -3873,7 +3911,7 @@ function renderTuneHints(){
   if(!hint) return; // 游玩界面已不再重复展示手感参数（都在设置里）
   hint.textContent = "";
   const tips = [
-    ["模式", garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : "马拉松")))],
+    ["模式", garbageTrainMode() ? ("垃圾训练 波" + gtWaves) : (soloNukeMode() ? "核弹练习" : (soloBackfireMode() ? "反噬练习" : (practiceMode() ? "练习" : (masterMode() ? "大师" : "马拉松"))))],
     ["重力", gravityText() + (speedG() >= 20 ? " · 20G（1200 格/秒）" : "")],
     ["DAS", tune.das + "ms"],
     ["ARR", tune.arr === 0 ? "即至" : tune.arr + "ms"],
@@ -3974,7 +4012,7 @@ function makeBotField(cfg){
     const seed0 = (typeof bagSeedActive === "function") ? (bagSeedActive() >>> 0) : 1;
     F.bagState = ((seed0 ^ Math.imul(0x9E3779B9, (C.index | 0) + 1)) >>> 0) || 1;
   }
-  F.reset = function(){
+  F.reset = function(empty){
     F.board = makeBoard(); F.bag = []; F.queue = []; F.queueEnd = [];
     F.cur = null; F.hold = null; F.canHold = true; F.pieces = 0; F.lines = 0; F.dead = false;
     F.combo = -1; F.b2b = false; F.b2bChain = 0;
@@ -3983,7 +4021,9 @@ function makeBotField(cfg){
     F.atk.length = 0; F.garbagePending = 0; F.plan = []; F.prePlan = [];
     const s = F.stats;
     s.pieces = 0; s.lines = 0; s.clear = [0, 0, 0, 0, 0]; s.atk = 0; s.taken = 0; s.maxH = 0; s.spin = 0;
-    F.ensureQueue(); F.spawn();
+    F.ensureQueue();
+    /* empty=true：只重置成空场 + 填好队列，不出第一块（混战倒计时期间用，倒计时结束再统一 F.spawn()） */
+    if(!empty) F.spawn();
   };
   F.ensureQueue = function(){
     /* 【挖掘挑战页 additive 钩子】BOT 实时试做：右场地重放题面解法，队列必须与左侧题面完全相同。

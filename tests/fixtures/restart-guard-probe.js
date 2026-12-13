@@ -19,7 +19,7 @@
   o.singleClick = { pieces: pieces, stayed: pieces === p0, armed: btn.className.indexOf("restart-armed") >= 0 };
 
   await w(500); await freshPieces();
-  var p1 = pieces; click(); await w(90); click(); await w(200);
+  var p1 = pieces; click(); await w(90); click(); await w(3400);
   o.doubleClick = { pieces: pieces, restarted: pieces < p1 };
 
   await w(400); await freshPieces();
@@ -30,7 +30,7 @@
   o.holdMid = { prog: pr ? pr.style.width : null, pieces: pieces };
   await w(550);
   btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
-  await w(220);
+  await w(3400);
   o.holdDone = { pieces: pieces, restarted: pieces < p2 };
 
   await w(300); await freshPieces();
@@ -45,12 +45,12 @@
   var p4 = pieces;
   keyR(); await w(140);
   o.keyFirst = { pieces: pieces, stayed: pieces === p4 };
-  keyR(); await w(220);
+  keyR(); await w(3400);
   o.keySecond = { pieces: pieces, restarted: pieces < p4 };
 
   await w(220);
   over = true; running = false; cur = null; await w(60);
-  click(); await w(250);
+  click(); await w(3400);
   o.notLive = { running: running, pieces: pieces };
   return JSON.stringify(o);
 })()

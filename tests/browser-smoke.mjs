@@ -3,7 +3,8 @@
    验证「构建产物在真实浏览器里能跑」：加载实验室页 → 检查 BOT Worker 起来、
    BOT_FLAG_NAMES 自动生成、对局推进、无未捕获异常。fast/standard 不跑它（11 秒级）。
    exit: 0 通过；1 失败。 */
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT } from "../tools/lib/bot-bundle.mjs";
@@ -344,8 +345,14 @@ out.bags = (window.__meleeBots || []).map(function (b) {
     first: groups.length ? groups[0].join("") : "" };
 });
 /* 攻击条：每块场地都要有一条（空的也在）；先清空再给前两块塞攻击，避免受前面战况影响 */
-(window.__meleeBots || []).forEach(function (b) { if (b.field) { b.field.atk.length = 0; b.field.garbagePending = 0; } });
-(window.__meleeBots || []).forEach(function (b, i) { if (i < 2) b.field.atk.push(4); });
+(window.__meleeBots || []).forEach(function (b, i) {
+  if (!b.field) return;
+  b.field.atk.length = 0;
+  b.field.garbagePending = 0;
+  b.staged.length = 0;              // 之前排队的待生效波也会成熟成红条
+  b.field.onAttack = function () {}; // 采样期间别再叠新攻击
+  if (i < 2) b.field.atk.push(4);
+});
 await wait(220);
 out.atkBars = (window.__meleeBots || []).map(function (b) {
   var cv = b.cvAtk; if (!cv || !cv.width) return null;
@@ -381,22 +388,41 @@ out.playerMini = (function () {
 paused = false; await wait(120);
 out.endless=endlessRules(); out.gravity=gravityText(); out.speedMs=speedMs(); out.lock=lockDelayMs(); out.resets=resetLimit(); out.level=level; out.interval=fallInterval();
 out.botPpsTime=2600;
-/* BOT 动作节拍：软降 20ms / 其它 30ms（给一个活着的 BOT 一段强制 soft 计划，测实际间隔） */
-var __cadBot = (window.__meleeBots || []).filter(function (b) { return b.alive; })[0];
-if (__cadBot) __cadBot.field.plan = ["soft", "soft", "soft", "soft", "soft", "soft", "hard"];
-await wait(700);
-out.cadence = (function () {
-  var acts = (__cadBot && __cadBot.acts) || [], soft = [], other = [];
+/* BOT 动作节拍：软降 20ms / 其它 30ms（给一个活着的 BOT 一段强制 soft 计划，测实际间隔）
+   ⚠ 旧探针只塞一次 plan、等 700ms：Worker / 出块窗口 / PPS 锁都可能把它吃掉，导致
+   softN=0 的偶发失败。现在每 80ms 重新塞一次（并清 actLockMs），直到采到 ≥3 个软降间隔。 */
+var __cadBot = null;
+function __cadenceOf(bot){
+  var acts = (bot && bot.acts) || [], soft = [], other = [];
   for (var i = 1; i < acts.length; i++){
     if (acts[i - 1].act === "hard") continue;          // 跨块间隙含 PPS 等待，不算节拍
     var dt = acts[i].t - acts[i - 1].t; if (dt <= 0) continue;
     (acts[i - 1].act === "soft" ? soft : other).push(dt);
   }
-  function avg(a){ var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return a.length ? Math.round(s / a.length * 10) / 10 : null; }
+  function avg(a){ var s = 0; for (var j = 0; j < a.length; j++) s += a[j]; return a.length ? Math.round(s / a.length * 10) / 10 : null; }
   return { softN: soft.length, softAvg: avg(soft), otherN: other.length, otherAvg: avg(other) };
-})();
-/* BOT 场地也按「当前规则」下落：马拉松 1 级 = 1000ms/格（锁死一个 BOT 的出手来观察） */
+}
+out.cadence = null;
+for (var __ci = 0; __ci < 20; __ci++){
+  __cadBot = (window.__meleeBots || []).filter(function (b) { return b.alive; })[0] || null;
+  if (__cadBot){
+    __cadBot.actLockMs = 0;
+    __cadBot.field.plan = ["soft", "soft", "soft", "soft", "soft", "soft", "hard"];
+  }
+  await wait(80);
+  if (__cadBot){
+    out.cadence = __cadenceOf(__cadBot);
+    if (out.cadence.softN >= 3) break;
+  }
+}
+/* BOT 场地也按「当前规则」下落：马拉松 1 级 = 1000ms/格（锁死一个 BOT 的出手来观察）
+   ⚠ 必须先等到某个 BOT 真的持有当前块：并行跑 vs/portfolio 时，探针走到这里可能刚好
+   所有 BOT 都在消行动画 / 出块间隔里（field.cur = null），旧探针会直接得到 grav=null。 */
 var __gravBot = (window.__meleeBots || []).filter(function (b) { return b.alive && b.field && b.field.cur; })[0];
+for (var __gi = 0; __gi < 30 && !__gravBot; __gi++) {
+  await wait(100);
+  __gravBot = (window.__meleeBots || []).filter(function (b) { return b.alive && b.field && b.field.cur; })[0];
+}
 out.grav = null;
 if (__gravBot){
   __gravBot.actLockMs = 1e12;
@@ -593,11 +619,15 @@ if (rMenu.code !== 0 || !pN || typeof pN === "string") { console.error("FAIL 主
 if (!pN.boot.open || pN.boot.screen !== "root" || !pN.boot.homeHidden) {
   console.error("FAIL 首屏不是主菜单 / 顶栏返回按钮没隐藏: " + JSON.stringify(pN.boot)); process.exit(1);
 }
-if (!(pN.boot.multiBadges || []).some((s) => /联机开发中/.test(s || ""))) {
-  console.error("FAIL 多人卡片上没有「联机开发中」角标: " + JSON.stringify(pN.boot.multiBadges)); process.exit(1);
+if (!(pN.boot.multiBadges || []).some((s) => /可加在线房间/.test(s || ""))) {
+  console.error("FAIL 多人卡片上没有「可加在线房间」角标（玩家页有 online.js）: " + JSON.stringify(pN.boot.multiBadges)); process.exit(1);
 }
-if (!/联机开发中/.test(pN.multi.lead) || !(pN.multi.tags || []).some((s) => /联机开发中/.test(s || ""))) {
-  console.error("FAIL 多人页标题/在线混战卡片没有写「联机开发中」: " + JSON.stringify(pN.multi)); process.exit(1);
+if (!/可加在线房间/.test(pN.multi.lead) || !(pN.multi.tags || []).some((s) => /3~8 人/.test(s || "")) || pN.multi.items !== 1) {
+  console.error("FAIL 多人页没有收成「只有混战」一张卡: " + JSON.stringify(pN.multi)); process.exit(1);
+}
+if (!pN.meleeOnlineForm || pN.meleeOnlineForm.screen !== "melee" ||
+  !pN.meleeOnlineForm.onlineForm || !pN.meleeOnlineForm.onlineName || !pN.meleeOnlineForm.joinBtn || pN.meleeOnlineForm.countChips !== 6) {
+  console.error("FAIL 混战开局设置里没有「加入在线房间」表单: " + JSON.stringify(pN.meleeOnlineForm)); process.exit(1);
 }
 if (pN.solo.screen !== "solo" || pN.solo.stack !== "root/solo" || pN.solo.items < 8) {
   console.error("FAIL 「单人模式」二级菜单不对: " + JSON.stringify(pN.solo)); process.exit(1);
@@ -959,4 +989,133 @@ if (!pLabLead.left || !(pLabLead.left.sh > 0) || !(pLabLead.left.noc > 0)) {
   console.error("FAIL 实验室左侧领先时没有 spawnHold: " + JSON.stringify(pLabLead.left)); process.exit(1);
 }
 console.log("PASS 实验室固定领先 2 块：存入 pps 也被 boot 改回 lead（0G/∞锁定）；右侧判定 true；左领先进入等待");
+
+/* 24) 游戏内「在线混战（测试）」：relay 服务器 + 引擎本地场地 + 全员准备
+   ----------------------------------------------------------------------------
+   · 服务器起在随机端口（relay-server，test 模式才能用 /debug）；
+   · 浏览器里的玩家走真实 UI：加入 → 等「真人B」进房 → 全员准备 → 3 秒倒计时；
+   · 倒计时结束前引擎必须还没启动（running=false / Melee.isOnline=false）；
+   · 开局后落块走 engine.js（不是 online.js 的输入层），/sync 能看到棋盘；
+   · 攻击 4 行先进待生效，500ms 后进 playerAtk（只进一次）；
+   · B 出局 → 结算/回房间；离开房间 → 回主菜单、服务器移除玩家。 */
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+function freePort() {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+}
+const ONLINE_PORT = await freePort();
+const onlineSrv = spawn(NODE, [path.join(ROOT, "tools/server/relay-server.mjs"), "--port=" + ONLINE_PORT], {
+  cwd: ROOT,
+  env: Object.assign({}, process.env, { ONLINE_TEST: "1" }),
+  stdio: "ignore",
+  windowsHide: true,
+});
+let pOL = null;
+let onlineDebug = null;
+let onlineFail = "";
+try {
+  const onlineBase = "http://127.0.0.1:" + ONLINE_PORT;
+  let onlineReady = false;
+  for (let i = 0; i < 80; i++) {
+    try { const r = await fetch(onlineBase + "/time"); if (r.ok) { onlineReady = true; break; } } catch (e) {}
+    await sleepMs(120);
+  }
+  if (!onlineReady) throw new Error("relay 服务器没起来：" + onlineBase);
+  const envOL = {
+    DSH_URL: onlineBase + "/game",
+    DSH_WAIT: "600",
+    CDP_PORT: "9452",
+    DSH_INIT: "window.__OL_SERVER=" + JSON.stringify(onlineBase) + ";",
+    DSH_POST_FILE: path.join(ROOT, "tests/fixtures/online-ingame-probe.js"),
+    DSH_LOG: "1",
+  };
+  const rOL = run(NODE, [path.join(ROOT, "_debug/cdp.js")], envOL, 180000);
+  try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rOL.out); if (m) pOL = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+  if (rOL.code !== 0 || !pOL || typeof pOL === "string") {
+    throw new Error("FAIL 在线混战探针失败：" + (rOL.out.slice(-1400) || JSON.stringify(pOL)));
+  }
+  if (!pOL.meleeScreen || pOL.meleeScreen.screen !== "melee" || !pOL.meleeScreen.onlineForm ||
+    !pOL.meleeScreen.joinBtn || pOL.meleeScreen.countChips !== 6) {
+    throw new Error("FAIL 在线房间没有并进原来的「混战 · 开局设置」: " + JSON.stringify(pOL.meleeScreen));
+  }
+  if (!pOL.room || pOL.room.phase !== "waiting" || pOL.room.targetPlayers !== 4 || pOL.room.humans !== 2 || pOL.room.botFill !== 2) {
+    throw new Error("FAIL 房间人数/准备/ BOT 补位不对: " + JSON.stringify(pOL.room));
+  }
+  if (pOL.beforeReady.phase !== "waiting" || pOL.beforeReady.running || pOL.beforeReady.melee ||
+    !pOL.beforeReady.readyBtn || pOL.beforeReady.menu !== true) {
+    throw new Error("FAIL 还没全员准备就启动了引擎: " + JSON.stringify(pOL.beforeReady));
+  }
+  if (!pOL.countdown || pOL.countdown.phase !== "countdown" || !(pOL.countdown.left > 1500)) {
+    throw new Error("FAIL 全员准备后没有 3 秒倒计时: " + JSON.stringify(pOL.countdown));
+  }
+  if (pOL.started.phase !== "playing" || !pOL.started.meleeOnline || !pOL.started.running ||
+    pOL.started.menu !== false || pOL.started.panels !== 3) {
+    throw new Error("FAIL 倒计时结束后没有用引擎开局: " + JSON.stringify(pOL.started));
+  }
+  if ((pOL.started.names || []).join("|") !== "真人B|BOT-1|BOT-2") {
+    throw new Error("FAIL 对手面板不是「真人 + 服务器 BOT」: " + JSON.stringify(pOL.started.names));
+  }
+  if (!pOL.remoteSync || pOL.remoteSync.pieces !== 7 || pOL.remoteSync.bots !== 2 || !(pOL.remoteSync.ink > 2000)) {
+    throw new Error("FAIL 对手面板没有从服务器快照画出场地（含 BOT）: " + JSON.stringify(pOL.remoteSync));
+  }
+  if (!(pOL.keys.piecesAfter >= 2)) {
+    throw new Error("FAIL 引擎键盘没有落块: " + JSON.stringify(pOL.keys));
+  }
+  if (!pOL.server || pOL.server.phase !== "playing" || !(pOL.server.pieces >= 2) ||
+    (pOL.server.names || []).join("|") !== "浏览器A|真人B|BOT-1|BOT-2") {
+    throw new Error("FAIL /sync / 服务器 BOT 名单不对: " + JSON.stringify(pOL.server));
+  }
+  if (!pOL.atkBefore || !pOL.atkBefore.staged.length || pOL.atkBefore.staged[0].rows !== 4 || pOL.atkBefore.atk.length) {
+    throw new Error("FAIL 攻击没有先进「待生效」队列: " + JSON.stringify(pOL.atkBefore));
+  }
+  const atkRows = (pOL.atkAfter.atk || []).reduce((a, b) => a + b, 0);
+  if (pOL.atkAfter.staged.length || atkRows !== 4) {
+    throw new Error("FAIL 500ms 后攻击没有只进一次攻击条（期望 4）: " + JSON.stringify(pOL.atkAfter));
+  }
+  if (pOL.ended.phase !== "ended" || !pOL.ended.started || pOL.ended.running ||
+    !pOL.ended.menu || pOL.ended.screen !== "melee" || pOL.ended.phaseText !== "本局结束" ||
+    !pOL.ended.you || pOL.ended.you.place !== 1 || !pOL.ended.melee || pOL.ended.melee.youPlace !== 1) {
+    throw new Error("FAIL 出局/结算状态不对: " + JSON.stringify({ ended: pOL.ended }));
+  }
+  if (pOL.backToRoom.phase !== "waiting" || pOL.backToRoom.melee || !pOL.backToRoom.menu ||
+    pOL.backToRoom.screen !== "melee" || pOL.backToRoom.ready !== false) {
+    throw new Error("FAIL 一局结束没有回原来的混战开局设置/清准备状态: " + JSON.stringify(pOL.backToRoom));
+  }
+  if (pOL.afterLeave.live || !pOL.afterLeave.menu || pOL.afterLeave.screen !== "melee") {
+    throw new Error("FAIL 离开房间没有留在混战设置/清理: " + JSON.stringify(pOL.afterLeave));
+  }
+  /* 服务器侧回查：A 已 leave，B 还在。keep-alive 旧 socket 可能 ECONNRESET，重试。 */
+  async function getDebug() {
+    let lastErr = null;
+    for (let i = 0; i < 4; i++) {
+      try { return await fetch(onlineBase + "/debug").then((r) => r.json()); }
+      catch (e) { lastErr = e; await sleepMs(200); }
+    }
+    throw lastErr;
+  }
+  onlineDebug = await getDebug();
+  const names = (onlineDebug.players || []).map((p) => p.name);
+  if (names.indexOf("浏览器A") >= 0 || names.indexOf("真人B") < 0) {
+    throw new Error("FAIL leave 后服务器房间名单不对: " + JSON.stringify(names));
+  }
+  console.log("PASS 在线混战（测试）：混战开局设置 → 加入房间 → 全员准备 → 3 秒倒计时才开引擎（" + pOL.countdown.left + "ms）→ " +
+    "引擎落块 " + pOL.keys.piecesAfter + " 块（服务器同步 " + pOL.server.pieces + "）→ 真人/BOT 面板来自快照 → " +
+    "攻击 4 行先待生效、后进攻击条一次 → 出局结算 → 回混战设置；离开后服务器只剩真人B");
+} catch (e) {
+  onlineFail = "FAIL 在线混战（测试）: " + ((e && e.stack) || e);
+} finally {
+  try { onlineSrv.kill(); } catch (e) {}
+}
+if (onlineFail) {
+  console.error(onlineFail);
+  process.exit(1);
+}
+
+
+
 

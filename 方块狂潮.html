@@ -63,7 +63,7 @@
       <p id="ovText">现代规则实现：SRS 旋转 + 踢墙、7-bag 随机器、软降 / 硬降、暂存、幽灵落点、Lock Delay、DAS / ARR、T-Spin 判定、Back-to-Back 与连消加成、Perfect Clear。</p>
       <div class="mode-pick" id="ovModes">
         <button class="btn on" id="ovModeMarathon">马拉松模式</button>
-        <button class="btn" id="ovModePractice">练习模式</button>
+        <button class="btn" id="ovModeMaster" title="全程 20G，从 M10 开始；锁定延迟随 M 级收紧，单独排行榜">大师模式</button>
         <button class="btn" id="ovModeVersus">人机对战</button>
         <select class="btn versus-preset" id="ovVersusPreset" title="人机对战规则预设：领先 2 块（BOT 先放）/ PPS 控速 / 玩家先放（绝对回合制）。攻击、消行、0G 规则一致，只改出块与 BOT 输入节奏">
           <option value="lead">领先 2 块</option>
@@ -89,6 +89,7 @@
           <input class="btn melee-pps" id="ovMeleePps" type="number" min="0.2" max="8" step="0.1" value="1.2">
           <span>块/秒</span>
         </label>
+        <button class="btn" id="ovModePractice">练习模式</button>
         <button class="btn" id="ovModeBackfire">反噬练习</button>
         <button class="btn" id="ovModeNuke">核弹练习</button>
         <button class="btn" id="ovModeGarbage" title="单人固定波次垃圾（第10块后每12块4行，每6波+1行、封顶6行）；消行可抵消，0消行下一块完整抬起——无高度上限/不做高度保护，顶死即结束">垃圾训练</button>
@@ -290,11 +291,11 @@
           <div class="switch" id="swGhost" role="switch" tabindex="0"></div>
         </div>
         <div class="field">
-          <label>超屏视野<i>场地顶部额外显示 2 行缓冲视野（默认开启）：默认直接画到场地上方外侧，不改变场地尺寸</i></label>
+          <label>超屏视野<i>场地顶部额外显示缓冲视野（默认开启）：场地本身仍是 20.5 行，地形 / 当前块 / 阴影块 / 抬升预览 / 阻挡提示画在场地画布向上溢出的透明区域，可以一直显示到屏幕最上方（盖在顶栏上方）</i></label>
           <input type="checkbox" id="inOverflow" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
         </div>
         <div class="field">
-          <label>预留超屏空间<i>关闭（默认）：场地保持原尺寸，方块直接画到场地上方外侧；开启：缩小场地并预留顶部空间（22.5 行布局）。仅在「超屏视野」开启时生效</i></label>
+          <label>预留超屏空间<i>关闭（默认）：场地保持原尺寸，缓冲行画在场地画布上方的透明区域；开启：缩小场地并把缓冲行算进布局（22 行单画布）。仅在「超屏视野」开启时生效</i></label>
           <input type="checkbox" id="inOverflowReserve" style="width:20px;height:20px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto">
         </div>
         <div class="field">
@@ -406,6 +407,10 @@
     </div>
 
     <div class="tab-body hide" id="tab-record">
+      <div class="row" style="display:flex;gap:8px;margin-bottom:10px">
+        <button class="btn on" id="recTabMarathon">马拉松</button>
+        <button class="btn" id="recTabMaster">大师</button>
+      </div>
       <table class="score">
         <thead><tr><th>排名</th><th>得分</th><th>消行</th><th>等级</th><th>用时</th><th>日期</th></tr></thead>
         <tbody id="recordRows"></tbody>
@@ -6988,9 +6993,11 @@ function botRouteToTSpin(board, cur, c){
 <script src="src/shared/coldclear/cc-adapter.js"></script>
 <script src="src/pages/player/patch.js"></script>
 <script src="src/pages/player/melee.js"></script>
+<script src="src/pages/player/online.js"></script>
 <script src="src/pages/player/script-2.js"></script>
 <script src="src/shared/menu.js"></script>
 <script src="src/pages/player/_dev/bot-worker-src.js"></script>
+
 
 
 

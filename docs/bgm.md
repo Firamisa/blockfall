@@ -1,13 +1,14 @@
-# 背景音乐 · J-Trance 完整曲（v12）
+# 背景音乐 · J-Trance（v14 现行；v12 细节为历史）
 
 > **2026-12-10 现状：生产已切 v14 混合版**（176 小节 / 9 段 / 5:05，`version 14` / `rev 14.0-hybrid`）。
 > 本文以下的 v12 细节保留为历史记录；v14 的差异（Build/Drop 鼓组、尾奏、crystal、游戏循环、无 Choir）见
 > [`交接/HANDOFF-20261210-bgm-consolidation.md`](交接/HANDOFF-20261210-bgm-consolidation.md)。
+> v12/v13 的编排、MIDI、Pattern 编辑器、设计规格已归档到 `docs/交接/已过时/`。
 
 > **2026-12-02 更新**：玩家页 BGM 已重编为 **J-Trance v12 完整曲**（140 BPM / F# 小调 / **200 小节 ≈ 5:46**）。
 > v12 是重新编排的完整作品：8/16/32 小节成句的曲式、12 条旋律表（v7 四套主题改编 + Qwen 对位 + M6 低音对位 + M8/M3END + Drop 终止变体）、
 > 19 条合成器轨道（新增中低音对位、Pedal Point）、Drop 逐 8 小节加层，母带峰值预算 < 0.95（不靠推音量换响度）。
-> 编排细节（每段用哪些旋律/音色）见 [`bgm-arrangement-v12.md`](bgm-arrangement-v12.md)；
+> 编排细节（每段用哪些旋律/音色）见 [`交接/已过时/bgm-arrangement-v12.md`](交接/已过时/bgm-arrangement-v12.md)（v12 历史，已归档）；
 > 旧 v11（208 小节）已被替换，历史记录见 `_debug/jtrance/report.md`。
 
 > 纯 Web Audio 现场合成，不加载任何音频文件。可在游戏内跟随局势动态加花，
@@ -17,11 +18,11 @@
 
 | 文件 | 作用 |
 |---|---|
-| `src/shared/bgm.js` | v12 配乐引擎：合成器、16 分时钟排程、曲式/层次调度、风险分级、离线渲染。IIFE，只暴露 `window.BlockfallBGM` |
+| `src/shared/bgm.js` | v14 配乐引擎：合成器、16 分时钟排程、曲式/层次调度、风险分级、离线渲染。IIFE，只暴露 `window.BlockfallBGM` |
 | `src/shared/engine.js` | 桥接（`syncBgm` / `bgmTick` / `bgmAccent` / `bgmEndMusic`）+ 生命周期钩子 + 设置项持久化 |
 | `src/pages/player/index.tpl.html` | 设置里的「背景音乐 / 音乐音量 / 动态配乐」三项 |
 | `demo/J-Trance完整版.html` | 单文件试听页：播放完整曲、曲式导航、实时状态、分层试听、导出 WAV |
-| `docs/bgm-arrangement-v12.md` | 逐段旋律/音色编排规格 |
+| `docs/交接/已过时/bgm-arrangement-v12.md` | v12 逐段旋律/音色编排（已归档，仅历史） |
 
 实验室页 / 挖掘挑战页**不加载** `bgm.js`；引擎里的每个调用都经 `bgmApi()` 守卫，
 `window.BlockfallBGM` 不存在时全部 no-op，所以这两个页面行为不变。

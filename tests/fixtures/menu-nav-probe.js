@@ -10,6 +10,16 @@
    返回 JSON 字符串给 tests/browser-smoke.mjs 断言。 */
 (async function () {
   var w = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  async function waitFor(fn, ms) {
+    var t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      var v = null;
+      try { v = fn(); } catch (e) { v = null; }
+      if (v) return v;
+      await w(80);
+    }
+    return null;
+  }
   var o = {};
 
   o.boot = {
@@ -17,7 +27,7 @@
     screen: GameMenu.screen(),
     homeHidden: document.getElementById("btnHome").style.display === "none",
     ovHidden: document.getElementById("overlay").classList.contains("hide"),
-    /* 多人卡片上的两个角标：真人数 + 联机开发中 */
+    /* 多人卡片上的两个角标：真人数 + 联机（玩家页 online.js 在 → 可加在线房间） */
     multiBadges: Array.prototype.map.call(document.querySelectorAll(".gm-choice.multi .gm-choice-n"), function (e) { return e.textContent; })
   };
 
@@ -27,12 +37,22 @@
   document.getElementById("gmBack").click(); await w(90);
   o.back = { screen: GameMenu.screen() };
 
-  /* ②b 多人模式：标题带「联机开发中」，「在线混战」卡也标联机开发中 */
+  /* ②b 多人模式：只有混战一张卡；混战开局设置里有「在线房间」表单 */
   document.querySelector('[data-act="go"][data-screen="multi"]').click(); await w(90);
   o.multi = {
     screen: GameMenu.screen(),
     lead: (document.querySelector(".gm-lead h2") || {}).textContent || "",
-    tags: Array.prototype.map.call(document.querySelectorAll(".gm-item i"), function (e) { return e.textContent; })
+    tags: Array.prototype.map.call(document.querySelectorAll(".gm-item i"), function (e) { return e.textContent; }),
+    items: document.querySelectorAll(".gm-item").length
+  };
+  document.querySelector('[data-act="go"][data-screen="melee"]').click(); await w(120);
+  o.meleeOnlineForm = {
+    screen: GameMenu.screen(),
+    stack: GameMenu.stack().join("/"),
+    onlineForm: !!document.getElementById("gmOnlineServer"),
+    onlineName: !!document.getElementById("gmOnlineName"),
+    joinBtn: !!document.querySelector('[data-act="online-join"]'),
+    countChips: document.querySelectorAll('[data-act="count"]').length
   };
   document.getElementById("gmBack").click(); await w(90);
 
@@ -43,7 +63,9 @@
 
   /* ④ 开一局马拉松 → 顶栏返回 → 继续 → 再返回 → 放弃 */
   document.querySelector('[data-act="go"][data-screen="solo"]').click(); await w(70);
-  document.querySelector('[data-mode="marathon"]').click(); await w(600);
+  document.querySelector('[data-mode="marathon"]').click();
+  /* 引擎现在有 3-2-1 倒计时（玩家页马拉松/对战/混战），等真正 running 再断言 */
+  await waitFor(function () { return running && !over; }, 6000);
   o.playing = {
     menu: GameMenu.isOpen(),
     running: running,
@@ -63,7 +85,9 @@
   document.querySelector('[data-act="go"][data-screen="melee"]').click(); await w(80);
   o.meleeScreen = { screen: GameMenu.screen(), stack: GameMenu.stack().join("/") };
   document.querySelector('[data-act="count"][data-val="5"]').click(); await w(80);
-  document.querySelector('[data-act="melee-start"]').click(); await w(1600);
+  document.querySelector('[data-act="melee-start"]').click();
+  await waitFor(function () { return window.Melee && Melee.isOn(); }, 6000);
+  await w(1200);
   o.melee = {
     menu: GameMenu.isOpen(),
     on: !!(window.Melee && Melee.isOn()),

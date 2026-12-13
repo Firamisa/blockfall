@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    挖掘挑战（Dig Challenge）页面脚本
    ------------------------------------------------------------
    题目：由 seed 确定性生成（puzzle.js）：固定地形（底部 4~6 行垃圾 + 少量悬垂块）+ 固定 50 块序列。
@@ -362,7 +362,9 @@
     try{
       var card = $("digResult"), wrap = $("boardWrap"), cv = $("board");
       if(!card || card.classList.contains("hide") || !wrap || !cv) return;
-      var cr = cv.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+      /* 场地画布向上多画了透明缓冲行（单块绘制区）：结果卡按「场地盒子」对齐，不是整张画布 */
+      var anchor = (typeof fieldBoxFor === "function") ? (fieldBoxFor("player") || cv) : cv;
+      var cr = anchor.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
       if(!(cr.width > 2) || !(cr.height > 2)) return;
       var vw = Math.max(320, window.innerWidth || cr.width);
       var w = cr.width, leftAbs = cr.left, h = cr.height;

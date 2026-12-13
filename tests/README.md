@@ -28,6 +28,9 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 | holdiquad | hold-I 两步四消前瞻（截图局面） | ✓ | ✓ | ✓ |
 | online | 本地联机服务器：2 人加入、落块、攻击 500ms 生效延迟、**200ms 延迟下无伤害穿透** | ✓ | ✓ | ✓ |
 | botsfx | 右侧 B2B 镲声（音效调用序列）+ **多实例场地互不干扰** + 单步等待只冻 BOT 动作、不冻场地推进 | ✓ | ✓ | ✓ |
+| softdrop | 软降：被挡后恢复可下落时立即补落 1 格；20G 重力直接落地（其他等级仍按间隔） | ✓ | ✓ | ✓ |
+| master | 大师模式：20–40 级对齐 M10–M30、全程 20G、单独排行榜 | ✓ | ✓ | ✓ |
+| versuspps | 人机对战 PPS 控速：混战规则 500ms 攻击待生效 | ✓ | ✓ | ✓ |
 | training | 确定性单人垃圾训练（无对手/CC，同 seed 可复现） | — | ✓ | ✓ |
 | syntax | 三页构建语法检查（`tools/build.mjs --check`） | ✓ | ✓ | ✓ |
 | solo | 旧规划器单人（`tools/sim/lab-sim.mjs`，well/dig/sequence） | 3×150 | 5×200 | 5×200 |
@@ -53,6 +56,9 @@ Windows 双击 `test.cmd`（等同 `node tests/run.mjs`）。
 - `golden/*.json`：快照（fast / standard 两档分开存）
 - `bot-exports.test.mjs`：BOT 导出文件冒烟
 - `bot-sfx-wait.test.mjs`：引擎 BOT 侧「音效 / 等待」对齐（右侧 B2B 镲声、单步暂停钩子）
+- `softdrop-catchup.test.mjs`：软降被挡后恢复立即补落；20G 重力直接落地（其他等级仍按间隔）
+- `master-mode.test.mjs`：大师模式 M10–M30 锁定延迟映射 + 全程 20G
+- `versus-pps-atk.test.mjs`：PPS 控速攻击 500ms 待生效 + 可抵消 + 到点进攻击条
 - `browser-smoke.mjs`：--full 的浏览器冒烟
 - `fixtures/menu-nav-probe.js`：主菜单导航探针（首屏单人/多人、返回、确认框、混战人数、中途退出）
 - `fixtures/attack-ui-probe.js`：攻击条逐行对齐 + 受击来源高亮（1v1 黄框 / 混战面板黄底）

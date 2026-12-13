@@ -13,7 +13,17 @@ _debug/cc-worst-moves/
 _debug/cc-quiz/
 _debug/screenshots/
 _debug/root-misc/
+_debug/*.png
+_debug/bot-opt/
+_debug/probe/
+_debug/dig-live/
+_debug/jtrance*/
+_debug/sessions/
+_debug/quiz/
 tests/.artifacts/
+
+# 本地杂项
+Online
 
 # 编辑器 / 系统
 .vscode/
@@ -30,6 +40,3 @@ node_modules/
 
 # 交接文档（本地保留：写给下一个人/下一次会话看的工作交接，不进版本库）
 docs/交接/
-
-# 旧版整份快照（仅作本机回退参考，构建不引用）
-old/

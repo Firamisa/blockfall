@@ -18,6 +18,7 @@
   方块狂潮.html / AI对打实验室.html / 挖掘挑战.html / CC落点做题.html   开发版（外链 src/）
   dist/                      单文件分享版（--share 生成）
   build.cmd / test.cmd       一键构建 / 一键回归测试（Windows 双击即可，自带找 Node）
+  联机测试.cmd               一键起本地联机服务器 + 打开本地玩家页（多人 → 混战 → 在线房间）
 
 src/
   shared/
@@ -32,8 +33,16 @@ src/
     coldclear/               Cold Clear wasm 适配（浏览器侧）
     quiz/                    答题页题库数据
   pages/player|lab|dig|quiz/ 各页面补丁 / 模板 / 样式 / manifest
+    player/melee.js           3~8 人混战（BOT 补位）+ 在线混战的对手面板 / 待生效攻击
+    player/online.js          在线混战网络层（房间 UI 在混战开局设置里；场地/布局复用引擎+melee）
 
 tools/
+  server/
+    relay-server.mjs          ★ 游戏内联机服务器：房间 / 全员准备 / 快照转发 / 攻击路由
+    melee-online-server.mjs   第一轮「服务器权威」小样服务器（保留给 online.html + test-online.mjs）
+    field-rules-node.mjs      从 engine.js 抽规则在 Node 里跑（旧权威服务器用）
+    test-online.mjs           旧联机协议回归（攻击延迟 / 无伤害穿透）
+    online.html               旧「联机小样」页（旧权威服务器的 / 仍可打开；relay 的 / 跳 /game）
   build.mjs                  构建：拼 BOT 模块 → 注入 BOT_FLAG_NAMES → 各页语法检查
   gen-bots.mjs               生成 bots/ 下「可导入」的独立 BOT 文件（--check 校验是否过期）
   audit-bot.mjs              BOT 代码体检：死函数 / 只读开关 / legacy 段 / 模块概况
@@ -68,9 +77,8 @@ _debug/                      调试与实验产物（本地保留，多数不进
   cc-quiz/ cc-worst-moves/ screenshots/ root-misc/   各类调试产物（gitignore）
 
 docs/                        活文档（BOT 结构见 docs/BOT-STRUCTURE.md）
-  交接/                      交接文档与会话记录（本地保留，不进版本库）
+  交接/                      交接文档（README.md 是索引；已完成/ 归档；img/ 截图；本地保留，不进版本库）
 demo/                        音效 / 配乐试听页（独立，不参与构建）
-old/                         旧版整份文件（仅作回退参考，构建不引用；已设为不跟踪）
 ```
 
 ## 常用命令
@@ -127,16 +135,16 @@ BOT 规划器（`src/shared/bot/` 模块拼接结果）在开发版里保持**�
 
 ## 主菜单与返回导航（2026-12-11）
 
-以前「开始遮罩」= 主菜单：一排模式按钮（马拉松 / 练习 / 人机对战 / 混战 / 反噬 / 核弹 / 垃圾训练）
-平铺，不区分真人数，也没有「退出」。现在是 `src/shared/menu.js` 这一份**全站启动器**：
+以前「开始遮罩」= 主菜单：一排模式按钮（马拉松 / 大师 / 练习 / 人机对战 / 混战 / 反噬 / 核弹 / 垃圾训练）平铺，不区分真人数，也没有「退出」。现在是 `src/shared/menu.js` 这一份**全站启动器**：
 
 - **两级导航**：首屏先选 **单人模式**（真人 1 人）/ **多人模式**（真人 ≥2 人），进去再选具体玩法；
   「混战」再往下一级是**开局设置**（人数 3~8 + 对手 PPS）。面包屑 + 「← 返回」+ <kbd>Esc</kbd> 都能逐级退回；
 - **随时回主菜单**：顶栏最左侧常驻「← 主菜单」（已在主菜单时隐藏）。对局中点击会先问
   「放弃本局并返回主菜单？」，选「继续游戏」不丢进度；暂停 / 结算遮罩里也有一枚「返回主菜单」。
   <kbd>Esc</kbd> 的优先级：先关设置弹窗 → 再退一级菜单 → 对局里仍然是暂停/继续；
-- **多人模式现在只有混战**：其余玩家由 BOT 补位（真人仍是你一个）；多人卡片写着**「联机开发中」**，
-  「在线混战」也只是占位，以后接**统一服务器**后换成真人同场；
+- **多人模式**：只有一个 **混战**；其余玩家由 BOT 补位，玩家页的混战开局设置里还能
+  **加入在线房间**和真人同场。玩家页多人卡片角标是**「可加在线房间」**；其它页没有
+  `online.js`，仍显示「联机开发中」。用法见下面「混战 + 在线房间」一节；
 - **跨页启动**：单人模式里也列出 AI 对打实验室 / 挖掘挑战，点一下直接跳过去；
   跳到玩家页的玩法用 `#play=<玩法>`（落地即开局），跳到混战设置用 `#menu=melee`；
   **CC 落点做题页已停用**：不再出现在菜单里（页面文件与直链保留）；
@@ -144,8 +152,9 @@ BOT 规划器（`src/shared/bot/` 模块拼接结果）在开发版里保持**�
   实验室 / 挖掘 / 答题页保持「打开即进入自己的流程」，顶栏「← 主菜单」把启动器盖上来时
   **对局会暂停**，点 ✕ 或空白处关掉菜单就继续（这几页不丢进度）。
 
-实现与交互细节见 [`docs/交接/HANDOFF-20261211-main-menu.md`](docs/交接/HANDOFF-20261211-main-menu.md)；
-回归覆盖在 `tests/browser-smoke.mjs` 第 12 项（单人/多人两级、返回、确认框、混战人数、中途退出）。
+实现与交互细节见 [`docs/交接/已完成/HANDOFF-20261211-main-menu.md`](docs/交接/已完成/HANDOFF-20261211-main-menu.md)；
+回归覆盖在 `tests/browser-smoke.mjs` 第 11 项（单人/多人两级、返回、确认框、混战人数、中途退出）
+与第 24 项（混战设置 → 在线房间 → 全员准备 → 真人/BOT 快照 → 退出）。
 
 ## 手感与输入（2026-12-11）
 
@@ -163,8 +172,45 @@ BOT 规划器（`src/shared/bot/` 模块拼接结果）在开发版里保持**�
   按住不放的 DAS 续移每移动一格计一次；**空中横移也会计数**（引擎原有口径）；次数用尽时移动照常发生，
   然后强制下落补满或原地锁定。
 
-细节见 [`docs/交接/HANDOFF-20261211-das-tap.md`](docs/交接/HANDOFF-20261211-das-tap.md) 与
-[`docs/交接/HANDOFF-20261211-hard-guard-reset-audit.md`](docs/交接/HANDOFF-20261211-hard-guard-reset-audit.md)。
+细节见 [`docs/交接/已完成/HANDOFF-20261211-das-tap.md`](docs/交接/已完成/HANDOFF-20261211-das-tap.md) 与
+[`docs/交接/已完成/HANDOFF-20261211-hard-guard-reset-audit.md`](docs/交接/已完成/HANDOFF-20261211-hard-guard-reset-audit.md)。
+
+## 软降补落（2026-12-12）
+
+- 按住软降时如果方块本来贴地/被挡，后来因为横移、旋转或局面变化重新出现下落空间，
+  会在同一帧立刻补落 1 格（不等下一个 SDF 间隔），之后继续按 SDF 匀速下落。
+- 横移时**每走一格都会检查一次**；补落后 `grounded` 变 false，同一帧后续格不再触发，
+  所以一帧最多补落 1 格；补落那一帧不再叠加整帧 `dt`，SDF 从补落时刻重新计时。
+- **自然重力到 20G（马拉松 19 级起）**：不再逐格显示下落过程，直接落到支撑面；补落也直接落地。
+  其他等级仍按重力间隔逐格下落。
+- 回归：`node tests/run.mjs --only=softdrop`（`tests/softdrop-catchup.test.mjs`）。
+
+## 开局倒计时（2026-12-12）
+
+- 训练场（练习 / 反噬 / 核弹 / 垃圾训练）之外的玩家页模式：**马拉松、大师、人机对战、混战**，
+  点开始后先重置空场地 / HOLD / NEXT，第一块延迟到 **3-2-1** 倒计时结束才出；倒计时数字显示在场地正中。
+- 倒计时期间输入照常接收；因为没有当前块，不会误操作。方向键按住会计入 DAS 蓄力，
+  旋转 / 暂存按预输入规则锁存，第一块出现时直接结算；软降也会接上。
+- 训练场模式直接开始；实验室 / 挖掘页、自测脚本不经过倒计时。
+- 顶栏「重开」/ R 键重开也走同一个倒计时（训练场模式除外），不再瞬间清空本局。
+- 在线混战仍走自己的准备 / 倒计时流程。
+
+## 人机对战 PPS 控速（2026-12-12）
+
+- 「PPS 控速」预设按**混战规则**：1 级下落 1000ms/格、锁定 500ms、重置 15 次。
+- 攻击额外带 **500ms 待生效**：消行打出的攻击先进待生效队列，到点才进攻击条；
+  期间可被自己的消行抵消，0 消行落块只吃已生效的波，不会提前抬垃圾。
+- 待生效波在攻击条上以 50% 透明度显示；其他预设（领先 2 块 / 绝对回合制）仍即时生效。
+
+## 大师模式（2026-12-12）
+
+- **全程 20G**：`speedMs()` 固定返回 20G；下落同样是“直接落到支撑面”，软降补落也适用。
+- **从 M10 开始**：内部等级 20 = M10（锁定延迟 491.6ms），每 10 行升一档，
+  40 = M30（91.6ms），之后封顶；等级只影响锁定延迟，不影响速度。
+- 马拉松 20–40 级使用同一张锁延表（M10–M30）；19 级及以前仍用设置里的锁定延迟滑块。
+- **单独排行榜**：大师成绩存在 `blockfall.records.master.v1`，设置 → 本地记录里用
+  「马拉松 / 大师」切换；清空记录也按当前榜单独清。
+- 消行延迟仍由设置里的「消行延迟」控制，不做逐级表。
 
 ## 3~8 人混战（2026-12-11，先只做电脑端）
 
@@ -192,25 +238,59 @@ BOT 规划器（`src/shared/bot/` 模块拼接结果）在开发版里保持**�
 - **受击来源**：谁把垃圾行打到你身上，谁的面板就**黄底闪 1s**（1v1 是 BOT 场地黄框）；
   攻击条的每一波严格按场地的行高对齐，多波叠在一起也不会从第 2 波起往上漂。
   攻击条**不显示行数** —— 已有「垃圾行抬升预览」和「方块阻挡预警」能直接看到将受高度与危险；
-  细节见 [`docs/交接/HANDOFF-20261211-attack-source.md`](docs/交接/HANDOFF-20261211-attack-source.md)；
+  细节见 [`docs/交接/已完成/HANDOFF-20261211-attack-source.md`](docs/交接/已完成/HANDOFF-20261211-attack-source.md)；
 - 序列：**「同序列」开启时每名玩家的第 N 块完全相同**；关闭时每人独立 7-bag，**同一 seed 可复现每人的序列**；
 - 规则是**马拉松 1 级**（不是 0G 回合制）：1000ms/格、锁定延迟与重置次数生效、等级固定 1 不升级；
   **BOT 场地同样按 1 级速度下落 + 锁定延迟**（1v1 仍是 0G）；
   其他玩家是 BOT，速度用 **PPS（块/秒）** 控：每放下一块算平均 PPS，超速只延迟「下一块的输入」，出块不延迟；
   BOT 的**动作节拍**：软降 20ms、其它 30ms（按时间累加调度，不会被帧率量化成 33ms）；
-- 移动端适配是明确的待办，其余待办见 [`docs/交接/TODO-20261211-melee.md`](docs/交接/TODO-20261211-melee.md)；实现细节见 [`docs/交接/HANDOFF-20261211-melee-fields.md`](docs/交接/HANDOFF-20261211-melee-fields.md)。
+- 移动端适配是明确的待办，其余待办见 [`docs/交接/TODO-20261211-melee.md`](docs/交接/TODO-20261211-melee.md)；实现细节见 [`docs/交接/已完成/HANDOFF-20261211-melee-fields.md`](docs/交接/已完成/HANDOFF-20261211-melee-fields.md)。
 
-## 本地联机（测试用，2026-12-11）
+## 混战 + 在线房间（2026-12-12 第三轮）
 
-- **规则只有一份**：`src/shared/engine.js`。玩家场地、混战 BOT、服务器都调用同一份规则代码
-  （`fieldStepFall` 下落 + 锁定；服务器用 `tools/server/field-rules-node.mjs` 从 engine.js 抽源码在 Node 里跑）。
-- 启动：`node tools/server/melee-online-server.mjs --port=8787` → 打开 <http://127.0.0.1:8787/> ，
-  多开几个窗口/标签各填一个名字即可同场（方向键/空格/Z/X/C）。
-- 防伤害穿透：客户端只发动作、只渲染服务器快照（不本地结算攻击）；攻击先进入 **500ms 待生效队列**
-  （期间可被消行抵消），到点才进攻击条/被吃成垃圾。**不额外加传输延迟**：事件按到达顺序立即结算，
-  晚到的攻击波用「claim 回溯」抵消，并从已发出、未生效的波里撤回同样行数（等价于按生成时间结算）。
-- 自动化测试：`node tools/server/test-online.mjs`（已并入 `node tests/run.mjs` 的 `online` 套件）：
-  200ms 网络延迟下 A 的消行仍能抵消 B 的攻击（无穿透）。
+**一句话**：双击根目录 `联机测试.cmd` → 自动打开本地 `方块狂潮.html`（保留原设置）→
+**多人模式 → 混战 → 开局设置** → 在「在线房间」里填服务器/名字 → 加入 →
+所有人点「我准备好了」→ 3 秒倒计时开打。人数里空出的位置由 BOT 补。
+局域网朋友打开 `http://<你的IP>:8787/game`。
+
+- **没有独立的在线场景**：房间表单就在原来的「混战 · 开局设置」里，用的还是原来的
+  **总人数**（3~8）和**对手速度**（BOT PPS）控件；「＋ 添加 BOT」就是加人数。
+  开局后菜单关闭，直接是原来的混战布局（你的引擎主场地 + 右侧对手面板），
+  没有顶栏 chip、没有自定义结算卡；暂停/重开在在线局里隐藏。
+- **复用引擎 / 混战**：在线和混战共用 `Melee.enter(n, { online:true, remotes, net })`；
+  `buildPanels / layoutBots / drawPanel / youStaged / playerAtk / FieldView` 全是混战那一份，
+  你的输入/下落/锁定/渲染/音效/HUD 全是 `engine.js`；`online.js` 只做网络与数据源适配。
+  游戏设置（键位 / DAS / ARR 等）仍走顶栏「键位 / 设置」的原引擎弹窗。
+- **BOT 在服务器上跑**：`relay-server.mjs` 用 `field-rules-node.mjs`（同一份引擎规则）+
+  `tools/sim` 的 DeepSeek-Quad 规划器跑 BOT，按房间「对手速度」节流；BOT 的棋盘、攻击、
+  出局名次都随 `/state` 快照下发。真人客户端只跑自己的引擎，服务器转发快照/攻击。
+- **全员准备才开局**：加入是房间不是开局；真人全部就绪 → 服务器 3 秒 countdown →
+  才启动引擎；倒计时里取消准备会回等待；对局中加入的人等下一局；只剩 1 人结束本局，
+  3 秒后回到同一个混战开局设置。出局名次由服务器算。
+- **启动服务器**（三选一）：双击 `联机测试.cmd`（`--lan` 允许局域网，`--dist` 改用单文件版）
+  会起 relay 并打开**本地玩家页**；或 `node tools/server/relay-server.mjs --open`
+  （`--port=` / `--host=` 可调）；也可以直接双击根目录 `方块狂潮.html`（relay 所有响应带 CORS，
+  `file://` 能连）。一台电脑多开：房间表单里有「再开一个窗口」；局域网：`--lan` 后朋友开
+  `http://<你的IP>:8787/game`。
+- **设置是按 origin 存的**：`file:///.../方块狂潮.html` 和 `http://127.0.0.1:8787` 是不同 origin，
+  localStorage 不互通，所以直接开 `/game` 会看到默认设置。`联机测试.cmd` 现在默认打开本地
+  玩家页，保留你原来的键位/DAS/设置；如果你平时用 `dist` 的单文件版，运行
+  `联机测试.cmd --dist`。局域网朋友第一次用 `/game` 是默认设置，设一次即可。
+- **架构取舍**：真人场地是客户端权威（引擎本地跑，手感/音效完全一致，但可作弊）；
+  BOT 由服务器权威。旧的「服务器权威 + 客户端只渲染快照」小样仍保留在
+  `tools/server/melee-online-server.mjs` + `online.html` + `test-online.mjs`，作为对照和
+  `online` 套件回归，不是游戏内入口。
+- **攻击**：真人消行把 rows/已抵消/left/info 报给服务器；服务器给目标 **500ms 待生效**，
+  客户端从 `/state` 的 `pending` 自己计时成熟；取消按 wave id 精确撤回，迟到波用 claim。
+  高延迟下「已经成熟才到的波」边界仍存在。
+- **已知限制**：真人客户端权威（可作弊/改规则）；断线靠 60s 超时或 pagehide leave，
+  没有重连恢复；一个房间、没有房间码/观战；对手快照 10Hz；在线局禁用暂停/重开。
+- **自动化测试**：`node tests/online-game.test.mjs`（relay：准备/倒计时/快照/攻击/
+  出局名次/中途加入/leave/服务器 BOT）+ `node tools/server/test-online.mjs`（旧权威协议）；
+  浏览器第 24 项：混战开局设置 → 加入房间 → 全员准备 → 倒计时 → 引擎落块 →
+  真人/BOT 快照 → 攻击 → 结算 → 回设置。套件 `online` / `onlinegame`。
+- 交接文档：[`docs/交接/HANDOFF-20261212-melee-room-bots.md`](docs/交接/HANDOFF-20261212-melee-room-bots.md)。
+- 交接文档：[`docs/交接/HANDOFF-20261212-online-ready-relay.md`](docs/交接/HANDOFF-20261212-online-ready-relay.md)。
 
 ## 背景音乐（J-Trance v14 完整曲）
 
@@ -229,7 +309,7 @@ BOT 规划器（`src/shared/bot/` 模块拼接结果）在开发版里保持**�
 - 设置里可分别控制「背景音乐」「音乐音量」「动态配乐」。
 
 - 试听：`demo/J-Trance-v14.html`（全曲）；地址后加 `?loop=1` 听 Build1–Drop2 游戏循环
-- 逐段旋律/音色编排表：[docs/bgm-arrangement-v12.md](docs/bgm-arrangement-v12.md)（v12 历史；v14 差异见交接文档）
+- 逐段旋律/音色编排表：[docs/交接/已过时/bgm-arrangement-v12.md](docs/交接/已过时/bgm-arrangement-v12.md)（v12 历史，已归档；v14 差异见交接文档）
 - 引擎接口 / 调试 / 验证记录：[docs/bgm.md](docs/bgm.md)
 - v14 合并/尾奏/crystal 记录：[docs/交接/HANDOFF-20261210-bgm-consolidation.md](docs/交接/HANDOFF-20261210-bgm-consolidation.md)
 - 实验室页 / 挖掘挑战页不加载 `bgm.js`，引擎里的调用在它不存在时全部 no-op
@@ -247,3 +327,11 @@ localStorage.removeItem("blockfall.bot.v1");
 ```
 
 然后重开一局。
+## 千星奇域 2D + Lua 移植（2026-12-12）
+
+《原神》千星奇域版的移植在 `qxqy/blockfall/`：`game.lua` 是唯一真源（规则/视图/输入），
+`blockfall.save.json` 是千星沙箱模拟器存档，`tests/rules_test.lua` 是不依赖模拟器的规则回归（14 项）。
+模拟器插件已装（`dsh-plugin-beyond-simulator`），`qxqy_studio_*` 工具可用。
+**现状**：单人模式可在模拟器完整游玩；多人接收链路已通、发送链路待实测；音效/结算/真机导入未做。
+细节与踩坑见 [`docs/交接/HANDOFF-20261212-qxqy-blockfall.md`](docs/交接/HANDOFF-20261212-qxqy-blockfall.md)
+与 [`qxqy/blockfall/docs/tech-architecture.md`](qxqy/blockfall/docs/tech-architecture.md)。

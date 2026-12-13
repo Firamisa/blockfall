@@ -1114,15 +1114,20 @@ initOppUi();
     var inSet = {};
     for(var i=0;i<cs.length;i++) inSet[cs[i][0] + "," + cs[i][1]] = 1;
     var lw = Math.max(1, Math.floor(HINT_LW_CSS * dpr));   // 向下取整：125% 下 2 设备像素，不取整变粗
+    /* 场地画布现在向上多画了「场地上方」的透明缓冲行（单块绘制区），
+       场地位图的 y=0 不再是画布 y=0：提示框要加同样的设备像素偏移，否则会整体上移。 */
+    var upDev = (typeof FIELD_UP_DEV === "object" && FIELD_UP_DEV) ? (FIELD_UP_DEV.player | 0) : 0;
     ctxB.save();
     try{
       ctxB.globalAlpha = HINT_ALPHA;
       ctxB.fillStyle = (typeof COLOR !== "undefined" && COLOR[hint.type]) ? COLOR[hint.type] : HINT_FALLBACK;
       for(var j=0;j<cs.length;j++){
         var cc = cs[j][0], rr = cs[j][1];
-        if(rr < Math.ceil(FIELD_TOP_ROW) || rr >= TOT) continue;
-        var x0 = px(cc * cell), y0 = px((rr - FIELD_TOP_ROW) * cell);
-        var x1 = px((cc + 1) * cell), y1 = px((rr + 1 - FIELD_TOP_ROW) * cell);
+        /* 场地上方（生成位被抬高 / Clutch）也画：单块绘制区上方是透明区，只要还在画布内 */
+        if(rr < 0 || rr >= TOT) continue;
+        var x0 = px(cc * cell), y0 = upDev + px((rr - FIELD_TOP_ROW) * cell);
+        var x1 = px((cc + 1) * cell), y1 = upDev + px((rr + 1 - FIELD_TOP_ROW) * cell);
+        if(y1 <= 0 || y0 >= ctxB.canvas.height) continue;   // 完全在画布外
         if(!inSet[cc + "," + (rr - 1)]) lineH(ctxB, x0, x1, y0 - (lw >> 1), lw);
         if(!inSet[cc + "," + (rr + 1)]) lineH(ctxB, x0, x1, y1 - (lw >> 1), lw);
         if(!inSet[(cc - 1) + "," + rr]) lineV(ctxB, x0 - (lw >> 1), y0, y1, lw);

@@ -1,4 +1,4 @@
-﻿/* 快速回归测试套件配置
+/* 快速回归测试套件配置
    ----------------------------------------------------------------------------
    改完 BOT 代码（src/shared/bot/ 模块 / deepseek-quad.js / 引擎里 BOT 区）后：
      node tests/run.mjs            # fast（默认，~15 秒，语法 + 固定种子 golden）
@@ -107,10 +107,42 @@ export const SUITES = [
     modes: ["fast", "standard", "full"],
   },
   {
+    id: "softdrop",
+    sim: "node",
+    title: "手感：软降补落（被挡恢复立即补落；20G 直接落地）",
+    args: ["tests/softdrop-catchup.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
+    id: "master",
+    sim: "node",
+    title: "大师模式：M10–M30 锁延映射 + 全程 20G",
+    args: ["tests/master-mode.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
+    id: "versuspps",
+    sim: "node",
+    title: "人机对战 PPS 控速：混战规则 500ms 攻击生效延迟",
+    args: ["tests/versus-pps-atk.test.mjs"],
+    timeoutMs: 60000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
     id: "online",
     sim: "node",
     title: "本地联机服务器：加入 / 落块 / 攻击延迟 / 无伤害穿透",
     args: ["tools/server/test-online.mjs"],
+    timeoutMs: 120000,
+    modes: ["fast", "standard", "full"],
+  },
+  {
+    id: "onlinegame",
+    sim: "node",
+    title: "游戏内在线混战（relay）：全员准备 / 倒计时 / 快照转发 / 攻击待生效 / 服务器 BOT",
+    args: ["tests/online-game.test.mjs"],
     timeoutMs: 120000,
     modes: ["fast", "standard", "full"],
   },

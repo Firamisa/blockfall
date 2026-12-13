@@ -657,27 +657,25 @@ function tickBot(dt){
 }
 /* 画 BOT 场地：和玩家场地、混战里每块场地共用 FieldView 同一份实现 */
 function drawBotBoard(){
-  if(!versusMode() || meleeMode()){ gpTopEnd("bot"); return; }
+  if(!versusMode() || meleeMode()) return;
   const cv = el("botBoard");
-  if(!cv || !cv.width){ gpTopEnd("bot"); return; }
+  if(!cv || !cv.width) return;
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
   const p = BotField.cur;
   let gy = null;
   if(p){ gy = p.y; while(BotField.fits(p.type, p.rot, p.x, gy + 1)) gy++; }
-  FieldView.drawStack(ctx, FieldView.metrics(cell, dpr, FIELD_TOP_ROW), {
+  FieldView.drawStack(ctx, FieldView.metrics(cell, dpr, FIELD_TOP_ROW, {
+    upRows: FIELD_UP_ROWS.bot
+  }), {
     board: BotField.board, clearing: BotField.clearing, clearAcc: BotField.clearAcc,
     cur: p, ghostY: gy, alpha: 1,
     tintRows: TOP_TINT + (overflowReserveOn() ? 1.5 : 0)
   }, FIELD_THEMES.bot);
-  // 垃圾行抬升预览（右场地 / BOT）：BOT 的待受攻击最早一波，画在方块之后、缓冲行之前
+  // 垃圾行抬升预览（右场地 / BOT）：BOT 的待受攻击最早一波（与玩家同一块画布）
   drawGarbagePreview(ctx, BotField.board, gpPendingLinesBot(), W, H, "bot");
-  // 超屏视野：BOT 场地的缓冲行（仅开启且 versus 模式时可见）
-  drawOverflowBot();
-  // 方块阻挡预警（右场地 / BOT）：下一块「实际生成位」红色 ❌（画在超屏视野 overlay 之上，
-  // 所以必须放在 drawOverflowBot() 之后）；HOLD / 场地红影在 draw() 里统一更新
+  // 方块阻挡预警（右场地 / BOT）：下一块「实际生成位」红色 ❌；HOLD / 场地红影在 draw() 里统一更新
   bwDrawSpawnX(ctx, cv, "bot", BotField.board, BotField.queue[0], gpPendingLinesBot(), W, H);
-  gpTopEnd("bot");
 }
 
 /* SECTION: 对战攻击（攻击条 / 垃圾行）
@@ -701,7 +699,28 @@ function attackLines(n, spin, isB2B, perfect, comboAtk){
   return a;
 }
 let playerAtk = [], botAtk = [];
+let playerAtkStaged = [], botAtkStaged = []; // PPS 控速：500ms 待生效攻击（混战同规则）
 let playerGarbagePending = 0, botGarbagePending = 0;
+const VERSUS_PPS_ATK_DELAY_MS = 500;
+function ppsAtkStagedMode(){ return versusPpsFieldRules(); }
+function stageAtk(queue, rows){
+  if(rows <= 0) return;
+  queue.push({ rows: rows, at: vsActiveMs + VERSUS_PPS_ATK_DELAY_MS });
+}
+/* 抵消待生效队列（从最老的开始），返回没抵消掉的部分 */
+function cancelStagedAtk(queue, atk){
+  while(atk > 0 && queue.length){
+    if(atk >= queue[0].rows){ atk -= queue[0].rows; queue.shift(); }
+    else { queue[0].rows -= atk; atk = 0; }
+  }
+  return atk;
+}
+/* 到点：待生效 → 真攻击条（顺序保持「先到先生效」） */
+function matureAtkStaged(){
+  if(!ppsAtkStagedMode()) return;
+  while(playerAtkStaged.length && playerAtkStaged[0].at <= vsActiveMs) playerAtk.push(playerAtkStaged.shift().rows);
+  while(botAtkStaged.length && botAtkStaged[0].at <= vsActiveMs) botAtk.push(botAtkStaged.shift().rows);
+}
 /* Backfire：玩家自己打出的攻击，攒到这里，下一块出场前抬起（不和对手的攻击队列混用） */
 let backfirePending = 0; // 下一块出场前要抬起的垃圾行
 function atkTotal(q){ let t = 0; for(const v of q) t += v; return t; }
@@ -718,8 +737,22 @@ function resolveAttack(own, other, atk){
   /* 【挖掘挑战页 additive 钩子】BOT 实时试做关闭攻击：两侧消行都不产生/不接收垃圾，
      BOT 的解法才能按题面原样重放（题面本身没有垃圾波参与）。 */
   if(typeof window !== "undefined" && window.__digNoAttack) return;
-  const left = cancelAtk(own, atk);
-  if(left > 0) other.push(left); // 一波新的攻击压到对手最上方
+  let left = cancelAtk(own, atk);
+  if(left > 0 && ppsAtkStagedMode()){
+    /* PPS 控速 = 混战规则：攻击先抵消自己已生效的，再抵消自己待生效的；
+       仍有剩余 → 进对手的 500ms 待生效队列，而不是立刻进攻击条。 */
+    if(own === playerAtk){
+      left = cancelStagedAtk(playerAtkStaged, left);
+      if(left > 0) stageAtk(botAtkStaged, left);
+    } else if(own === botAtk){
+      left = cancelStagedAtk(botAtkStaged, left);
+      if(left > 0) stageAtk(playerAtkStaged, left);
+    } else {
+      other.push(left);
+    }
+  } else if(left > 0){
+    other.push(left); // 一波新的攻击压到对手最上方
+  }
   try{
     if(own === playerAtk && other === botAtk){
       vsTraceEvent("send", { raw: atk | 0, canceled: Math.max(0, (atk | 0) - left), sent: left | 0, pending: atkTotal(playerAtk) | 0 });
@@ -848,92 +881,11 @@ function gpPreviewModel(boardRef, lines){
    向上最多到「视口顶」或「矩阵顶（20 行）」，透明、pointer-events:none、不占布局。
    与「超屏视野」设置完全无关（关掉超屏视野，预览线超屏部分照样显示）。
    映射与超屏视野 overlay 同一套：overlay 内 y = OH + 主场地 y（主场地 y 为负时），OH = 位图高。 */
-const GP_TOPS = {
-  player: { cv: null, ctx: null, g: null, W: 0, H: 0, used: false, sig: "" },
-  bot:    { cv: null, ctx: null, g: null, W: 0, H: 0, used: false, sig: "" }
-};
-function gpTopStateOf(side){ return GP_TOPS[side === "bot" ? "bot" : "player"]; }
-function gpTopCanvasFor(side){
-  const id = side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay";
-  let cv = document.getElementById(id);
-  if(cv) return cv;
-  cv = document.createElement("canvas");
-  cv.id = id;
-  cv.className = "gp-top-overlay";
-  cv.setAttribute("aria-hidden", "true");
-  cv.style.cssText = "position:absolute;display:none;width:0;height:0;pointer-events:none;z-index:6;" +
-    "background:transparent;border:0;padding:0;margin:0;";
-  const wrap = document.getElementById(side === "bot" ? "botWrap" : "boardWrap");
-  if(wrap) wrap.appendChild(cv);
-  else (document.body || document.documentElement).appendChild(cv);
-  return cv;
-}
-/* 顶部 overlay 的几何：与外侧超屏 overlay 共用 fieldTopOverlayGeom / 同一设备像素网格。
-   向上最多画到矩阵顶（BUF = 20 行）。 */
-function gpTopGeom(boardCv){
-  return fieldTopOverlayGeom(boardCv, BUF);
-}
-function gpTopPlace(st, g){
-  const cv = st.cv;
-  if(!cv || !g) return;
-  const sig = [g.leftCss.toFixed(3), g.topCss.toFixed(3), g.wDev, g.hDev, dpr].join("|");
-  if(st.sig !== sig){
-    st.sig = sig;
-    cv.style.display = "block";
-    cv.style.width = (g.wDev / dpr) + "px";
-    cv.style.height = (g.hDev / dpr) + "px";
-    cv.style.left = g.leftCss.toFixed(4) + "px";
-    cv.style.top = g.topCss.toFixed(4) + "px";
-    if(cv.width !== g.wDev) cv.width = g.wDev;
-    if(cv.height !== g.hDev) cv.height = g.hDev;
-  }else if(cv.style.display === "none"){
-    cv.style.display = "block";
-  }
-}
-function gpTopHide(st){
-  if(!st) return;
-  if(st.cv && st.cv.style.display !== "none"){
-    st.cv.style.display = "none";
-    st.cv.style.width = "0px";
-    st.cv.style.height = "0px";
-  }
-  if(st.cv && (st.cv.width || st.cv.height)){ st.cv.width = 0; st.cv.height = 0; }   // 清掉旧位图
-  st.sig = ""; st.used = false; st.ctx = null;
-}
-/* 一帧开始：两侧都标记「本帧还没用过 overlay」（真正要用时才清屏并定位） */
-function gpTopPassBegin(){
-  for(const k of ["player", "bot"]){ const st = GP_TOPS[k]; st.used = false; st.ctx = null; }
-}
-/* 取本帧这一侧的 overlay（首次调用时清屏 + 按当前几何定位）；没有空间时返回 null */
-function gpTopAcquire(side, boardCv){
-  const st = gpTopStateOf(side);
-  if(st.used) return st;
-  if(!st.cv) st.cv = gpTopCanvasFor(side === "bot" ? "bot" : "player");
-  const cv = st.cv;
-  if(!cv) return null;
-  const g = gpTopGeom(boardCv || (side === "bot" ? el("botBoard") : cvBoard));
-  if(!g){ gpTopHide(st); return null; }
-  st.g = g;
-  gpTopPlace(st, g);
-  st.W = cv.width; st.H = cv.height;
-  if(!(st.W > 0) || !(st.H > 0)){ gpTopHide(st); return null; }
-  st.ctx = cv.getContext("2d");
-  st.ctx.clearRect(0, 0, st.W, st.H);   // 每帧只清一次：先画预览线，再叠加 ❌
-  st.used = true;
-  return st;
-}
-/* 一帧结束：本帧没用过（没有超屏内容）就隐藏；用过则保持显示 */
-function gpTopEnd(side){
-  const st = gpTopStateOf(side);
-  if(!st.used) gpTopHide(st);
-  st.ctx = null;
-}
 /* 画阶梯虚线的一段（纯色实心矩形，不用 stroke / setLineDash）：
    · 每段水平 / 竖直线按 [4*dpr, 4*dpr] 的 dash 长度切成 fillRect 小段；
    · 厚度 = max(1, round(dpr)) 设备像素（=1 CSS px），坐标全部取整 → 像素网格内纯色、无抗锯齿灰度边；
-   · mode="main" 画 y>=0；mode="top" 画 y<0（映射到 overlay 坐标）；
-   · 竖直段跨过 y=0 时两边各画自己的一段：主场地从顶边开始是「实线段」，
-     overlay 从底边开始也是「实线段」→ 交界处不重复、两边都是纯色。 */
+   · 单块绘制区：yOffDev = 场地顶在画布里的设备像素 y；场地上方（负 y）也画在同一块画布上，
+     不再按 y=0 拆成两块，接缝处自然连续。 */
 function gpDashLen(){ return Math.max(1, Math.round(GP_DASH_CSS * dpr)); }
 function gpFillDashH(ctx, x0, x1, y, lw){
   const dash = gpDashLen(), period = dash * 2;
@@ -976,62 +928,40 @@ function gpFieldRed(side){
     return !!(risk && risk.topout);
   }catch(e){ return false; }
 }
-function gpFillSteps(ctx, m, mode, st, red){
+function gpFillSteps(ctx, m, yOffDev, red){
   if(!ctx) return;
   const lw = Math.max(1, Math.round(GP_LINE_CSS * dpr));
   const yOff = Math.floor(lw / 2);                   // 厚度在像素网格内居中（纯整数坐标）
   const xOff = Math.floor(lw / 2);
-  const map = mode === "main"
-    ? function(y){ return Math.round(y * dpr); }                    // = (r-19.5)*cellDev 整数
-    : function(y){ return st.H + Math.round(y * dpr); };            // overlay 底边 = 场地内容顶边
+  /* 单块绘制区：场地顶在画布里的设备像素 y = yOffDev；y<0（场地上方）也画在同一块画布上。 */
+  const map = function(y){ return yOffDev + Math.round(y * dpr); };
   ctx.save();
   ctx.globalAlpha = 1;                                // 不透明纯色：线与背景不混合
   ctx.fillStyle = red ? GP_WARN_COLOR : GP_COLOR;
   for(let c=0;c<COLS;c++){
     const y = m.ys[c];
     const x0 = px(c * cell), x1 = px((c + 1) * cell);
-    const show = (mode === "main") ? (y >= 0) : (y < 0);
-    if(show){
-      gpFillDashH(ctx, x0, x1, map(y) - yOff, lw);    // 水平段
-    }
+    gpFillDashH(ctx, x0, x1, map(y) - yOff, lw);      // 水平段
     if(c < COLS - 1){
       const y2 = m.ys[c + 1];
       const xv = px((c + 1) * cell) - xOff;
-      if(mode === "main"){
-        const ya = Math.max(0, y), yb = Math.max(0, y2);
-        if(ya !== yb){
-          const dA = map(ya) - yOff, dB = map(yb) - yOff;
-          gpFillDashV(ctx, xv, Math.min(dA, dB), Math.max(dA, dB), lw, false);
-        }
-      }else{
-        const ya = Math.min(0, y), yb = Math.min(0, y2);
-        if(ya !== yb){
-          const dA = map(ya) - yOff;
-          /* 下端正好落在 y=0（与主场地相交的接缝）时，fromBottom 的首段要从 overlay 底边
-             往上补满线宽：xb 坐标本身是线宽中心，直接取 map(0) 才能保证底行一定有线，
-             否则 dpr≥1.5 时线宽为偶数，底行会缺 1 个设备像素、接缝断 1 行。 */
-          const dB = (yb === 0) ? map(yb) : (map(yb) - yOff);
-          gpFillDashV(ctx, xv, Math.min(dA, dB), Math.max(dA, dB), lw, true);   // 从 overlay 底边起画实线段
-        }
+      if(y !== y2){
+        const dA = map(y) - yOff, dB = map(y2) - yOff;
+        gpFillDashV(ctx, xv, Math.min(dA, dB), Math.max(dA, dB), lw, false);
       }
     }
   }
   ctx.restore();
 }
-/* 垃圾预览：y>=0 画主场地；y<0 的超屏部分画顶部 overlay（先于 ❌ 画，❌ 叠在上层）。
+/* 垃圾预览：画在主场地画布上（含场地上方那一段；不再有第二块顶部 overlay）。
    W/H 是主场地画布设备像素（只用来防越界，实际横坐标仍按 cell*dpr 计算）。 */
 function drawGarbagePreview(ctx, boardRef, lines, W, H, side){
   if(!gpEnabled()) return;
   const m = gpPreviewModel(boardRef, lines);
   if(!m) return;
   const red = gpFieldRed(side);          // 变红规则 = 方块阻挡预警的场地红框规则
-  gpFillSteps(ctx, m, "main", null, red);
-  let hasTop = false;
-  for(let c=0;c<COLS;c++){ if(m.ys[c] < 0){ hasTop = true; break; } }
-  if(!hasTop) return;
-  const st = gpTopAcquire(side === "bot" ? "bot" : "player");
-  if(!st) return;
-  gpFillSteps(st.ctx, m, "top", st, red);
+  const key = side === "bot" ? "bot" : "player";
+  gpFillSteps(ctx, m, FIELD_UP_DEV[key], red);
 }
 /* 调试 / 自检只读出口（正常页面不调用） */
 try{
@@ -1039,20 +969,9 @@ try{
     const isBot = side === "bot";
     const bd = isBot ? BotField.board : board;
     const G = isBot ? gpPendingLinesBot() : gpPendingLinesLeft();
-    const st = gpTopStateOf(side);
     return {
       enabled: gpEnabled(), G: G, cell: cell, dpr: dpr, model: gpPreviewModel(bd, G),
       redLine: gpFieldRed(isBot ? "bot" : "player"),
-      top: {
-        id: st.cv ? st.cv.id : null,
-        w: st.cv ? st.cv.width : 0,
-        h: st.cv ? st.cv.height : 0,
-        shown: !!(st.cv && st.cv.style.display !== "none"),
-        hCss: st.g ? (st.g.hDev / dpr) : 0,
-        hCell: st.g ? (st.g.cellDev / dpr) : 0,
-        hDev: st.g ? st.g.hDev : 0,
-        cellDev: st.g ? st.g.cellDev : 0
-      }
     };
   };
 }catch(e){}
@@ -1406,38 +1325,6 @@ function bwStrokeX(ctx, xa, ya, xb, yb, W, H){
   ctx.stroke();
   return true;
 }
-/* 20.5 行接缝专用：把 ❌ 拆成「上半 V」/「下半 Λ」两个半叉。
-   为什么不能两个半格各画一个完整 ❌：那会在上下半格各出现一个交叉点，拼起来是沙漏/双 X；
-   正确画法是上半格只画从顶部两角汇聚到接缝中点的两条斜线（V），下半格只画从中点散到底部
-   两角的两条斜线（Λ）——两半拼起来才是同一个 ❌、只有一个交叉点（正好在场地可见区顶边）。 */
-function bwHalfXStroke(ctx, xa, xb, ya, yb, top, W, H){
-  if(!ctx) return false;
-  if(xb <= 0 || xa >= W || yb <= 0 || ya >= H) return false;
-  const rx = Math.max(1, xb - xa), ry = Math.max(1, yb - ya);
-  /* pad 按「整格宽度」算（而不是半格高度）：这样接缝格拼出来的 ❌ 与普通整格 ❌
-     外框尺寸一致（c - 2*pad），不会出现「跨接缝的 X 比旁边的 X 大一圈」。 */
-  const cw = rx;
-  let pad = Math.max(2, Math.round(cw * 0.20));
-  if(pad * 2 + 3 > cw) pad = Math.max(0, Math.floor((cw - 3) / 2));
-  const ax = Math.max(0, xa + pad), bx = Math.min(W, xb - pad);
-  const cx = Math.max(0, Math.min(W, (xa + xb) / 2));
-  if(top){
-    const ay = Math.max(0, ya + pad), by = Math.min(H, yb);      // 顶端两角 → 接缝中点
-    if(bx - ax < 2 || by - ay < 2) return false;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay); ctx.lineTo(cx, by);
-    ctx.moveTo(bx, ay); ctx.lineTo(cx, by);
-    ctx.stroke();
-  }else{
-    const ay = Math.max(0, ya), by = Math.min(H, yb - pad);      // 接缝中点 → 底端两角
-    if(bx - ax < 2 || by - ay < 2) return false;
-    ctx.beginPath();
-    ctx.moveTo(cx, ay); ctx.lineTo(ax, by);
-    ctx.moveTo(cx, ay); ctx.lineTo(bx, by);
-    ctx.stroke();
-  }
-  return true;
-}
 function bwStyleX(ctx, cwPx){
   if(!ctx) return;
   ctx.save();
@@ -1448,73 +1335,8 @@ function bwStyleX(ctx, cwPx){
   ctx.lineWidth = Math.max(2, Math.round(cwPx * 0.10));
   ctx.lineCap = "butt";
 }
-/* ① 生成位在可见区上方（r < BUF）的 ❌：只画在专用的「顶部 overlay」上，与超屏视野设置无关。
-   映射：overlay 底边 = 场地可见区顶边（矩阵行 19.5），与场地共用设备像素网格：
-     oy = H + (r - FIELD_TOP_ROW) * cellDev（H = overlay 位图高，cellDev = 偶数设备格宽）；
-   超出 overlay 顶边 → clamp 到 overlay 顶边画一次；并用 (c, clamp 后的屏幕 y) 去重，
-   绝不让两个不同格子在屏幕上叠成同一行 2 个 ❌。
-   记录本侧 X 格子集合（keys / dups / 数量），供自检断言「每个 spawn 格唯一」。
-   没有 overlay（极端情况）→ 退化成主场地顶边 y=0 画一次（同样去重）。 */
+/* 本侧上一次 ❌ 的调试快照（__blockWarn 自检只读） */
 const BW_LAST_X = { player: null, bot: null };
-function bwDrawXTop(st, cells){
-  const info = { drawn: 0, unique: 0, dropped: 0, clamped: 0, W: 0, H: 0, keys: [], dups: [], fallback: false };
-  if(!st || !st.ctx || !cells || !cells.length) return info;
-  const ctx = st.ctx, W = st.W, H = st.H;
-  info.W = W; info.H = H;
-  const cwPx = cellDev;
-  const seen = Object.create(null);
-  bwStyleX(ctx, cwPx);
-  for(let i=0;i<cells.length;i++){
-    const q = cells[i];
-    if(q.c < 0 || q.c >= COLS || q.r < 0) continue;
-    const xa = q.c * cellDev, xb = (q.c + 1) * cellDev;
-    let oy0, oy1;
-    if(q.half){
-      /* 可见区顶部的半格（矩阵行 BUF-1 = 19，可见区只露出它 19.5..20 的下半格）：
-         顶部 overlay 只画「上半格」（19..19.5），下半格交给主场地顶边画——
-         两半在场地顶边接缝处拼成一个完整的 ❌，不能整格都塞进 overlay。 */
-      oy0 = H - Math.round(cellDev / 2);
-      oy1 = H;
-    }else{
-      oy0 = H + (q.r - FIELD_TOP_ROW) * cellDev; // 底边对齐场地内容顶边（普通 19.5 / 预留 18）
-      oy1 = oy0 + cwPx;
-      if(oy0 < 0){ oy0 = 0; oy1 = Math.min(cwPx, H); info.clamped++; }   // 超出 overlay 顶部 → clamp 到顶边
-      if(oy1 > H) oy1 = H;
-    }
-    const key = q.c + "," + oy0 + (q.half ? ",h" : "");    // 屏幕槽位：clamp 后同一列同一 y 视为同一格
-    if(seen[key]){ info.dropped++; info.dups.push(key); continue; }
-    seen[key] = 1;
-    info.keys.push(key);
-    if(q.half){
-      if(bwHalfXStroke(ctx, xa, xb, oy0, oy1, true, W, H)) info.drawn++;
-    }else if(bwStrokeX(ctx, xa, oy0, xb, oy1, W, H)) info.drawn++;
-  }
-  ctx.restore();
-  info.unique = info.drawn;
-  return info;
-}
-function bwDrawXTopFallback(fctx, cells, W, H){
-  const info = { drawn: 0, unique: 0, dropped: 0, clamped: 0, W: W, H: H, keys: [], dups: [], fallback: true };
-  if(!fctx || !cells || !cells.length) return info;
-  const cwPx = cellDev;
-  const seen = Object.create(null);
-  bwStyleX(fctx, cwPx);
-  for(let i=0;i<cells.length;i++){
-    const q = cells[i];
-    if(q.c < 0 || q.c >= COLS) continue;
-    /* 顶半格（r=BUF-1 的 19..19.5）：它的下半格已经由 bwDrawSpawnX 画在主场地顶边，
-       没有 overlay 时不再在顶边画一个整格 ❌，避免同一格出现两次。 */
-    if(q.half) continue;
-    const xa = q.c * cellDev, xb = (q.c + 1) * cellDev;
-    const key = q.c + ",0";
-    if(seen[key]){ info.dropped++; info.dups.push(key); continue; }
-    seen[key] = 1; info.keys.push(key);
-    if(bwStrokeX(fctx, xa, 0, xb, Math.min(cwPx, H), W, H)){ info.drawn++; info.clamped++; }
-  }
-  fctx.restore();
-  info.unique = info.drawn;
-  return info;
-}
 /* ① 在场地画布上给「预测的下一块生成位」每一格画红 ❌：
    可见区（r >= BUF）画在主场地 canvas；可见区上方（r < BUF）只画在顶部 overlay，
    绝不在主场地顶边再补半格 / 同时叠两层（避免同一格被画两次、出现“一行 2 个 ❌”）。 */
@@ -1525,67 +1347,46 @@ function bwDrawSpawnX(fctx, fieldCv, side, bd, nextType, G, W, H){
   if(!bwDangerLevel(bd, G).danger) return false;
   const pred = bwPredictSpawnSpot(sideKey);
   if(!pred) return false;
-  /* 20.5 行可见区的接缝处理：矩阵行 BUF-1(19) 只有下半格(19.5..20)在场地可见区里，
-     上半格(19..19.5)在场地上方。所以这一行要「拆成两半」画：
-       · 主场地 canvas 顶边 0..0.5 格 → 下半格；
-       · 顶部 overlay 底边 H-0.5 格..H → 上半格；
-     两半拼起来才是完整 ❌；不拆就会像用户截图那样在接缝处只剩半个 X / 位置错半格。 */
-  const mainCells = [], mainHalf = [], topCells = [], topHalf = [];
+  /* 单块绘制区：场地上方（矩阵行 < fieldTopRow）的 ❌ 也画在同一块画布上。
+     场地顶在画布里的设备像素 y = FIELD_UP_DEV[side]，所以只需要加这个偏移；
+     不再需要「半格拆成上下两半 / clamp 到 overlay 顶边」。 */
+  const yOff = FIELD_UP_DEV[sideKey] | 0;
   const ftr = FIELD_TOP_ROW;
-  const halfTop = Math.abs(ftr - Math.floor(ftr)) > 1e-6;   // 普通模式 19.5 → 顶部有半格接缝；预留模式 18 → 无半格
+  const mainCells = [];
   for(let i=0;i<pred.cells.length;i++){
     const q = pred.cells[i];
-    if(q.r >= Math.ceil(ftr) && q.r < TOT && q.c >= 0 && q.c < COLS) mainCells.push(q);
-    else if(halfTop && q.r === Math.floor(ftr)){ mainHalf.push(q); topHalf.push({ r: q.r, c: q.c, half: 1 }); }
-    else if(q.r >= 0) topCells.push(q);
+    if(q.r < 0 || q.r >= TOT || q.c < 0 || q.c >= COLS) continue;
+    mainCells.push(q);
   }
   const cwPx = cellDev;
-  if(mainCells.length || mainHalf.length){
+  if(mainCells.length){
     bwStyleX(fctx, cwPx);
     for(let i=0;i<mainCells.length;i++){
       const q = mainCells[i];
       bwStrokeX(fctx,
-        q.c * cellDev, (q.r - ftr) * cellDev,
-        (q.c + 1) * cellDev, (q.r + 1 - ftr) * cellDev, W, H);
-    }
-    const halfCw = Math.max(1, Math.round(cellDev / 2));
-    for(let i=0;i<mainHalf.length;i++){
-      const q = mainHalf[i];
-      bwHalfXStroke(fctx, q.c * cellDev, (q.c + 1) * cellDev, 0, halfCw, false, W, H);
+        q.c * cellDev, yOff + Math.round((q.r - ftr) * cellDev),
+        (q.c + 1) * cellDev, yOff + Math.round((q.r + 1 - ftr) * cellDev), W, H);
     }
     fctx.restore();
   }
-  let topSt = null, topInfo = null;
-  const topAll = topCells.concat(topHalf);
-  if(topAll.length){
-    topSt = gpTopAcquire(sideKey, fieldCv);
-    if(topSt) topInfo = bwDrawXTop(topSt, topAll);
-    else topInfo = bwDrawXTopFallback(fctx, topAll, W, H);
-  }
-  const drawnTop = topInfo ? topInfo.drawn : 0;
-  /* 逻辑格子数：mainHalf 和 topHalf 是「同一个矩阵格（行 BUF-1）的上下两半」，
-     只算一次；topCells 是可见区完全上方的格。 */
-  const logicalCells = mainCells.length + mainHalf.length + topCells.length;
-  const dropped = topInfo ? topInfo.dropped : 0;
   const keys = [];
   for(let i=0;i<mainCells.length;i++) keys.push("m:" + mainCells[i].c + "," + mainCells[i].r);
-  for(let i=0;i<mainHalf.length;i++) keys.push("mb:" + mainHalf[i].c);
-  if(topInfo) for(let k=0;k<topInfo.keys.length;k++) keys.push("t:" + topInfo.keys[k]);
   BW_LAST_X[sideKey] = {
     type: pred.type, danger: true,
     spawnSpot: { x0: pred.x0, y: pred.y, topout: pred.topout },
     spawnWindow: pred.spawnWindow, cleared: pred.cleared, clutchAfter: pred.clutchAfter,
     spawnG: pred.G, liftedG: pred.liftedG, liftTopout: pred.liftTopout,
     spawnCellCount: pred.cellCount,
-    mainCells: mainCells.length, mainHalf: mainHalf.length, topCells: topCells.length,
-    xCells: Math.max(0, logicalCells - dropped),
-    xUnique: Math.max(0, logicalCells - dropped),
-    xDropped: dropped,
-    xClamped: topInfo ? topInfo.clamped : topAll.length,
+    mainCells: mainCells.length, mainHalf: 0, topCells: 0,
+    xCells: mainCells.length,
+    xUnique: mainCells.length,
+    xDropped: 0,
+    xClamped: 0,
     xKeys: keys,
-    xDups: topInfo ? topInfo.dups.slice() : [],
-    fallback: !!(topInfo && topInfo.fallback),
-    overlay: topSt ? { W: topSt.W, H: topSt.H, hCss: topSt.g ? (topSt.g.hDev / dpr) : 0, hCell: topSt.g ? (topSt.g.cellDev / dpr) : 0, hDev: topSt.g ? topSt.g.hDev : 0 } : null
+    xDups: [],
+    fallback: false,
+    overlay: null,
+    surfaceUpDev: yOff
   };
   return true;
 }
@@ -1654,9 +1455,10 @@ function bwUpdateSide(side){
     const risk = bwFieldRisk(bd, piece, nextType, g);
     fieldWarn = !!(risk && risk.topout);
   }
-  const fieldCv = isBot ? el("botBoard") : el("board");
+  /* 场地红色外发光画在「场地盒子」上（场地 20.5 行的边框在盒子上，画布是透明的） */
+  const fieldNode = fieldBoxFor(isBot ? "bot" : "player") || (isBot ? el("botBoard") : el("board"));
   bwSetShadow(BW_UI[isBot ? "holdR" : "holdL"], bwCardNode(side), holdWarn);
-  bwSetShadow(BW_UI[isBot ? "fieldR" : "fieldL"], fieldCv, fieldWarn);
+  bwSetShadow(BW_UI[isBot ? "fieldR" : "fieldL"], fieldNode, fieldWarn);
 }
 /* 自检 / 调试只读出口（正常页面不调用） */
 try{
@@ -1786,8 +1588,28 @@ function drawAttackBars(){
   const atkBarP = (playerGarbagePending > 0 || backfirePending > 0)
     ? playerAtk.concat([backfirePending + playerGarbagePending].filter(function(v){ return v > 0; }))
     : playerAtk;
-  drawAtkBar(el("atkBar"), atkBarP);
-  if(versusMode() && !meleeMode()) drawAtkBar(el("botAtkBar"), botAtk);
+  let pWaves = atkBarP, pAlphas = null;
+  if(ppsAtkStagedMode()){
+    const base = pWaves.length;
+    const staged = playerAtkStaged.map(function(w){ return w.rows; });
+    pWaves = pWaves.concat(staged);
+    pAlphas = [];
+    for(let i=0;i<base;i++) pAlphas.push(1);
+    for(let i=0;i<staged.length;i++) pAlphas.push(0.5);
+  }
+  drawAtkBar(el("atkBar"), pWaves, pAlphas ? { alphas: pAlphas } : undefined);
+  if(versusMode() && !meleeMode()){
+    let bWaves = botAtk, bAlphas = null;
+    if(ppsAtkStagedMode()){
+      const base = bWaves.length;
+      const staged = botAtkStaged.map(function(w){ return w.rows; });
+      bWaves = bWaves.concat(staged);
+      bAlphas = [];
+      for(let i=0;i<base;i++) bAlphas.push(1);
+      for(let i=0;i<staged.length;i++) bAlphas.push(0.5);
+    }
+    drawAtkBar(el("botAtkBar"), bWaves, bAlphas ? { alphas: bAlphas } : undefined);
+  }
 }
 
 /* SECTION: 对战日志 v2 —— 只记关键事件 + 汇总，便于事后分析 */
@@ -2051,6 +1873,8 @@ function refreshModeButtons(){
   el("ovModeMarathon").classList.toggle("on", tune.mode === "marathon");
   el("ovModePractice").classList.toggle("on", practiceMode());
   el("ovModeVersus").classList.toggle("on", versusMode());
+  const mb = el("ovModeMaster");
+  if(mb) mb.classList.toggle("on", masterMode());
   /* 「反噬练习」按钮只有玩家页模板里有（实验室页没有）：可空 */
   const bfBtn = el("ovModeBackfire");
   if(bfBtn) bfBtn.classList.toggle("on", soloBackfireMode());
@@ -2070,7 +1894,9 @@ function alignOverlayToField(){
   try{
     const ov = el("overlay"), wrap = el("boardWrap"), cv = el("board");
     if(!ov || !wrap || !cv) return;
-    const cr = cv.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    /* 对齐基准 = 场地盒子（画布现在向上溢出到场地顶上方，画布 rect 不是场地区域） */
+    const anchor = fieldBoxFor("player") || cv;
+    const cr = anchor.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
     if(!(cr.width > 2) || !(cr.height > 2)) return;
     ov.style.left = (cr.left - wr.left) + "px";
     ov.style.top = (cr.top - wr.top) + "px";
@@ -2088,14 +1914,15 @@ function showOverlay(title, text, btn, mode){
   // 开局 / 结束时直接点模式按钮开始；暂停时只留“继续”
   const picking = ovMode === "start";
   el("ovModes").classList.toggle("hide", !picking);
-  el("ovBtn").classList.toggle("hide", picking);
+  el("ovBtn").classList.toggle("hide", picking || mode === "countdown");
+  el("overlay").classList.toggle("countdown", mode === "countdown");
   refreshModeButtons();
   el("overlay").classList.remove("hide");
   alignOverlayToField();
 }
 function pickMode(m){
   window.__garbageTrain = false;
-  tune.mode = (m === "practice" || m === "versus" || m === "backfire" || m === "nuke") ? m : "marathon";
+  tune.mode = (m === "practice" || m === "versus" || m === "backfire" || m === "nuke" || m === "master") ? m : "marathon";
   saveTune();
   refreshModeButtons();
   try{ bfEvalHide(); }catch(e){}
@@ -2104,20 +1931,24 @@ function pickMode(m){
 /* 遮罩按钮：暂停态下继续本局，其余状态开始新的一局 */
 function overlayAction(){
   if(ovMode === "resume" && running && paused) togglePause();
-  else start();
+  else startWithCountdown();
 }
 function hideOverlay(){ el("overlay").classList.add("hide"); }
 /* 点模式按钮即开始：马拉松 / 练习 / 人机对战 / 单人反噬练习（按钮只有玩家页模板有） */
-el("ovModeMarathon").addEventListener("click", function(){ pickMode("marathon"); beep(440,.05,"triangle",.04); start(); });
-el("ovModePractice").addEventListener("click", function(){ pickMode("practice"); beep(620,.05,"triangle",.04); start(); });
-el("ovModeVersus").addEventListener("click", function(){ pickMode("versus"); beep(700,.05,"triangle",.04); start(); });
+el("ovModeMarathon").addEventListener("click", function(){ pickMode("marathon"); beep(440,.05,"triangle",.04); startWithCountdown(); });
+el("ovModePractice").addEventListener("click", function(){ pickMode("practice"); beep(620,.05,"triangle",.04); startWithCountdown(); });
+el("ovModeVersus").addEventListener("click", function(){ pickMode("versus"); beep(700,.05,"triangle",.04); startWithCountdown(); });
+(function(){
+  const mb = el("ovModeMaster");
+  if(mb) mb.addEventListener("click", function(){ pickMode("master"); beep(760,.05,"triangle",.04); startWithCountdown(); });
+})();
 (function(){
   const bfBtn = el("ovModeBackfire");
-  if(bfBtn) bfBtn.addEventListener("click", function(){ pickMode("backfire"); beep(560,.05,"triangle",.04); start(); });
+  if(bfBtn) bfBtn.addEventListener("click", function(){ pickMode("backfire"); beep(560,.05,"triangle",.04); startWithCountdown(); });
   const nkBtn = el("ovModeNuke");
-  if(nkBtn) nkBtn.addEventListener("click", function(){ pickMode("nuke"); beep(500,.05,"triangle",.04); start(); });
+  if(nkBtn) nkBtn.addEventListener("click", function(){ pickMode("nuke"); beep(500,.05,"triangle",.04); startWithCountdown(); });
   const gbBtn = el("ovModeGarbage");
-  if(gbBtn) gbBtn.addEventListener("click", function(){ pickMode("backfire"); window.__garbageTrain = true; beep(540,.05,"triangle",.04); start(); });
+  if(gbBtn) gbBtn.addEventListener("click", function(){ pickMode("backfire"); window.__garbageTrain = true; beep(540,.05,"triangle",.04); startWithCountdown(); });
 })();
 
 /* ==========================================================================
@@ -2802,12 +2633,13 @@ function bfEvalHide(){
   const card = el("bfEval");
   if(card) card.classList.add("hide");
 }
-/* 评估卡和暂停 / 结算遮罩一样贴住主场地画布（不是 board-wrap 外框） */
+/* 评估卡和暂停 / 结算遮罩一样贴住主场地（不是 board-wrap 外框，也不是向上溢出的整块画布） */
 function bfEvalAlign(){
   try{
     const card = el("bfEval"), wrap = el("boardWrap"), cv = el("board");
     if(!card || card.classList.contains("hide") || !wrap || !cv) return;
-    const cr = cv.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    const anchor = fieldBoxFor("player") || cv;
+    const cr = anchor.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
     if(!(cr.width > 2) || !(cr.height > 2)) return;
     const vw = Math.max(320, window.innerWidth || cr.width);
     const vh = Math.max(240, window.innerHeight || cr.height);
@@ -3138,7 +2970,7 @@ window.addEventListener("keydown", onDown, { passive:false });
 window.addEventListener("keyup", onUp);
 function autoPause(){
   clearInputState(); // 失焦时 keyup 可能收不到，先松开所有键
-  if(running && !paused && !over && !maskOpen()) togglePause();
+  if(running && !paused && !over && !countdownActive && !maskOpen()) togglePause();
 }
 window.addEventListener("blur", autoPause);
 document.addEventListener("visibilitychange", function(){ if(document.hidden) autoPause(); });
@@ -3515,9 +3347,17 @@ function syncTuneUI(){
     toast("已恢复全部默认");
   });
   el("btnClearRecords").addEventListener("click", function(){
-    if(window.confirm && !window.confirm("清空全部本地成绩记录？")) return;
-    records = []; saveRecords(); renderRecords(); toast("记录已清空");
+    const label = recordView === "master" ? "大师模式" : "马拉松";
+    if(window.confirm && !window.confirm("清空" + label + "的本地成绩记录？")) return;
+    if(recordView === "master") masterRecords = [];
+    else records = [];
+    saveRecords(recordView);
+    renderRecords();
+    toast(label + "记录已清空");
   });
+  const recM = el("recTabMarathon"), recX = el("recTabMaster");
+  if(recM) recM.addEventListener("click", function(){ setRecordView("marathon"); });
+  if(recX) recX.addEventListener("click", function(){ setRecordView("master"); });
 })();
 
 /* SECTION: score table */
@@ -3586,7 +3426,7 @@ function restartDo(src){
     restartSuppressClick = true;
     setTimeout(function(){ restartSuppressClick = false; }, 800);
   }
-  try{ start(); }catch(e){}
+  try{ startWithCountdown(); }catch(e){}
 }
 function requestRestartKey(){
   if(!restartLive()){ restartDo("key-start"); return; }
@@ -3661,22 +3501,21 @@ window.addEventListener("resize", layout);
 
 /* SECTION: 超屏视野的测试 / 截图钩子
    只有网址 hash 带对应参数时才执行，正常页面完全不跑：
-     #overflowautotest=1   自动验证（默认外侧模式 + 22 行预留模式）：
-                            · 默认模式：往里塞缓冲行方块 + 把当前块抬到高位，量外侧 overlay 的
-                              getImageData 非透明像素数；断言 #board / #botBoard 的尺寸、位置、
-                              cell 与「关闭超屏视野」时逐项一致（页面布局完全不变）；
-                              overlay 的位置贴住场地顶边、没有内容时像素为 0；
-                            · 预留模式：断言 cell 变小、场地 + 条带总高 = 22 行预算、条带在布局内、
-                              外侧 overlay 隐藏且条带里画出了内容；
+     #overflowautotest=1   自动验证（默认单块绘制区 + 22 行预留模式）：
+                            · 默认模式：往里塞缓冲行方块 + 把当前块抬到高位，量场地画布
+                              「场地上方」那段的亮色像素数；断言场地盒子（尺寸 / 位置 / cell）
+                              与「关闭超屏视野」时逐项一致（页面布局完全不变）；
+                              没有内容时画布上方没有方块像素；
+                            · 预留模式：断言场地画布 = 22 行、不再向上溢出、生成区高亮正确；
                             · 走真实设置复选框 change 事件，验证即时生效 + 写入存档 + 刷新入口可回读。
                            结果写进 document.title 与隐藏 div#overflowautotest，
-                           页面停在「默认外侧模式 + 缓冲行演示画面」，便于同一个 hash 截图。
+                           页面停在「默认单块绘制区 + 缓冲行演示画面」，便于同一个 hash 截图。
      #overflowautotest=0   不做任何测试（等价于没写）。
      #overflowshot=empty|on|off|reserve|tune|1|0
                            截图用：关掉开局遮罩、切到人机对战：
-                            empty = 默认外侧模式但没有缓冲内容（页面应和原来一模一样）；
-                            on    = 默认外侧模式 + 缓冲行假方块 + 高位当前块；
-                            off   = 关闭超屏视野（与 empty 应逐像素一致）；
+                            empty = 默认模式但没有缓冲内容（页面应和原来一模一样）；
+                            on    = 默认模式 + 缓冲行假方块 + 高位当前块（都画在同一块画布上）；
+                            off   = 关闭超屏视野（画布回到只有场地）；
                             reserve = 22 行预留模式；
                             tune  = 打开设置弹窗并滚到「预留超屏空间」一行。
      #overflowview=off     本次页面关闭超屏视野（启动处已处理，不写存档；用于回归对比）。 */
@@ -3723,24 +3562,40 @@ window.addEventListener("resize", layout);
     const r = node.getBoundingClientRect();
     return [r.left.toFixed(2), r.top.toFixed(2), r.width.toFixed(2), r.height.toFixed(2)].join(",");
   }
-  /* 布局指标：默认外侧模式下，「超屏视野开 / 关」必须逐项一致（尺寸 + 位置） */
+  /* 布局指标（单块绘制区）：以「场地盒子」为准 —— 超屏视野开 / 关时，
+     场地尺寸 / 位置 / cell 必须逐项一致，只有画布向上溢出的高度不同。 */
   function measure(){
     const side = document.querySelector(".col.side");
+    const box = fieldBoxFor("player"), bbox = fieldBoxFor("bot");
     return {
-      board: sizeOf(el("board")),
-      bot: sizeOf(el("botBoard")),
+      box: rectKey(box),
+      bbox: rectKey(bbox),
       cell: String(cellOf()),
       hold: sizeOf(el("cvHold")),
       next: sizeOf(el("cvNext")),
       side: side ? side.getBoundingClientRect().width.toFixed(2) : "?",
-      boardRect: rectKey(el("board")),
-      botRect: rectKey(el("botBoard"))
+      up: FIELD_UP_DEV.player,
+      surface: el("board") ? el("board").height : -1
     };
   }
   function sameMetrics(a, b){
-    return !!a && !!b && a.board === b.board && a.bot === b.bot && a.cell === b.cell &&
-      a.hold === b.hold && a.next === b.next && a.side === b.side &&
-      a.boardRect === b.boardRect && a.botRect === b.botRect;
+    return !!a && !!b && a.box === b.box && a.bbox === b.bbox && a.cell === b.cell &&
+      a.hold === b.hold && a.next === b.next && a.side === b.side;
+  }
+  /* 场地画布「场地上方」那段里有多少「亮色」像素（方块 / ❌ / 虚线）；
+     底色 / 网格 / 顶部高亮都是很暗的，不会计入。 */
+  function aboveBrightPx(cv, upDev){
+    try{
+      if(!cv || !cv.width || !cv.height || !(upDev > 0)) return 0;
+      const W = cv.width, H = Math.min(cv.height, upDev);
+      const d = cv.getContext("2d").getImageData(0, 0, W, H).data;
+      let n = 0;
+      for(let i=0;i<d.length;i+=4){
+        if(d[i + 3] < 200) continue;
+        if(d[i] > 60 || d[i + 1] > 120 || d[i + 2] > 140) n++;
+      }
+      return n;
+    }catch(e){ return -1; }
   }
   /* 外侧 overlay 是否贴住场地顶边、与场地同宽同列（用 DOM rect 独立量，不依赖引擎内部函数） */
   function overlayAlignOk(cv, boardCv){
@@ -3816,104 +3671,133 @@ window.addEventListener("resize", layout);
       }catch(e){}
       try{ if(rawTuneBefore !== null) tune = Object.assign({}, tune, JSON.parse(rawTuneBefore)); }catch(e){}
     };
+    const rows = [], fails = [];
+    const chk = function(name, ok, detail){
+      rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
+      if(!ok) fails.push(name);
+    };
     enterVersusDemo();
-    ensureOverflowCanvases();
     const botVisible = botWrapVisible();
-    /* ---------- 阶段 1：默认外侧模式（overflowReserve=false） ---------- */
+    /* ---------- 阶段 1：默认「单块绘制区」（overflowReserve=false） ---------- */
     tune.overflowView = true; tune.overflowReserve = false;
+    tune.garbagePreview = false; tune.blockWarn = false;   // 隔离：只量方块 / 高亮像素
     layout();
     cur = null; BotField.cur = null;
     clearBufferRows();
     draw();
-    const emptyL = pxCount(ovOutL), emptyR = pxCount(ovOutR);
-    const mOuterOn = measure();
-    /* 关闭预留模式时：攻击条也要与场地逐格对齐（底边贴场地底边、每行 1 格、行边界落在 cell 整数倍） */
-    let atkNormalAlign = false, atkNormalH = false, atkNormalGrid = false, atkNormalGapDev = 999;
-    try{
-      const savedAtk = playerAtk.slice();
-      playerAtk = [2, 3]; draw();
-      const atkE = el("atkBar"), bdE = el("board");
-      if(atkE && bdE && getComputedStyle(atkE).display !== "none" && atkE.width && atkE.height){
-        const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
-        atkNormalGapDev = (ar.bottom - br.bottom) * dpr;
-        atkNormalAlign = Math.abs(atkNormalGapDev) <= 0.05;
-        const expH = Math.round(cell * VIS_ROWS * dpr);
-        atkNormalH = Math.abs(atkE.height - expH) <= 1;
-        try{
-          const Wq = atkE.width, Hq = atkE.height;
-          const dd = atkE.getContext("2d").getImageData(0, 0, Wq, Hq).data;
-          const yb = Hq - Math.round(2 * cell * dpr);   // 第一波 2 行的顶边，应正好在 2 格刻度
-          const at = function(y){
-            const yy = Math.max(0, Math.min(Hq - 1, y));
-            const ii = (yy * Wq + Math.floor(Wq / 2)) * 4;
-            return dd[ii + 3];
-          };
-          atkNormalGrid = at(yb + 1) > 120 && at(yb - 1) < 60;
-        }catch(e){ atkNormalGrid = false; }
-      }
-      playerAtk = savedAtk; draw();
-    }catch(e){}
-    /* 遮罩对齐 + 攻击条左移 2px（相对 wrap 左边：board 内容左 = wrap.padLeft+14；条 left:-2 → 差 -16） */
-    let ovAlignOuter = false, atkLeftOuter = false;
-    try{
-      const ovE = el("overlay"), bdE = el("board"), atkE = el("atkBar");
-      if(ovE && bdE){
-        const wasHidden = ovE.classList.contains("hide");
-        ovE.classList.remove("hide"); alignOverlayToField();
-        const or = ovE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
-        ovAlignOuter = Math.abs((or.left - br.left) * dpr) <= 0.5 && Math.abs((or.top - br.top) * dpr) <= 0.5 &&
-          Math.abs((or.width - br.width) * dpr) <= 0.5 && Math.abs((or.height - br.height) * dpr) <= 0.5;
-        if(wasHidden) ovE.classList.add("hide");
-      }
-      if(atkE && bdE && getComputedStyle(atkE).display !== "none"){
-        const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
-        atkLeftOuter = Math.abs((ar.left - el("boardWrap").getBoundingClientRect().left) * dpr + 2 * dpr) <= 1;
-      }
-    }catch(e){}
-    // 只有高位当前块（棋盘缓冲行为空）→ 外侧 overlay 也必须出现像素：证明当前块会画到场地上方
+    const upOn = FIELD_UP_DEV.player;
+    const emptyAboveL = aboveBrightPx(el("board"), upOn);
+    const mOn = measure();
+    const hOn = el("board") ? el("board").height : -1;
+    const fieldHDev = Math.round(cellDev * fieldRowsNow());
+    chk("SURFACE_UP_ON", upOn > 0 && hOn === fieldHDev + upOn,
+      "up=" + upOn + " h=" + hOn + " field=" + fieldHDev);
+    /* 画布要一直画到屏幕最上方（内容会盖在顶栏上面；画布 pointer-events:none，按钮仍可点） */
+    const surfTop = el("board") ? el("board").getBoundingClientRect().top : 999;
+    chk("SURFACE_TO_SCREEN_TOP", upOn > 0 && surfTop <= 0.75,
+      "top=" + surfTop + " up=" + upOn);
+    chk("SURFACE_EMPTY_ABOVE_CLEAN", emptyAboveL === 0, "px=" + emptyAboveL);
+    /* 高位当前块（棋盘缓冲行为空）→ 场地上方那块画布必须出现方块像素 */
     cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
     BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
     draw();
-    const curPxL = pxCount(ovOutL), curPxR = pxCount(ovOutR);
-    // 再塞入缓冲行已锁方块（矩阵行 18/19，含垃圾格 G）→ overlap 像素继续增加
+    const curAboveL = aboveBrightPx(el("board"), upOn);
+    const curAboveR = botVisible ? aboveBrightPx(el("botBoard"), FIELD_UP_DEV.bot) : 0;
+    chk("SURFACE_CUR_ABOVE_L", curAboveL > 0, "px=" + curAboveL);
+    chk("SURFACE_CUR_ABOVE_R", !botVisible || curAboveR > 0, "px=" + curAboveR);
+    /* 再塞入缓冲行已锁方块（矩阵行 18/19，含垃圾格 G）→ 上方像素继续增加 */
     fakeCells();
     draw();
-    const onL = pxCount(ovOutL), onR = pxCount(ovOutR);
-    const addLockedL = onL - curPxL, addLockedR = onR - curPxR;
-    const alignL = overlayAlignOk(ovOutL, el("board"));
-    const alignR = !botVisible || overlayAlignOk(ovOutR, el("botBoard"));
-    // 关闭超屏视野：场地尺寸 / 位置必须和开启时逐项完全一致（外侧模式不改布局）
+    const onAboveL = aboveBrightPx(el("board"), upOn);
+    const onAboveR = botVisible ? aboveBrightPx(el("botBoard"), FIELD_UP_DEV.bot) : 0;
+    chk("SURFACE_LOCKED_ABOVE", onAboveL > curAboveL && (!botVisible || onAboveR > curAboveR),
+      "L=" + onAboveL + "/" + curAboveL + " R=" + onAboveR + "/" + curAboveR);
+    /* 关闭超屏视野：场地盒子逐项完全一致；画布回到只有场地，缓冲方块不再显示在场地外 */
     tune.overflowView = false;
     layout();
     draw();
-    const offL = pxCount(ovOutL), offR = pxCount(ovOutR);
-    const mOuterOff = measure();
-    const layoutSame = sameMetrics(mOuterOn, mOuterOff);
+    const mOff = measure();
+    const layoutSame = sameMetrics(mOn, mOff);
+    const hOff = el("board") ? el("board").height : -1;
+    const offAboveL = aboveBrightPx(el("board"), FIELD_UP_DEV.player);
+    chk("SURFACE_OFF_FIELD_SAME", layoutSame, "on=" + mOn.box + " off=" + mOff.box + " cell=" + mOn.cell + "/" + mOff.cell);
+    chk("SURFACE_OFF_NO_OVERFLOW", FIELD_UP_DEV.player === 0 && hOff === fieldHDev && offAboveL === 0,
+      "up=" + FIELD_UP_DEV.player + " h=" + hOff + "/" + fieldHDev + " above=" + offAboveL);
     /* ---------- 阶段 2：设置面板「超屏视野」复选框（真实 change 事件） ---------- */
     let cbFound = false, toggleOk = false, savedOk = false, persistOk = false, persistOffOk = false;
     const box = el("inOverflow");
     if(box){
       cbFound = true;
+      box.checked = true; box.dispatchEvent(new Event("change"));
+      const onUp = FIELD_UP_DEV.player, onH = el("board").height;
+      const onSame = sameMetrics(measure(), mOn);
+      const onAbove = aboveBrightPx(el("board"), onUp);
       box.checked = false; box.dispatchEvent(new Event("change"));
-      const offSame = sameMetrics(measure(), mOuterOff) && pxCount(ovOutL) === 0;
+      const offUp = FIELD_UP_DEV.player, offH = el("board").height;
+      const offSame = sameMetrics(measure(), mOn);
       try{
         const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
         persistOffOk = !!raw && raw.overflowView === false;
       }catch(e){}
       box.checked = true; box.dispatchEvent(new Event("change"));
-      const onOk = pxCount(ovOutL) > 0 && sameMetrics(measure(), mOuterOff);
-      toggleOk = offSame && onOk;
+      const backUp = FIELD_UP_DEV.player;
+      toggleOk = onSame && onUp > 0 && onH === fieldHDev + onUp && onAbove > 0 &&
+        offSame && offUp === 0 && offH === fieldHDev && backUp > 0;
       try{
         const saved = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
         savedOk = !!saved && saved.overflowView === true;
       }catch(e){}
       try{ persistOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).overflowView === true; }catch(e){}
     }
-    /* ---------- 阶段 3：预留模式（overflowReserve=true，22 行布局） ---------- */
+    /* 攻击条与场地逐格对齐（底边贴场地底边；场地顶 = 盒子顶） */
+    let atkNormalAlign = false, atkNormalH = false, atkNormalGrid = false, atkNormalGapDev = 999;
+    try{
+      const savedAtk = playerAtk.slice();
+      playerAtk = [2, 3]; draw();
+      const atkE = el("atkBar"), bdE = fieldBoxFor("player");
+      if(atkE && bdE && getComputedStyle(atkE).display !== "none" && atkE.width && atkE.height){
+        const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+        atkNormalGapDev = (ar.bottom - br.bottom) * dpr;
+        atkNormalAlign = Math.abs(atkNormalGapDev) <= 0.05;
+        const expH = Math.round(cell * fieldRowsNow() * dpr);
+        atkNormalH = Math.abs(atkE.height - expH) <= 1;
+        try{
+          const Wq = atkE.width, Hq = atkE.height;
+          const dd = atkE.getContext("2d").getImageData(0, 0, Wq, Hq).data;
+          const yb = Hq - Math.round(2 * cell * dpr);
+          const at = function(y){
+            const yy = Math.max(0, Math.min(Hq - 1, y));
+            const ii = (yy * Wq + Math.floor(Wq / 2)) * 4;
+            return dd[ii + 3];
+          };
+          /* 第一波（2 行）的顶边正好落在 2 格刻度：顶边那 1 行是波间 gap（透明），顶边下面一行是波本体 */
+          atkNormalGrid = at(yb + 1) > 120 && at(yb) < 60;
+        }catch(e){ atkNormalGrid = false; }
+      }
+      playerAtk = savedAtk; draw();
+    }catch(e){}
+    /* 暂停遮罩对齐「场地区域」（不是向上溢出的整块画布） */
+    let ovAlignOuter = false, atkLeftOuter = false;
+    try{
+      const ovE = el("overlay"), boxE = fieldBoxFor("player"), atkE = el("atkBar");
+      if(ovE && boxE){
+        const wasHidden = ovE.classList.contains("hide");
+        ovE.classList.remove("hide"); alignOverlayToField();
+        const or = ovE.getBoundingClientRect(), br = boxE.getBoundingClientRect();
+        ovAlignOuter = Math.abs((or.left - br.left) * dpr) <= 0.5 && Math.abs((or.top - br.top) * dpr) <= 0.5 &&
+          Math.abs((or.width - br.width) * dpr) <= 0.5 && Math.abs((or.height - br.height) * dpr) <= 0.5;
+        if(wasHidden) ovE.classList.add("hide");
+      }
+      if(atkE && boxE && getComputedStyle(atkE).display !== "none"){
+        const ar = atkE.getBoundingClientRect(), br = boxE.getBoundingClientRect();
+        atkLeftOuter = Math.abs((ar.left - el("boardWrap").getBoundingClientRect().left) * dpr + 2 * dpr) <= 1;
+      }
+    }catch(e){}
+    /* ---------- 阶段 3：预留模式（overflowReserve=true，22 行单画布、不再向上溢出） ---------- */
     let rcbFound = false, reserveToggleOk = false, reserveSavedOk = false, reservePersistOk = false;
     let reservePersistOffOk = false;
-    let reserveCell = -1, boardReserve = "?", stripReserve = "?", reserveTotalRows = 0;
-    let reservePxL = 0, reservePxR = 0, reserveInLayout = false, reserveOuterHidden = false;
+    let reserveCell = -1, boardReserve = "?", reserveTotalRows = 0;
+    let reservePxL = 0, reservePxR = 0, reserveUpZero = false;
     let reserveAtkAlign = false, reserveAtkH = false, reserveTintPx = 0, reserveTintOk = false;
     let reserveTintBotPx = 0, reserveTintBotOk = false;
     let reserveOvAlign = false, reserveAtkLeft = false, reserveAtkGapDev = 999;
@@ -3923,22 +3807,16 @@ window.addEventListener("resize", layout);
       rbox.checked = true; rbox.dispatchEvent(new Event("change"));
       reserveCell = cellOf();
       boardReserve = sizeOf(el("board"));
-      stripReserve = "(gone)";
       reservePxL = pxCount(el("board")); reservePxR = pxCount(el("botBoard"));
-      /* 预留模式现在是单块 22 行画布：主画布高度 = (VIS_ROWS+OVER_ROWS) 行，
-         旧流内条带必须隐藏；不再有「场地+条带」两块拼接。 */
-      const boardCvR = el("board"), stripCvR = ovCvL;
+      const boardCvR = el("board");
       reserveTotalRows = boardCvR.height / cellDev;
-      reserveInLayout = (!stripCvR || stripCvR.style.display === "none" || !stripCvR.width) &&
-        getComputedStyle(el("boardWrap")).flexDirection !== "column";
-      reserveOuterHidden = (!ovOutL || ovOutL.style.display === "none") && (!ovOutR || ovOutR.style.display === "none");
-      /* 预留模式：攻击条按 22 行场地对齐（底边贴场地底边、每行 1 格） */
+      reserveUpZero = FIELD_UP_DEV.player === 0 && boardCvR.height === Math.round(cellDev * (VIS_ROWS + OVER_ROWS));
       clearBufferRows(); cur = null; BotField.cur = null;
       playerAtk = [1, 3]; botAtk = [];
       draw();
-      const atkCvR = el("atkBar"), boardCvR2 = el("board");
-      if(atkCvR && boardCvR2 && getComputedStyle(atkCvR).display !== "none" && atkCvR.width){
-        const ar = atkCvR.getBoundingClientRect(), brr = boardCvR2.getBoundingClientRect();
+      const atkCvR = el("atkBar"), boxR = fieldBoxFor("player");
+      if(atkCvR && boxR && getComputedStyle(atkCvR).display !== "none" && atkCvR.width){
+        const ar = atkCvR.getBoundingClientRect(), brr = boxR.getBoundingClientRect();
         reserveAtkAlign = Math.abs((ar.bottom - brr.bottom) * dpr) <= 0.5;
         const expBarH = Math.round(cell * (VIS_ROWS + OVER_ROWS) * dpr);
         reserveAtkH = Math.abs(atkCvR.height - expBarH) <= 1;
@@ -3957,9 +3835,8 @@ window.addEventListener("resize", layout);
         reserveTintPx = cTint.b;
         reserveTintOk = cTop.b > cTop.g && cTop.g > cTop.r + 3 && cTop.b > 25 &&
           cTint.b > cTint.g && cTint.g > cTint.r + 3 && cTint.b > 25 &&
-          cPlain.g < 18;   // 4 行以外恢复底色
+          cPlain.g < 18;
       }
-      /* 右场地（BOT）生成区高亮必须是粉色（255,110,150），同样从画布最上方开始 4 行 */
       if(botVisible && el("botBoard") && el("botBoard").width && el("botBoard").height){
         const bcvT = el("botBoard");
         const d = bcvT.getContext("2d").getImageData(0, 0, bcvT.width, bcvT.height).data;
@@ -3972,19 +3849,18 @@ window.addEventListener("resize", layout);
       }
       playerAtk = []; botAtk = [];
       draw();
-      /* 预留模式（22 行单画布）下遮罩仍贴场地、攻击条仍左移 2px */
       try{
-        const ovE = el("overlay"), bdE = el("board"), atkE = el("atkBar");
-        if(ovE && bdE){
+        const ovE = el("overlay"), boxE = fieldBoxFor("player"), atkE = el("atkBar");
+        if(ovE && boxE){
           const wasHidden = ovE.classList.contains("hide");
           ovE.classList.remove("hide"); alignOverlayToField();
-          const or = ovE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+          const or = ovE.getBoundingClientRect(), br = boxE.getBoundingClientRect();
           reserveOvAlign = Math.abs((or.left - br.left) * dpr) <= 0.5 && Math.abs((or.top - br.top) * dpr) <= 0.5 &&
             Math.abs((or.width - br.width) * dpr) <= 0.5 && Math.abs((or.height - br.height) * dpr) <= 0.5;
           if(wasHidden) ovE.classList.add("hide");
         }
-        if(atkE && bdE && getComputedStyle(atkE).display !== "none"){
-          const ar = atkE.getBoundingClientRect(), br = bdE.getBoundingClientRect();
+        if(atkE && boxE && getComputedStyle(atkE).display !== "none"){
+          const ar = atkE.getBoundingClientRect(), br = boxE.getBoundingClientRect();
           reserveAtkGapDev = (ar.bottom - br.bottom) * dpr;
           reserveAtkLeft = Math.abs((ar.left - el("boardWrap").getBoundingClientRect().left) * dpr + 2 * dpr) <= 1;
         }
@@ -3994,67 +3870,60 @@ window.addEventListener("resize", layout);
         reserveSavedOk = !!saved && saved.overflowReserve === true;
       }catch(e){}
       try{ reservePersistOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).overflowReserve === true; }catch(e){}
-      /* 预留模式 cell 应更小；但在部分分辨率下 20.5→22 行按偶数设备像素格取整后无法再小
-         （1280×900 / 800×600 实测都是 28/12），此时只要求「不更大」；22 行高度由 boardOk/rowsOk 保证。 */
-      const reserveCellOk = reserveCell > 0 && reserveCell <= mOuterOff.cell;
-      const stripOk = reserveInLayout;   // 旧条带已隐藏
-      const boardOk = boardCvR.height === Math.round(cellDev * (VIS_ROWS + OVER_ROWS));
+      const reserveCellOk = reserveCell > 0 && reserveCell <= mOff.cell;
       const rowsOk = Math.abs(reserveTotalRows - (VIS_ROWS + OVER_ROWS)) < 1e-6;
       rbox.checked = false; rbox.dispatchEvent(new Event("change"));
-      const afterOffOk = sameMetrics(measure(), mOuterOff);
+      const afterOffOk = sameMetrics(measure(), mOff);
       try{
         const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null");
         reservePersistOffOk = !!raw && raw.overflowReserve === false;
       }catch(e){}
-      reserveToggleOk = reserveCellOk && stripOk && boardOk && rowsOk && reservePxL > 0 &&
-        reserveInLayout && reserveOuterHidden && afterOffOk && reserveAtkAlign && reserveAtkH &&
-        reserveTintOk && (!botVisible || (reservePxR > 0 && reserveTintBotOk));
+      reserveToggleOk = reserveCellOk && reserveUpZero && rowsOk && reservePxL > 0 && afterOffOk &&
+        reserveAtkAlign && reserveAtkH && reserveTintOk && (!botVisible || (reservePxR > 0 && reserveTintBotOk));
     }
-    /* ---------- 收尾：恢复默认设置，停在「外侧模式 + 演示画面」方便截图 ---------- */
+    /* ---------- 收尾：恢复默认设置，停在「单块绘制区 + 演示画面」方便截图 ---------- */
     tune.overflowView = true; tune.overflowReserve = false;
     saveTune();
     cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
     BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
     layout(); draw(); drawMini(true);
-    const pass =
-      emptyL === 0 && emptyR === 0 &&
-      curPxL > 0 && onL > 0 &&
-      addLockedL > 0 &&
-      alignL && alignR &&
-      layoutSame && offL === 0 && offR === 0 &&
+    const passAll =
+      upOn > 0 && hOn === fieldHDev + upOn && emptyAboveL === 0 &&
+      curAboveL > 0 && onAboveL > curAboveL &&
+      (!botVisible || (curAboveR > 0 && onAboveR > curAboveR)) &&
       cbFound && toggleOk && savedOk && persistOk && persistOffOk &&
-      ovAlignOuter && atkLeftOuter && reserveOvAlign && reserveAtkLeft &&
       atkNormalAlign && atkNormalH && atkNormalGrid &&
+      ovAlignOuter && atkLeftOuter &&
       rcbFound && reserveToggleOk && reserveSavedOk && reservePersistOk && reservePersistOffOk &&
-      (!botVisible || (curPxR > 0 && onR > 0 && addLockedR > 0));
+      reserveOvAlign && reserveAtkLeft;
     const txt =
-      "OVF_MODE_DEFAULT=OUTER" +
-      " PX_OUT_EMPTY_L=" + emptyL + " PX_OUT_EMPTY_R=" + emptyR +
-      " PX_OUT_CUR_L=" + curPxL + " PX_OUT_CUR_R=" + curPxR +
-      " PX_OUT_ON_L=" + onL + " PX_OUT_ON_R=" + onR +
-      " ADD_LOCKED_L=" + addLockedL + " ADD_LOCKED_R=" + addLockedR +
-      " PX_OUT_OFF_L=" + offL + " PX_OUT_OFF_R=" + offR +
-      " BOARD_OUT_ON=" + mOuterOn.board + " BOARD_OUT_OFF=" + mOuterOff.board +
-      " BOTBOARD_OUT_ON=" + mOuterOn.bot + " BOTBOARD_OUT_OFF=" + mOuterOff.bot +
-      " CELL_OUT_ON=" + mOuterOn.cell + " CELL_OUT_OFF=" + mOuterOff.cell +
-      " LAYOUT_SAME=" + (layoutSame ? 1 : 0) + " OVERLAY_ALIGN=" + (alignL && alignR ? 1 : 0) +
+      "OVF_MODE=DEFAULT_SINGLE_SURFACE" +
+      " SURF_UP_ON=" + upOn + " SURF_H_ON=" + hOn + " FIELD_H=" + fieldHDev +
+      " SURF_TOP=" + surfTop.toFixed(2) +
+      " EMPTY_ABOVE_PX=" + emptyAboveL +
+      " CUR_ABOVE_L=" + curAboveL + " CUR_ABOVE_R=" + curAboveR +
+      " ON_ABOVE_L=" + onAboveL + " ON_ABOVE_R=" + onAboveR +
+      " LAYOUT_SAME=" + (layoutSame ? 1 : 0) + " SURF_UP_OFF=" + FIELD_UP_DEV.player +
+      " CELL=" + mOn.cell + " BOX_ON=" + mOn.box + " BOX_OFF=" + mOff.box +
+      " TOGGLE=" + (toggleOk ? 1 : 0) + " SAVED=" + (savedOk ? 1 : 0) +
+      " PERSIST=" + (persistOk && persistOffOk ? 1 : 0) +
+      " ATK_NORMAL_ALIGN=" + (atkNormalAlign ? 1 : 0) + " ATK_NORMAL_H=" + (atkNormalH ? 1 : 0) +
+      " ATK_NORMAL_GRID=" + (atkNormalGrid ? 1 : 0) + " ATK_NORMAL_GAP_DEV=" + atkNormalGapDev.toFixed(2) +
+      " OV_MASK_ALIGN=" + (ovAlignOuter ? 1 : 0) + " ATK_LEFT_2PX=" + (atkLeftOuter ? 1 : 0) +
       " RESERVE_CELL=" + reserveCell + " BOARD_RESERVE=" + boardReserve +
-      " STRIP_RESERVE=" + stripReserve + " RESERVE_ROWS=" + (Math.round(reserveTotalRows * 100) / 100) +
+      " RESERVE_ROWS=" + (Math.round(reserveTotalRows * 100) / 100) +
+      " RESERVE_UP_ZERO=" + (reserveUpZero ? 1 : 0) +
       " PX_RESERVE_L=" + reservePxL + " PX_RESERVE_R=" + reservePxR +
-      " RESERVE_INLAYOUT=" + (reserveInLayout ? 1 : 0) + " OUTER_HIDDEN_IN_RESERVE=" + (reserveOuterHidden ? 1 : 0) +
       " RESERVE_ATK_ALIGN=" + (reserveAtkAlign ? 1 : 0) + " RESERVE_ATK_H=" + (reserveAtkH ? 1 : 0) +
       " RESERVE_TINT=" + (reserveTintOk ? 1 : 0) + " RESERVE_TINT_PX=" + reserveTintPx +
       " RESERVE_TINT_BOT=" + (botVisible ? (reserveTintBotOk ? 1 : 0) : "skip") + " RESERVE_TINT_BOT_PX=" + reserveTintBotPx +
-      " OV_MASK_ALIGN=" + (ovAlignOuter ? 1 : 0) + "/" + (reserveOvAlign ? 1 : 0) +
-      " ATK_LEFT_2PX=" + (atkLeftOuter ? 1 : 0) + "/" + (reserveAtkLeft ? 1 : 0) +
-      " ATK_NORMAL_ALIGN=" + (atkNormalAlign ? 1 : 0) + " ATK_NORMAL_H=" + (atkNormalH ? 1 : 0) +
-      " ATK_NORMAL_GRID=" + (atkNormalGrid ? 1 : 0) + " ATK_NORMAL_GAP_DEV=" + atkNormalGapDev.toFixed(2) +
-      " ATK_RESERVE_GAP_DEV=" + reserveAtkGapDev.toFixed(2) +
-      " TOGGLE=" + (toggleOk ? 1 : 0) + " SAVED=" + (savedOk ? 1 : 0) + " PERSIST=" + (persistOk && persistOffOk ? 1 : 0) +
       " RTOGGLE=" + (reserveToggleOk ? 1 : 0) + " RSAVED=" + (reserveSavedOk ? 1 : 0) +
       " RPERSIST=" + (reservePersistOk && reservePersistOffOk ? 1 : 0) +
+      " OV_MASK_ALIGN_R=" + (reserveOvAlign ? 1 : 0) + " ATK_LEFT_2PX_R=" + (reserveAtkLeft ? 1 : 0) +
       " BOT_HIDDEN=" + (botVisible ? 0 : 1) +
-      " RESULT=" + (pass ? "PASS" : "FAIL");
+      " CHECKS=" + rows.length + " FAILED=" + fails.length +
+      (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
+      " RESULT=" + (passAll ? "PASS" : "FAIL");
     report(txt);
     restoreTune();
     // 额外调试信息（只写隐藏 div，不写 title）：窗口 / 舞台尺寸，方便对比不同 headless 模式的布局
@@ -4113,19 +3982,15 @@ window.addEventListener("resize", layout);
 /* SECTION: 设备像素对齐的测试 / 截图钩子
    只有网址 hash 带 #pixelautotest=1 时才执行，正常页面完全不跑：
      · 场地画布（#board / #botBoard）：board.width % COLS == 0、
-       board.height == (board.width/COLS)*VIS_ROWS（整数设备像素）、
+       位图高 = 场地行数 + 场地上方空间 FIELD_UP_DEV（都是整数设备像素）、
        board.width / parseFloat(style.width) == dpr（误差 < 1e-6）、
        max-width / max-height 没有把画布二次收缩；
-     · 设备像素吸附：#board / #botBoard 的 getBoundingClientRect().left/top × dpr 是整数
-       （wrap transform 生效；≤0.05 设备像素）；
+     · 单块绘制区几何：画布底边 / 左边贴场地盒子，盒子高 = 场地行数；
+     · 设备像素吸附：画布 getBoundingClientRect().left/top × dpr 是整数（≤0.05 设备像素）；
      · 网格清晰度：空盘面扫一行 / 一列设备像素 → 每条网格线正好占 round(dpr) 列（行）设备像素、
        线内颜色纯一、左右（上下）相邻像素就是底色，没有抗锯齿灰边；
-     · 外侧超屏 overlay（#overflowOut / #overflowOutBot）：位图宽 == 场地位图宽、
-       left 与场地左边缘对齐、bottom == 场地内容顶边（±0.5 设备像素）；
-       同一列的方块在 overlay 与主场地画在完全相同的设备像素列上；
-     · 顶部 overlay（#gpTopOverlay / #gpTopOverlayBot，垃圾预览与 ❌ 共用）：
-       位图宽 == 场地位图宽、left/bottom 对齐；超屏阶梯线的列坐标 = c*cellDev，
-       跨 y=0 接缝处主场地与 overlay 的竖线落在同一设备像素列上；❌ 每格落在自己的设备像素格内。
+     · 场地上方：缓冲行方块 / 跨场地顶接缝的方块 / 垃圾抬升预览的超屏部分 / 生成位 ❌
+       都画在同一块画布上，列坐标与场地逐设备像素对齐。
    结果写进 document.title 与隐藏 div#pixelautotest（RESULT=PASS/FAIL），
    页面最后停在「对战 + 缓冲行 + 垃圾预览」的演示画面上，便于截图做像素分析。 */
 (function pixelAlignTestHooks(){
@@ -4315,23 +4180,21 @@ window.addEventListener("resize", layout);
       tune.mode = "versus";
       try{ refreshModeButtons(); }catch(e){}
       if(!BotField.board || !BotField.board.length) BotField.reset();
-      ensureOverflowCanvases();
       layout();
       const ov = el("overlay"); if(ov) ov.classList.add("hide");
     };
-    let dprNow = 1, cellDevNow = 0, boardW = 0, boardH = 0;
+    let dprNow = 1, cellDevNow = 0, boardW = 0, boardH = 0, surfaceUp = 0, fieldHDev = 0;
     let playerSnap = null, gridLw = 1, gridHalf = 0;
-    let ovW = 0, ovLeftGap = 0, ovBottomGap = 0, ovBlockOverlayX = -1, ovBlockBoardX = -1, ovBlockDx = -1;
-    let gpW = 0, gpLeftGap = 0, gpBottomGap = 0, gpSeamBoardPx = 0, gpSeamTopPx = 0, gpTopColorCount = 0;
-    let xCellsOk = 0, xCellsTotal = 0, xMainRed = -1;
+    let surfBottomGap = 999, surfLeftGap = 999, abvColX = -1, seamPx = 0, gpLineY = -1, gpLinePx = 0;
+    let xCellsOk = 0, xCellsTotal = 0;
     try{
       enterVersus();
       dprNow = dpr;
-      /* ---------- 1) 场地画布：整数设备像素 + DPR 校验 + 无 max 收缩 ---------- */
+      /* ---------- 1) 场地画布：整数设备像素 + DPR 校验 + 无 max 收缩 ----------
+         画布 = 场地（20.5 行）+ 场地上方空间（FIELD_UP_DEV），底边仍是场地底边。 */
       for(const side of ["player", "bot"]){
         const tag = side === "bot" ? "BOT" : "PLAYER";
         if(side === "bot" && !wrapVisible("bot")){
-          /* 窄屏 / 非对战：BOT 场地本来就不显示 → 跳过（不算失败），只记一条信息 */
           chk("BOT_BOARD_SKIPPED", true, "bot wrap hidden (narrow layout)");
           continue;
         }
@@ -4341,10 +4204,12 @@ window.addEventListener("resize", layout);
         const styleW = parseFloat(cv.style.width), styleH = parseFloat(cv.style.height);
         const wDev = cv.width, hDev = cv.height;
         const cellDevNow2 = wDev / COLS;
+        const upDev = FIELD_UP_DEV[side];
+        const expH = cellDevNow2 * fieldRowsNow() + upDev;
         chk(tag + "_W_MOD_COLS", Number.isInteger(wDev) && wDev % COLS === 0,
           "w=" + wDev + " cellDev=" + cellDevNow2);
-        chk(tag + "_H_INT_ROWS", Number.isInteger(hDev) && hDev === cellDevNow2 * VIS_ROWS,
-          "h=" + hDev + " exp=" + (cellDevNow2 * VIS_ROWS));
+        chk(tag + "_H_INT_ROWS", Number.isInteger(hDev) && hDev === expH,
+          "h=" + hDev + " exp=" + expH + " up=" + upDev);
         chk(tag + "_CELL_EVEN", cellDevNow2 % 2 === 0, "cellDev=" + cellDevNow2);
         chk(tag + "_DPR_EXACT", near(wDev / styleW, dpr, 1e-6) && near(hDev / styleH, dpr, 1e-6),
           "ratioW=" + (wDev / styleW) + " ratioH=" + (hDev / styleH) + " dpr=" + dpr);
@@ -4356,25 +4221,35 @@ window.addEventListener("resize", layout);
           "leftDev=" + leftDev.toFixed(3) + " topDev=" + topDev.toFixed(3));
         chk(tag + "_DEV_SIZE", near(rect.width * dpr, wDev, 0.5) && near(rect.height * dpr, hDev, 0.5),
           "rectDev=" + (rect.width * dpr).toFixed(3) + "x" + (rect.height * dpr).toFixed(3) + " bmp=" + wDev + "x" + hDev);
+        /* 单块绘制区几何：画布底边 / 左边贴场地盒子；盒子高 = 场地行数 */
+        const box = fieldBoxFor(side);
+        if(box){
+          const br = box.getBoundingClientRect();
+          const bottomGap = (rect.bottom - br.bottom) * dpr;
+          const leftGap = (rect.left - br.left) * dpr;
+          chk(tag + "_SURFACE_ANCHOR", Math.abs(bottomGap) <= 0.5 && Math.abs(leftGap) <= 0.5 &&
+            near(br.height * dpr, cellDevNow2 * fieldRowsNow(), 0.5),
+            "bottomGap=" + bottomGap.toFixed(3) + " leftGap=" + leftGap.toFixed(3) +
+            " boxH=" + (br.height * dpr).toFixed(2) + " exp=" + (cellDevNow2 * fieldRowsNow()));
+        }
         if(side === "player"){
-          boardW = wDev; boardH = hDev; cellDevNow = cellDevNow2;
+          boardW = wDev; boardH = hDev; cellDevNow = cellDevNow2; surfaceUp = upDev;
+          fieldHDev = cellDevNow2 * fieldRowsNow();
           playerSnap = { left: rect.left, top: rect.top, w: rect.width, h: rect.height };
         }
       }
       gridLw = Math.max(1, Math.round(dpr));
       gridHalf = gridLw >> 1;
-      /* 吸附实现方式校验：吸附必须用 position:relative 的亚像素偏移（不走合成层）。
-         wrap 上带 translate3d 会让 canvas 在 dpr=1.25 时按 0.5 设备像素重采样 → 变糊。 */
+      /* 吸附实现方式校验：position:relative 亚像素偏移（不走合成层） */
       {
-        const pw = document.getElementById("boardWrap"), bw = document.getElementById("botWrap");
+        const pw = document.getElementById("boardWrap"), bw2 = document.getElementById("botWrap");
         const pt = pw ? getComputedStyle(pw).transform : "?";
-        const bt = bw ? getComputedStyle(bw).transform : "?";
+        const bt = bw2 ? getComputedStyle(bw2).transform : "?";
         const shakeOff = !(Math.abs(shakeX) > 0.12 || Math.abs(shakeY) > 0.12);
         chk("NO_COMPOSITE_TRANSFORM", shakeOff && (pt === "none" || pt === "") && (bt === "none" || bt === ""),
           "playerTransform=" + pt + " botTransform=" + bt);
-        /* 吸附用 position:relative 的 left/top 实现：wrap 的内联值必须等于 FIELD_SNAP（没偏移时为空） */
         const pwL = pw ? parseFloat(pw.style.left || "0") : 0, pwT = pw ? parseFloat(pw.style.top || "0") : 0;
-        const bwL = bw ? parseFloat(bw.style.left || "0") : 0, bwT = bw ? parseFloat(bw.style.top || "0") : 0;
+        const bwL = bw2 ? parseFloat(bw2.style.left || "0") : 0, bwT = bw2 ? parseFloat(bw2.style.top || "0") : 0;
         chk("SNAP_REL_APPLIED",
           near(pwL, FIELD_SNAP.player.x, 0.02) && near(pwT, FIELD_SNAP.player.y, 0.02) &&
           near(bwL, FIELD_SNAP.bot.x, 0.02) && near(bwT, FIELD_SNAP.bot.y, 0.02),
@@ -4391,6 +4266,7 @@ window.addEventListener("resize", layout);
       {
         const cv = boardCvOf("player");
         const W = cv.width, H = cv.height;
+        const up = FIELD_UP_DEV.player;
         const line = scanRuns(cv, H - 1);
         let runsOk = line && line.runs.length === COLS - 1;
         let detail = "runs=" + (line ? line.runs.length : "?") + " lw=" + gridLw;
@@ -4404,15 +4280,14 @@ window.addEventListener("resize", layout);
           detail += " [" + line.runs.slice(0, 3).map(function(r){ return r.x + ":" + r.w; }).join(",") + "]";
         }
         chk("GRID_V_CRISP", !!runsOk, detail);
-        /* 横线：从 tint 区以下开始扫 x=0 列（空盘面没有竖线经过 x=0）。
-           起点再跳过 1 个线宽，避免正好压在 tint 边界上的半条线干扰统计。 */
+        /* 横线：从高亮区以下开始扫 x=0 列（空盘面没有竖线经过 x=0）；坐标都要加场地顶偏移 up */
         const p = pixelsOf(cv);
         const tintH = px(TOP_TINT * cell);
         const colRuns = [];
-        const scanY = tintH + gridLw;
-        const rStart = Math.ceil(19.5 + (scanY + gridHalf) / cellDevNow);
+        const scanY = up + tintH + gridLw;
+        const rStart = Math.ceil(19.5 + (scanY - up + gridHalf) / cellDevNow);
         let y = scanY;
-        const bg = pxAt(p, 0, H - 1);   // 最底行一定是底色（最后一条横线在 H-cellDev 附近）
+        const bg = pxAt(p, 0, H - 1);
         while(y < H){
           const q = pxAt(p, 0, y);
           const isBg = q[0] === bg[0] && q[1] === bg[1] && q[2] === bg[2];
@@ -4430,12 +4305,12 @@ window.addEventListener("resize", layout);
         let hOk = colRuns.length === (TOT - rStart);
         let hDetail = "runs=" + colRuns.length + "/" + (TOT - rStart);
         for(const r of colRuns){
-          const rr = Math.round((r.y + gridHalf) / cellDevNow + 19.5);
-          const expY = (rr - FIELD_TOP_ROW) * cellDevNow - gridHalf;
+          const rr = Math.round((r.y - up + gridHalf) / cellDevNow + 19.5);
+          const expY = up + (rr - FIELD_TOP_ROW) * cellDevNow - gridHalf;
           if(r.h !== gridLw || r.y !== expY){ hOk = false; hDetail += " bad=" + r.y + "/" + r.h + " exp=" + expY + "/" + gridLw; break; }
         }
         chk("GRID_H_CRISP", hOk, hDetail);
-        /* 方块边缘：底部一行放一块 → 左/右边缘正好在 c*cellDev、（c+1)*cellDev-1 */
+        /* 方块边缘：场地底部一行放一块 → 左/右边缘正好在 c*cellDev、（c+1)*cellDev-1 */
         put(board, TOT - 1, 3, "I", 970001);
         draw();
         const line2 = scanRuns(cv, H - 1);
@@ -4445,137 +4320,88 @@ window.addEventListener("resize", layout);
           blockRun ? ("x=" + blockRun.x + " w=" + blockRun.w + " exp=" + (3 * cellDevNow) + "/" + cellDevNow) : "not found");
         blank(board); draw();
       }
-      /* ---------- 3) 外侧超屏 overlay：与场地共用设备像素网格 ---------- */
+      /* ---------- 3) 单块绘制区：场地顶上方的方块 / 跨接缝方块 ---------- */
       {
         blank(board); blank(BotField.board);
-        put(board, 19, 3, "T", 971001);
-        put(BotField.board, 19, 6, "L", 971002);
+        /* 行 18（完全在场地顶上方）+ 行 19（场地顶部半格）+ 行 19 邻列，用青色避免红色统计干扰 */
+        put(board, 18, 2, "I", 971001);
+        put(BotField.board, 18, 6, "L", 971002);
+        put(board, 19, 6, "I", 971003);
         cur = null; BotField.cur = null;
         draw();
-        const cv = boardCvOf("player"), ov = ovOutOf("player");
-        const cvR = cv.getBoundingClientRect(), ovR = ov.getBoundingClientRect();
-        const shown = ov && ov.style.display !== "none" && ov.width > 0 && ov.height > 0;
-        ovW = shown ? ov.width : 0;
-        ovLeftGap = shown ? (ovR.left - cvR.left) * dpr : 999;
-        ovBottomGap = shown ? (ovR.bottom - cvR.top) * dpr : 999;
-        chk("OV_OUT_SHOWN", shown, "w=" + (shown ? ov.width : 0) + " h=" + (shown ? ov.height : 0));
-        chk("OV_OUT_W_EQ_BOARD", shown && ov.width === cv.width,
-          "ovW=" + (shown ? ov.width : 0) + " boardW=" + cv.width);
-        chk("OV_OUT_ALIGN", Math.abs(ovLeftGap) <= 0.5 && Math.abs(ovBottomGap) <= 0.5,
-          "leftGapDev=" + ovLeftGap.toFixed(3) + " bottomGapDev=" + ovBottomGap.toFixed(3));
-        /* 行 19 在 overlay 里只占下半格（矩阵行 19.5 对齐场地顶边）：取 overlay 底行找方块列 */
-        const ovP = pixelsOf(ov);
-        const ovRun = scanAlphaRuns(ov, ov.height - 1);
-        const ovBlock = ovRun ? ovRun.runs.filter(function(r){ return r.color[3] >= 250; })[0] : null;
-        ovBlockOverlayX = ovBlock ? ovBlock.x : -1;
-        /* 主场地同列方块：行 19 的上半格画在画布顶部（y=1） */
-        const bdRun = scanRuns(cv, 1);
-        const bdBlock = bdRun ? bdRun.runs.filter(function(r){ return r.color[0] === 192 && r.color[1] === 92 && r.color[2] === 255; })[0] : null;
-        ovBlockBoardX = bdBlock ? bdBlock.x : -1;
-        ovBlockDx = (ovBlockOverlayX >= 0 && ovBlockBoardX >= 0) ? (ovR.left * dpr + ovBlockOverlayX) - (cvR.left * dpr + ovBlockBoardX) : 999;
-        chk("OV_OUT_COLUMN_X", ovBlockOverlayX === 3 * cellDevNow,
-          "overlayX=" + ovBlockOverlayX + " exp=" + (3 * cellDevNow));
-        chk("OV_OUT_SAME_DEVICE_COL", ovBlockBoardX === 3 * cellDevNow && Math.abs(ovBlockDx) <= 0.5,
-          "boardX=" + ovBlockBoardX + " dxDev=" + (ovBlockDx === 999 ? "?" : ovBlockDx.toFixed(3)));
-        /* BOT 侧同样检查 */
-        const botCv = boardCvOf("bot"), botOv = ovOutOf("bot");
-        if(wrapVisible("bot")){
-          const bcvR = botCv.getBoundingClientRect(), bovR = botOv.getBoundingClientRect();
-          const bshown = botOv && botOv.style.display !== "none" && botOv.width > 0;
-          const bLeft = bshown ? (bovR.left - bcvR.left) * dpr : 999;
-          const bBottom = bshown ? (bovR.bottom - bcvR.top) * dpr : 999;
-          chk("OV_OUT_BOT_ALIGN", bshown && botOv.width === botCv.width && Math.abs(bLeft) <= 0.5 && Math.abs(bBottom) <= 0.5,
-            "shown=" + (bshown ? 1 : 0) + " w=" + (bshown ? botOv.width : 0) + "/" + botCv.width +
-            " leftGap=" + bLeft.toFixed(3) + " bottomGap=" + bBottom.toFixed(3));
+        const cv = boardCvOf("player");
+        const up = FIELD_UP_DEV.player;
+        /* 场地盒子底边 / 左边对齐（同一块画布向上溢出，但底边仍贴场地底边） */
+        const box = fieldBoxFor("player");
+        if(box){
+          const br = box.getBoundingClientRect(), cr = cv.getBoundingClientRect();
+          surfBottomGap = (cr.bottom - br.bottom) * dpr;
+          surfLeftGap = (cr.left - br.left) * dpr;
         }
+        chk("SURFACE_ALIGN", Math.abs(surfBottomGap) <= 0.5 && Math.abs(surfLeftGap) <= 0.5,
+          "bottomGap=" + surfBottomGap.toFixed(3) + " leftGap=" + surfLeftGap.toFixed(3));
+        /* 行 18 的方块：在场地顶上方、同一列（scan 一行找青色方块） */
+        const row18Mid = up + Math.round((18 - FIELD_TOP_ROW) * cellDevNow + cellDevNow / 2);
+        const run18 = scanRuns(cv, row18Mid);
+        const blk18 = run18 ? run18.runs.filter(function(r){ return r.color[0] === 46 && r.color[1] === 230 && r.color[2] === 246; })[0] : null;
+        abvColX = blk18 ? blk18.x : -1;
+        chk("SURFACE_ABOVE_BLOCK", !!blk18 && blk18.x === 2 * cellDevNow && blk18.w === cellDevNow,
+          "x=" + abvColX + " w=" + (blk18 ? blk18.w : -1) + " expX=" + (2 * cellDevNow) + " y=" + row18Mid + " up=" + up);
+        /* 跨场地顶接缝：行 19 的方块在 y=up-1 与 y=up+1 都是青色（同一块画布连续绘制） */
+        const sx = 6 * cellDevNow + Math.floor(cellDevNow / 2);
+        const p = pixelsOf(cv);
+        const qA = pxAt(p, sx, Math.max(0, up - 2)), qB = pxAt(p, sx, Math.min(cv.height - 1, up + 2));
+        const isCyan = function(q){ return q && q[3] > 200 && q[0] === 46 && q[1] === 230 && q[2] === 246; };
+        seamPx = (isCyan(qA) ? 1 : 0) + (isCyan(qB) ? 1 : 0);
+        chk("SURFACE_SEAM_CONTINUOUS", isCyan(qA) && isCyan(qB),
+          "above=" + JSON.stringify(qA) + " below=" + JSON.stringify(qB) + " seamY=" + up);
         blank(board); blank(BotField.board);
       }
-      /* ---------- 4) 顶部 overlay：垃圾行抬升预览（超屏部分） ---------- */
+      /* ---------- 4) 垃圾行抬升预览：超屏部分也画在同一块画布上 ---------- */
       {
         blank(board); blank(BotField.board);
         for(let r = 20; r < TOT; r++) put(board, r, 0, "J", 972000 + r);   // col0 高 20 → h+G=22 > 20.5
         playerAtk = [2]; botAtk = []; playerGarbagePending = 0; backfirePending = 0;
-        cur = null; BotField.cur = null; clutchPending = false;   // 无当前块 → 场地红框风险 false → 预览线保持灰色
-        tune.garbagePreview = true; tune.blockWarn = false; tune.overflowView = false;
-        gpTopPassBegin(); draw(); gpTopPassBegin(); draw();   // 两帧：第一帧建立几何，第二帧稳定
-        const cv = boardCvOf("player"), gp = gpTopOf("player");
-        const cvR = cv.getBoundingClientRect(), gpR = gp.getBoundingClientRect();
-        const shown = gp && gp.style.display !== "none" && gp.width > 0 && gp.height > 0;
-        gpW = shown ? gp.width : 0;
-        gpLeftGap = shown ? (gpR.left - cvR.left) * dpr : 999;
-        gpBottomGap = shown ? (gpR.bottom - cvR.top) * dpr : 999;
-        chk("GP_TOP_SHOWN", shown, "w=" + gpW + " h=" + (shown ? gp.height : 0));
-        chk("GP_TOP_W_EQ_BOARD", shown && gp.width === cv.width, "gpW=" + gpW + " boardW=" + cv.width);
-        chk("GP_TOP_ALIGN", Math.abs(gpLeftGap) <= 0.5 && Math.abs(gpBottomGap) <= 0.5,
-          "leftGapDev=" + gpLeftGap.toFixed(3) + " bottomGapDev=" + gpBottomGap.toFixed(3));
-        const gpP = pixelsOf(gp);
-        const gpWantRed = !!(window.__gpPreview && window.__gpPreview("player") && window.__gpPreview("player").redLine);
-        const line = gpP ? lineInfo(gp, gpWantRed) : null;
-        gpTopColorCount = line ? line.colors.length : 0;
-        const lineC = gpWantRed ? [235, 70, 90] : [128, 132, 140];
-        const isLinePx = function(q){
-          return !!q && q[3] > 64 && Math.abs(q[0] - lineC[0]) <= 3 && Math.abs(q[1] - lineC[1]) <= 3 && Math.abs(q[2] - lineC[2]) <= 3;
-        };
-        /* col0 的水平线 y = (VIS_ROWS-20-2)*cell = -1.5 格 → overlay 内 y = H - 1.5*cellDev（减半线宽对齐） */
-        const lineY = gp.height + Math.round((-1.5) * cellDevNow) - gridHalf;
-        let hPx = 0;
+        cur = null; BotField.cur = null; clutchPending = false;
+        tune.garbagePreview = true; tune.blockWarn = false; tune.overflowView = true;
+        layout(); draw();
+        const cv = boardCvOf("player");
+        const up = FIELD_UP_DEV.player;
+        const p = pixelsOf(cv);
+        /* col0 的线 y = (VIS_ROWS-20-2)*cell = -1.5 格 → 画布 y = up - 1.5*cellDev（减半线宽） */
+        gpLineY = up + Math.round(-1.5 * cellDevNow) - gridHalf;
+        gpLinePx = 0;
         for(let x = 0; x < cellDevNow; x++){
-          if(isLinePx(pxAt(gpP, x, lineY))) hPx++;
+          const q = pxAt(p, x, gpLineY);
+          if(q && q[3] > 64 && Math.abs(q[0] - 128) <= 3 && Math.abs(q[1] - 132) <= 3 && Math.abs(q[2] - 140) <= 3) gpLinePx++;
         }
-        chk("GP_TOP_COL0_LINE", line && line.minX === 0 && line.maxX <= cellDevNow + gridLw,
-          "minX=" + (line ? line.minX : "?") + " maxX=" + (line ? line.maxX : "?") + " cellDev=" + cellDevNow);
-        chk("GP_TOP_PURE_COLOR", gpTopColorCount === 1, "colors=" + (line ? line.colors.join("|") : "?"));
-        /* 跨 y=0 接缝：竖线在 x = cellDev - halfLen 处，主场地顶行与 overlay 底行都要有虚线像素 */
-        const seamX = cellDevNow - gridHalf;
-        for(let x = seamX - 1; x <= seamX + 1; x++){
-          for(let y = 0; y < gridLw; y++){
-            if(isLinePx(pxAt(pixelsOf(cv), x, y))) gpSeamBoardPx++;
-          }
-          if(isLinePx(pxAt(gpP, x, gp.height - 1))) gpSeamTopPx++;
-        }
-        chk("GP_TOP_SEAM_CONTINUOUS", gpSeamBoardPx > 0 && gpSeamTopPx > 0, "boardTopPx=" + gpSeamBoardPx + " overlayBottomPx=" + gpSeamTopPx);
+        chk("GP_SURFACE_ABOVE_LINE", gpLinePx > 0 && gpLineY >= 0 && gpLineY < up,
+          "px=" + gpLinePx + " y=" + gpLineY + " up=" + up);
         blank(board); playerAtk = [];
       }
-      /* ---------- 5) 顶部 overlay：生成位 ❌（与垃圾预览共用同一块画布 / 同一网格） ---------- */
+      /* ---------- 5) 生成位 ❌：超屏部分也画在同一块画布上 ---------- */
       {
         blank(board); blank(BotField.board);
         put(board, 20, 4, "J", 973001);            // 只挡 T 的标准生成位 → spawn 抬到 BUF-2
         cur = null; BotField.cur = null; clutchPending = false;
         queue = ["T", "J", "L", "O", "S"]; queueEnd = [false, false, false, false, true];
         tune.garbagePreview = false; tune.blockWarn = true; tune.overflowView = true;
-        playerAtk = [];                             // G=0：maxH=20 已 ≥17，生成位预测不做垃圾抬升
-        draw();
-        const cv = boardCvOf("player"), gp = gpTopOf("player");
+        playerAtk = [];
+        layout(); draw();
+        const cv = boardCvOf("player");
+        const up = FIELD_UP_DEV.player;
         const dbg = window.__blockWarn ? window.__blockWarn("player") : null;
         const pred = bwPredictSpawnSpot("player");
-        const gpP = pixelsOf(gp);
-        xMainRed = 0;
-        const bdP = pixelsOf(cv);
-        let xMainHalfRed = 0, xMainBelowHalf = 0;
-        const halfDev = Math.round(cellDevNow / 2);
-        for(let i = 0; i < bdP.d.length; i += 4){
-          if(bdP.d[i + 3] < 64) continue;
-          if(bdP.d[i] > 200 && (bdP.d[i] - bdP.d[i + 1]) > 100 && (bdP.d[i] - bdP.d[i + 2]) > 90){
-            xMainRed++;
-            const y = Math.floor((i / 4) / bdP.W);
-            if(y < halfDev) xMainHalfRed++; else xMainBelowHalf++;   // 20.5 行接缝：主场地合法红色只在顶部半格
-          }
+        const p = pixelsOf(cv);
+        for(const q of pred.cells){
+          if(q.r >= BUF) continue;               // 只看超屏部分（应全部在场地顶上方）
+          const x0 = q.c * cellDevNow, y0 = up + (q.r - FIELD_TOP_ROW) * cellDevNow;
+          const n = redPixelsInRect(p, x0, y0, cellDevNow, cellDevNow);
+          if(n > 0) xCellsOk++;
+          xCellsTotal++;
         }
-        if(pred && pred.cells){
-          xCellsTotal = pred.cells.length;
-          for(const q of pred.cells){
-            if(q.r >= BUF) continue;               // 只看超屏部分（应全部在顶部 overlay）
-            const x0 = q.c * cellDevNow, y0 = gp.height + (q.r - FIELD_TOP_ROW) * cellDevNow;
-            const n = redPixelsInRect(gpP, x0, y0, cellDevNow, cellDevNow);
-            if(n > 0) xCellsOk++;
-          }
-        }
-        chk("X_TOP_SHOWN", !!dbg && dbg.danger === true && gp && gp.style.display !== "none" && gp.width > 0,
-          "danger=" + (dbg ? (dbg.danger ? 1 : 0) : "?") + " w=" + (gp ? gp.width : 0));
-        chk("X_TOP_W_EQ_BOARD", !!gp && gp.width === cv.width, "gpW=" + (gp ? gp.width : 0) + " boardW=" + cv.width);
-        chk("X_TOP_CELLS", xCellsTotal > 0 && xCellsOk === xCellsTotal && xMainHalfRed > 0 &&
-          xMainBelowHalf <= Math.max(8, Math.round(xMainHalfRed * 0.5)),
-          "ok=" + xCellsOk + "/" + xCellsTotal + " mainHalfRed=" + xMainHalfRed + " mainBelowHalf=" + xMainBelowHalf);
+        chk("X_SURFACE_ABOVE_CELLS", !!dbg && dbg.danger === true && xCellsTotal > 0 && xCellsOk === xCellsTotal,
+          "ok=" + xCellsOk + "/" + xCellsTotal);
         playerAtk = []; tune.blockWarn = false;
       }
     }finally{
@@ -4588,17 +4414,14 @@ window.addEventListener("resize", layout);
         refreshModeButtons();
         hideOverlay();
         if(!BotField.board || !BotField.board.length) BotField.reset();
-        ensureOverflowCanvases();
         tune.overflowView = true; tune.overflowReserve = false;
         tune.garbagePreview = true; tune.blockWarn = true; tune.skin = "flat"; tune.pieceSeams = true;
         blank(board); blank(BotField.board);
         const put2 = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
-        /* 缓冲行内容（走到场地上方外侧 overlay） */
         put2(board, 19, 0, "I", 980001); put2(board, 19, 1, "I", 980001);
         put2(board, 19, 8, "L", 980002); put2(board, 19, 4, "G", 980003);
         put2(BotField.board, 19, 9, "J", 980011); put2(BotField.board, 19, 8, "J", 980011);
         for(let r = 14; r < 19; r++){ put2(board, r, 2, "I", 980004); put2(BotField.board, r, 7, "L", 980012); }
-        /* 可见区底部的方块（检查方块边缘 / 网格） */
         for(let c = 0; c < COLS; c++){
           if(c === 4) continue;
           put2(board, TOT - 1, c, ["I","J","L","O","S","T","Z"][c % 7], 981000 + c);
@@ -4606,7 +4429,6 @@ window.addEventListener("resize", layout);
         for(let c = 0; c < COLS; c++) put2(BotField.board, TOT - 1, c, ["S","T","Z","I","J","L","O"][c % 7], 982000 + c);
         cur = { type: "T", rot: 0, x: 6, y: BUF - 1 };
         BotField.cur = { type: "L", rot: 0, x: 2, y: BUF - 1 };
-        /* 垃圾预览：col0 超屏 → 顶部 overlay 警示红；其余列正常灰线 */
         for(let r = 20; r < TOT; r++) put2(board, r, 0, "J", 983000 + r);
         playerAtk = [1]; botAtk = [2];
         playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
@@ -4614,29 +4436,26 @@ window.addEventListener("resize", layout);
       }catch(e){}
     })();
     const pass = fails.length === 0;
-    const txt = "PIXEL_MODE=DEVICE_EXACT DPR=" + dprNow + " CELL_DEV=" + cellDevNow +
-      " BOARD_DEV=" + boardW + "x" + boardH +
+    const txt = "PIXEL_MODE=DEVICE_EXACT_SINGLE_SURFACE DPR=" + dprNow + " CELL_DEV=" + cellDevNow +
+      " BOARD_DEV=" + boardW + "x" + boardH + " FIELD_DEV=" + fieldHDev + " SURF_UP=" + surfaceUp +
       " STYLE_CSS=" + (playerSnap ? (playerSnap.w + "x" + playerSnap.h) : "?") +
       " GRID_LW=" + gridLw +
       " SNAP_PX=" + FIELD_SNAP.player.x.toFixed(4) + "," + FIELD_SNAP.player.y.toFixed(4) +
       " SNAP_LEFT_DEV=" + (playerSnap ? (playerSnap.left * dprNow).toFixed(2) : "?") +
       " SNAP_TOP_DEV=" + (playerSnap ? (playerSnap.top * dprNow).toFixed(2) : "?") +
-      " OV_OUT_W=" + ovW + " OV_OUT_LEFT_GAP_DEV=" + (ovLeftGap === 999 ? "?" : ovLeftGap.toFixed(2)) +
-      " OV_OUT_BOTTOM_GAP_DEV=" + (ovBottomGap === 999 ? "?" : ovBottomGap.toFixed(2)) +
-      " OV_OUT_COL_X=" + ovBlockOverlayX + "/" + ovBlockBoardX + " DX_DEV=" + (ovBlockDx === 999 ? "?" : ovBlockDx.toFixed(2)) +
-      " GP_TOP_W=" + gpW +
-      " GP_TOP_LEFT_GAP_DEV=" + (gpLeftGap === 999 ? "?" : gpLeftGap.toFixed(2)) +
-      " GP_TOP_BOTTOM_GAP_DEV=" + (gpBottomGap === 999 ? "?" : gpBottomGap.toFixed(2)) +
-      " GP_TOP_COLORS=" + gpTopColorCount +
-      " GP_SEAM_PX=" + gpSeamBoardPx + "/" + gpSeamTopPx +
-      " X_CELLS=" + xCellsOk + "/" + xCellsTotal + " X_MAIN_RED=" + xMainRed +
+      " SURF_BOTTOM_GAP_DEV=" + (surfBottomGap === 999 ? "?" : surfBottomGap.toFixed(2)) +
+      " SURF_LEFT_GAP_DEV=" + (surfLeftGap === 999 ? "?" : surfLeftGap.toFixed(2)) +
+      " ABOVE_COL_X=" + abvColX + " SEAM_PX=" + seamPx +
+      " GP_LINE_Y=" + gpLineY + " GP_LINE_PX=" + gpLinePx +
+      " X_CELLS=" + xCellsOk + "/" + xCellsTotal +
       " CHECKS=" + rows.length + " FAILED=" + fails.length +
       (fails.length ? " FAILED_NAMES=" + fails.join(",") : "") +
       " RESULT=" + (pass ? "PASS" : "FAIL");
     const d = report(txt);
-    try{ d.setAttribute("data-debug", JSON.stringify({ checks: rows, dpr: dprNow, cellDev: cellDevNow, board: [boardW, boardH], gridLw: gridLw })); }catch(e){}
+    try{ d.setAttribute("data-debug", JSON.stringify({ checks: rows, dpr: dprNow, cellDev: cellDevNow, board: [boardW, boardH], up: surfaceUp })); }catch(e){}
     try{ console.log("PIXEL_TEST", JSON.stringify({ rows: rows, fails: fails, dpr: dprNow, cellDev: cellDevNow })); }catch(e){}
   }
+
 })();
 
 /* SECTION: 垃圾行抬升预览的测试 / 截图钩子
@@ -4828,23 +4647,30 @@ window.addEventListener("resize", layout);
       rows.push(name + "=" + (ok ? 1 : 0) + (detail !== undefined && detail !== "" ? "(" + detail + ")" : ""));
       if(!ok) fails.push(name);
     };
+    const upDevOf = function(cv){ return (cv && cv.id === "botBoard") ? FIELD_UP_DEV.bot : FIELD_UP_DEV.player; };
+    /* 虚线画在「单块绘制区」里：场地顶在画布里的 y = FIELD_UP_DEV[side]，
+       所以原来「场地内 y」的坐标要再加这段偏移。 */
+    const surfY = function(cv, yCss){ return upDevOf(cv) + Math.round(yCss * dpr); };
     try{
       gpEnterVersus();
       cur = null; BotField.cur = null; clearing = null; BotField.clearing = null;
       tune.blockWarn = false;   // 隔离：❌ 红色不参与虚线像素统计
       const blank = function(bd){ for(let r=0;r<TOT;r++){ for(let c=0;c<COLS;c++) bd[r][c] = 0; } };
       const put = function(bd, r, c, t, id){ if(bd && bd[r]) bd[r][c] = { t: t, id: id }; };
-      const expY = function(h, G){ return (VIS_ROWS - h - G) * cell * dpr; };
+      const expY = function(h, G, cv){ return surfY(cv, (VIS_ROWS - h - G) * cell); };
       const tol = Math.max(2, Math.round(2 * dpr));
+      const fieldHDev = Math.round(cellDev * fieldRowsNow());
 
-      /* ---------- 1) 平坦墙 h=2、G=2：主场地细灰线 + y 公式 + 行覆盖 1~2 行 ---------- */
+      /* ---------- 1) 平坦墙 h=2、G=2：同一块画布上的细灰线 + y 公式 + 行覆盖 1~2 行 ---------- */
       tune.garbagePreview = true;
       blank(board); blank(BotField.board);
       for(let r=38;r<TOT;r++) for(let c=0;c<COLS;c++) put(board, r, c, "J", 990000 + r * 10 + c);
       playerAtk = [2]; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0;
       gpPaint();
-      const aFlat = gpAnalyze(el("board"));
-      const expFlat = expY(2, 2);
+      const boardCv = el("board");
+      const upDev = upDevOf(boardCv);
+      const aFlat = gpAnalyze(boardCv);
+      const expFlat = expY(2, 2, boardCv);
       const gotFlat = [aFlat.yellowAvgY[0], aFlat.yellowAvgY[4], aFlat.yellowAvgY[9]];
       const flatYOk = gotFlat.every(function(v){ return v >= 0 && Math.abs(v - expFlat) <= tol; });
       chk("FLAT_MAIN_LINE", aFlat.gray > 0, "gray=" + aFlat.gray);
@@ -4857,116 +4683,103 @@ window.addEventListener("resize", layout);
       chk("LINE_WIDTH_1PX", lineRows === lwExp && aFlat.rowSegs === 1,
         "rows=" + lineRows + "[" + aFlat.rows.join(",") + "] exp=" + lwExp + " segs=" + aFlat.rowSegs);
       chk("LINE_PURE_COLOR", pureOk, "colors=" + flatColors.slice(0, 4).join("|"));
-      chk("FLAT_TOP_OVERLAY_HIDDEN", !gpTopShown("player"), "");
+      /* 单块绘制区：位图高 = 场地行数 + 上方空间（超屏视野开时上方 > 0） */
+      chk("SURFACE_UP_ON", upDev > 0 && boardCv.height === fieldHDev + upDev,
+        "up=" + upDev + " h=" + boardCv.height + " exp=" + (fieldHDev + upDev));
 
-      /* ---------- 2) 超屏（h+G=21 > VIS_ROWS=20.5）：模型负 y + 顶部 overlay + 主场地不再 clamp ---------- */
+      /* ---------- 2) 超屏（h+G=21 > VIS_ROWS=20.5）：模型负 y + 同一块画布上方仍有线 ---------- */
       blank(board); blank(BotField.board);
       for(let r=20;r<TOT;r++) put(board, r, 0, "J", 991000 + r);   // col0 高 20
       playerAtk = [1]; playerGarbagePending = 0; backfirePending = 0;
-      gpPaint();
+      layout();
       const mOver = gpPreviewModel(board, 1);
       const cssY0 = (VIS_ROWS - 20 - 1) * cell;                    // -0.5 格
-      const topCvOver = gpTopEl("player");
-      const aTopOver = gpAnalyze(topCvOver, true);
-      const expTopRow = topCvOver && topCvOver.height ? (topCvOver.height + Math.round(cssY0 * dpr)) : -999;
-      const overPx = topCvOver ? gpPixelsInRect(topCvOver, { x: 0, y: Math.max(0, expTopRow - 2), w: topCvOver.width, h: Math.round(cell * dpr) + 4 }, true) : -1;
-      const overH = topCvOver ? topCvOver.height : -1;
+      const overY = surfY(boardCv, cssY0);
+      const overPx = gpPixelsInRect(boardCv, { x: 0, y: Math.max(0, overY - 2), w: boardCv.width, h: Math.round(cell * dpr) + 4 }, false);
       chk("OVER_TOP_MODEL_NEG", !!mOver && mOver.clamped === true && mOver.ys[0] < 0 && Math.abs(mOver.ys[0] - cssY0) < 1e-6,
         "y0=" + (mOver ? mOver.ys[0].toFixed(1) : "?") + "/" + cssY0.toFixed(1) + " clamped=" + (mOver && mOver.clamped ? 1 : 0));
-      chk("OVER_TOP_OVERLAY_PX", gpTopShown("player") && (aTopOver.gray + aTopOver.red) > 0 && overPx > 0,
-        "shown=" + (gpTopShown("player") ? 1 : 0) + " topLine=" + (aTopOver.gray + aTopOver.red) + " bandPx=" + overPx + " expRow=" + expTopRow + " H=" + (topCvOver ? topCvOver.height : -1));
-      const mainClampPx = gpPixelsInRect(el("board"), { x: Math.round(2 * dpr), y: 0, w: Math.round(cell * dpr) - Math.max(2, Math.round(4 * dpr)), h: Math.round(3 * dpr) }, false);
-      chk("OVER_TOP_MAIN_NO_CLAMP", mainClampPx === 0, "px=" + mainClampPx);
-      /* 2b) 深超屏（y=-3.5 格）：模型仍是真实负值；主场地该列顶部没有 clamp 到 y=0 的横线 */
+      chk("OVER_TOP_SURFACE_PX", overPx > 0, "bandPx=" + overPx + " surfY=" + overY + " up=" + upDev);
+      const mainClampPx = gpPixelsInRect(boardCv, { x: Math.round(2 * dpr), y: upDev, w: Math.round(cell * dpr) - Math.max(2, Math.round(4 * dpr)), h: Math.round(3 * dpr) }, false);
+      chk("OVER_TOP_NO_CLAMP", mainClampPx === 0, "px=" + mainClampPx);
+      /* 2b) 深超屏（y=-3.5 格）：模型仍是真实负值；线画在画布更上方 */
       blank(board);
       for(let r=20;r<TOT;r++) put(board, r, 0, "J", 992000 + r);
       playerAtk = [4];
       gpPaint();
       const mDeep = gpPreviewModel(board, 4);
       const deepCss = (VIS_ROWS - 20 - 4) * cell;
-      const deepMainPx = gpPixelsInRect(el("board"), { x: Math.round(2 * dpr), y: 0, w: Math.round(cell * dpr) - Math.max(2, Math.round(4 * dpr)), h: Math.round(3 * dpr) }, false);
+      const deepY = surfY(boardCv, deepCss);
+      const deepPx = gpPixelsInRect(boardCv, { x: 0, y: Math.max(0, deepY - 2), w: boardCv.width, h: Math.round(cell * dpr) + 4 }, false);
       chk("DEEP_OVER_MODEL_NEG", !!mDeep && mDeep.clamped === true && Math.abs(mDeep.ys[0] - deepCss) < 1e-6 && deepCss < 0,
         "y0=" + (mDeep ? mDeep.ys[0].toFixed(1) : "?") + " exp=" + deepCss.toFixed(1));
-      chk("DEEP_OVER_MAIN_NO_CLAMP", deepMainPx === 0, "px=" + deepMainPx);
-      /* 2c) 与「超屏视野」设置无关：关掉超屏视野后，预览线的超屏部分仍在顶部 overlay 上 */
+      chk("DEEP_OVER_SURFACE_PX", deepPx > 0, "px=" + deepPx + " surfY=" + deepY);
+      /* 2c) 关闭超屏视野 → 画布回到只有场地（不再有第二块 overlay 的独立生命周期） */
       tune.overflowView = false;
-      gpPaint();
-      const ovOffLinePx = (function(){
-        const cv = gpTopEl("player");
-        if(!cv || !cv.width) return 0;
-        const a = gpAnalyze(cv);
-        return a.gray + a.red;
-      })();
-      chk("TOP_OVERLAY_OVERFLOW_INDEPENDENT", ovOffLinePx > 0, "px=" + ovOffLinePx);
+      layout();
+      const offH = el("board").height;
+      chk("SURFACE_ONLY_WHEN_OVERFLOW", offH === fieldHDev, "h=" + offH + " field=" + fieldHDev);
       tune.overflowView = true;
-      gpPaint();
+      layout();
 
-      /* overlay 几何（此刻 overlay 正显示）：底边贴场地顶边、高度 = min(场地顶到视口顶, 20 行*cell)、
-         透明、pointer-events:none、挂在 board-wrap 内、不占布局 */
-      const ovCv = gpTopEl("player");
-      let geomOk = false, geomDetail = "no-canvas";
-      if(ovCv && ovCv.width){
-        const br = el("board").getBoundingClientRect();
-        const orc = ovCv.getBoundingClientRect();
-        const cs = getComputedStyle(ovCv);
-        const boardTop = br.top + (parseFloat(getComputedStyle(el("board")).borderTopWidth) || 0);
-        const hNeeded = Math.min(Math.max(0, boardTop), 20 * cell);
-        const bottomOk = Math.abs(orc.bottom - boardTop) <= 1.5;
-        const hOk = Math.abs(orc.height - hNeeded) <= 2.5;
-        const noPtr = cs.pointerEvents === "none";
-        const inWrap = ovCv.parentElement === el("boardWrap");
-        geomOk = bottomOk && hOk && noPtr && inWrap;
-        geomDetail = "bottomGap=" + (orc.bottom - boardTop).toFixed(1) + " h=" + orc.height.toFixed(1) + "/" + hNeeded.toFixed(1) +
-          " ptr=" + cs.pointerEvents + " wrap=" + (inWrap ? 1 : 0) + " cell=" + cell + " dpr=" + dpr;
+      /* 单块绘制区几何：画布底边贴场地盒子底边、左边对齐、高 = 场地 + 上方空间 */
+      const box = fieldBoxFor("player");
+      let geomOk = false, geomDetail = "no-box";
+      if(box && boardCv.width){
+        const br = box.getBoundingClientRect();
+        const cr = boardCv.getBoundingClientRect();
+        const bottomOk = Math.abs(cr.bottom - br.bottom) <= 0.75;
+        const leftOk = Math.abs(cr.left - br.left) <= 0.75;
+        const hOk = boardCv.height === fieldHDev + upDevOf(boardCv);
+        geomOk = bottomOk && leftOk && hOk;
+        geomDetail = "bottomGap=" + (cr.bottom - br.bottom).toFixed(1) + " leftGap=" + (cr.left - br.left).toFixed(1) +
+          " h=" + boardCv.height + "/" + (fieldHDev + upDevOf(boardCv));
       }
-      chk("TOP_OVERLAY_GEOM", geomOk, geomDetail);
+      chk("SURFACE_GEOM", geomOk, geomDetail);
 
-      /* ---------- 3) 普通场景（col0 高 4、col1 高 2、其余空列）G=4 → y 公式 + 主场地线 ---------- */
+      /* ---------- 3) 普通场景（col0 高 4、col1 高 2、其余空列）G=4 → y 公式 ---------- */
       blank(board); blank(BotField.board);
       for(let r=36;r<TOT;r++) put(board, r, 0, "I", 990100 + r);
       for(let r=38;r<TOT;r++) put(board, r, 1, "S", 991100 + r);
       playerAtk = [4]; playerGarbagePending = 0; backfirePending = 0;
       gpPaint();
-      const aOn = gpAnalyze(el("board"));
-      const expL = [expY(4, 4), expY(2, 4), expY(0, 4)];
+      const aOn = gpAnalyze(boardCv);
+      const expL = [expY(4, 4, boardCv), expY(2, 4, boardCv), expY(0, 4, boardCv)];
       const gotL = [aOn.yellowAvgY[0], aOn.yellowAvgY[1], aOn.yellowAvgY[2]];
       const yOkL = gotL.every(function(v, i){ return v >= 0 && Math.abs(v - expL[i]) <= tol; });
       chk("LEFT_PX_ON", aOn.yellow > 0, aOn.yellow);
       chk("LEFT_COL_Y", yOkL, "col0=" + Math.round(gotL[0]) + "/" + Math.round(expL[0]) +
         " col1=" + Math.round(gotL[1]) + "/" + Math.round(expL[1]) +
         " col2=" + Math.round(gotL[2]) + "/" + Math.round(expL[2]) + " tol=" + tol);
-      chk("LEFT_TOP_OVERLAY_HIDDEN", !gpTopShown("player"), "");
 
-      /* ---------- 4) 清空待受攻击 → 不画 + overlay 隐藏 ---------- */
+      /* ---------- 4) 清空待受攻击 → 不画 ---------- */
       playerAtk = []; botAtk = []; playerGarbagePending = 0; backfirePending = 0;
       gpPaint();
-      const pxNoAtkL = gpAnalyze(el("board")).yellow;
+      const pxNoAtkL = gpAnalyze(boardCv).yellow;
       chk("LEFT_PX_NO_ATTACK", pxNoAtkL === 0, pxNoAtkL);
-      chk("NO_ATTACK_TOP_OVERLAY_HIDDEN", !gpTopShown("player"), "");
 
       /* ---------- 5) 关闭开关（直接改 tune）→ 不画 ---------- */
       playerAtk = [4];
       tune.garbagePreview = false;
       gpPaint();
-      const pxOffL = gpAnalyze(el("board")).yellow;
-      chk("LEFT_PX_OFF", pxOffL === 0 && !gpTopShown("player"), pxOffL);
+      const pxOffL = gpAnalyze(boardCv).yellow;
+      chk("LEFT_PX_OFF", pxOffL === 0, pxOffL);
       tune.garbagePreview = true;
 
       /* ---------- 6) 真实设置复选框 change 事件 + 存档回读 + 旧存档缺键 ---------- */
       let cbFound = false, cbOk = false, cbDetail = "no-checkbox";
-      const box = el("inGarbagePreview");
-      if(box){
+      const cbox = el("inGarbagePreview");
+      if(cbox){
         cbFound = true;
-        box.checked = false; box.dispatchEvent(new Event("change"));
-        const offPx = gpAnalyze(el("board")).yellow;
+        cbox.checked = false; cbox.dispatchEvent(new Event("change"));
+        const offPx = gpAnalyze(boardCv).yellow;
         let savedOff = false;
         try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOff = !!raw && raw.garbagePreview === false; }catch(e){}
-        box.checked = true; box.dispatchEvent(new Event("change"));
-        const onPx = gpAnalyze(el("board")).yellow;
+        cbox.checked = true; cbox.dispatchEvent(new Event("change"));
+        const onPx = gpAnalyze(boardCv).yellow;
         let savedOn = false, persistOn = false;
         try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOn = !!raw && raw.garbagePreview === true; }catch(e){}
         try{ persistOn = loadJSON(STORE_TUNE, DEFAULT_TUNE).garbagePreview !== false; }catch(e){}
-        cbOk = offPx === 0 && onPx > 0 && savedOff && savedOn && persistOn && box.checked === true;
+        cbOk = offPx === 0 && onPx > 0 && savedOff && savedOn && persistOn && cbox.checked === true;
         cbDetail = "off=" + offPx + " on=" + onPx + " saved=" + (savedOff && savedOn ? 1 : 0);
       }
       chk("SWITCH_EVENT", cbFound && cbOk, cbDetail);
@@ -4984,14 +4797,14 @@ window.addEventListener("resize", layout);
       for(let r=36;r<TOT;r++) put(board, r, 0, "I", 990300 + r);
       playerAtk = []; backfirePending = 3; playerGarbagePending = 0;
       gpPaint();
-      const aBf = gpAnalyze(el("board"));
-      const expBf = expY(4, 3), gotBf = aBf.yellowAvgY[0];
+      const aBf = gpAnalyze(boardCv);
+      const expBf = expY(4, 3, boardCv), gotBf = aBf.yellowAvgY[0];
       chk("BACKFIRE_PREVIEW", aBf.yellow > 0 && gotBf >= 0 && Math.abs(gotBf - expBf) <= tol,
         "px=" + aBf.yellow + " y0=" + Math.round(gotBf) + "/" + Math.round(expBf));
       backfirePending = 0; playerGarbagePending = 2;
       gpPaint();
-      const aPg = gpAnalyze(el("board"));
-      const expPg = expY(4, 2), gotPg = aPg.yellowAvgY[0];
+      const aPg = gpAnalyze(boardCv);
+      const expPg = expY(4, 2, boardCv), gotPg = aPg.yellowAvgY[0];
       chk("PENDING_GARBAGE_PREVIEW", aPg.yellow > 0 && gotPg >= 0 && Math.abs(gotPg - expPg) <= tol,
         "px=" + aPg.yellow + " y0=" + Math.round(gotPg) + "/" + Math.round(expPg));
 
@@ -5001,9 +4814,10 @@ window.addEventListener("resize", layout);
       for(let r=37;r<TOT;r++) put(BotField.board, r, 7, "S", 996500 + r);
       playerAtk = []; botAtk = [3]; botGarbagePending = 0;
       gpPaint();
-      const aBot = gpAnalyze(el("botBoard"));
+      const botCv = el("botBoard");
+      const aBot = gpAnalyze(botCv);
       const pxBotOn = aBot.yellow;
-      const expBot = [expY(6, 3), expY(3, 3), expY(0, 3)];
+      const expBot = [expY(6, 3, botCv), expY(3, 3, botCv), expY(0, 3, botCv)];
       const gotBot = [aBot.yellowAvgY[6], aBot.yellowAvgY[7], aBot.yellowAvgY[0]];
       const yOkBot = gotBot.every(function(v, i){ return v >= 0 && Math.abs(v - expBot[i]) <= tol; });
       chk("BOT_PX_ON", pxBotOn > 0, pxBotOn);
@@ -5012,16 +4826,12 @@ window.addEventListener("resize", layout);
         " col0=" + Math.round(gotBot[2]) + "/" + Math.round(expBot[2]));
       botAtk = [];
       gpPaint();
-      const pxBotNo = gpAnalyze(el("botBoard")).yellow;
+      const pxBotNo = gpAnalyze(botCv).yellow;
       chk("BOT_PX_NO_ATTACK", pxBotNo === 0, pxBotNo);
 
       /* ---------- 9) 变红规则 = 方块阻挡预警的场地红框规则 ---------- */
       const gpRedPxOf = function(side){
-        const main = side === "bot" ? el("botBoard") : el("board");
-        let n = gpAnalyze(main).red;
-        const top = document.getElementById(side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay");
-        if(top && top.width && top.style.display !== "none") n += gpAnalyze(top).red;
-        return n;
+        return gpAnalyze(side === "bot" ? el("botBoard") : boardCv).red;
       };
       /* 9a) 预览线超顶（clamped=true）但没有「当前块硬降+抬升顶出」→ 保持灰色 */
       blank(board); blank(BotField.board);
@@ -5052,16 +4862,15 @@ window.addEventListener("resize", layout);
       /* ---------- 收尾：报告 ---------- */
       const pass = fails.length === 0;
       const gpDbg = (function(){ try{ return window.__gpPreview("player"); }catch(e){ return null; } })();
-      const txt = "GP_MODE=HEIGHT_PLUS_G_TOP_OVERLAY CELL=" + cell + " DPR=" + dpr +
+      const txt = "GP_MODE=HEIGHT_PLUS_G_SINGLE_SURFACE CELL=" + cell + " DPR=" + dpr +
         " PX_ON_L=" + aOn.yellow + " PX_FLAT=" + aFlat.gray + " LINE_ROWS=" + lineRows +
         " Y_FLAT=" + Math.round(gotFlat[0]) + "/" + Math.round(expFlat) +
         " Y_LEFT[" + "col0=" + Math.round(gotL[0]) + "/" + Math.round(expL[0]) +
         " col1=" + Math.round(gotL[1]) + "/" + Math.round(expL[1]) +
         " col2=" + Math.round(gotL[2]) + "/" + Math.round(expL[2]) + "]" +
-        " OVER_TOP_Y=" + (mOver ? mOver.ys[0].toFixed(1) : "?") + " OVER_TOP_TOP_PX=" + aTopOver.red +
-        " OVER_TOP_H=" + overH + " LINE_LW=" + lwExp + " LINE_COLOR=" + flatColors.join("|") +
-        " OVERFLOW_INDEP=" + (ovOffLinePx > 0 ? 1 : 0) +
-        " OVERLAY_GEOM=" + (geomOk ? 1 : 0) +
+        " OVER_TOP_Y=" + (mOver ? mOver.ys[0].toFixed(1) : "?") + " OVER_TOP_SURF_PX=" + overPx +
+        " SURF_UP=" + upDev + " DEEP_SURF_PX=" + deepPx + " LINE_LW=" + lwExp + " LINE_COLOR=" + flatColors.join("|") +
+        " SURFACE_GEOM=" + (geomOk ? 1 : 0) +
         " PX_OFF_L=" + pxOffL + " PX_NO_ATTACK_L=" + pxNoAtkL +
         " BOT_PX_ON=" + pxBotOn + " BOT_PX_NO_ATTACK=" + pxBotNo +
         " SWITCH=" + (cbFound && cbOk ? 1 : 0) + " LEGACY_ON=" + (legacyOk ? 1 : 0) +
@@ -5200,20 +5009,19 @@ window.addEventListener("resize", layout);
     const s = (node.style && node.style.boxShadow) || "";
     return s.indexOf(BW_RED_RGB) >= 0 || (node.getAttribute && node.getAttribute("data-bw-warn") === "1");
   }
-  /* 顶部 overlay 画布（生成位 ❌ 超屏部分的专用 canvas，与超屏视野无关） */
-  function bwTopEl(side){ return document.getElementById(side === "bot" ? "gpTopOverlayBot" : "gpTopOverlay"); }
-  function bwTopShown(side){
-    const cv = bwTopEl(side);
-    return !!(cv && cv.style.display !== "none" && cv.width > 0 && cv.height > 0);
-  }
-  /* 矩阵行区间 [r0,r1] 映射到顶部 overlay 位图里的矩形（底边 = 场地可见区顶边 19.5，
-     与场地共用同一设备像素网格：y = H + (r-19.5)*cellDev，cellDev 为偶数设备格宽） */
+  /* 生成位 ❌ 现在也画在场地画布上（单块绘制区），没有第二块 overlay：
+     「顶部」相关辅助改成同一块画布里的「场地顶上方」区域，语义保持不变。 */
+  function bwUpDev(side){ return FIELD_UP_DEV[side === "bot" ? "bot" : "player"]; }
+  function bwTopEl(side){ return el(side === "bot" ? "botBoard" : "board"); }
+  function bwTopShown(side){ return bwUpDev(side) > 0; }
+  /* 矩阵行区间 [r0,r1] 映射到画布里的矩形（场地顶在画布 y = FIELD_UP_DEV[side]，
+     y = up + (r-19.5)*cellDev，cellDev 为偶数设备格宽） */
   function bwOverlayRect(side, r0, r1){
     const cv = bwTopEl(side);
     if(!cv || !cv.width || !cv.height) return null;
-    const H = cv.height, W = cv.width;
-    const y0 = H + (r0 - FIELD_TOP_ROW) * cellDev;
-    const y1 = H + (r1 + 1 - FIELD_TOP_ROW) * cellDev;
+    const up = bwUpDev(side), H = cv.height, W = cv.width;
+    const y0 = up + Math.round((r0 - FIELD_TOP_ROW) * cellDev);
+    const y1 = up + Math.round((r1 + 1 - FIELD_TOP_ROW) * cellDev);
     const py0 = Math.max(0, Math.min(H - 1, y0));
     const py1 = Math.max(py0 + 1, Math.min(H, y1));
     return { x: 0, y: py0, w: W, h: Math.max(1, py1 - py0) };
@@ -5225,13 +5033,14 @@ window.addEventListener("resize", layout);
     const x0 = type === "O" ? 4 : 3;
     const out = [];
     const cw = cellDev;
+    const up = bwUpDev("player");
     for(let i=0;i<cells.length;i++){
       const c = x0 + cells[i][1];
       const r = BUF + cells[i][0];
       if(c < 0 || c >= COLS || r < BUF || r >= TOT) continue;
       out.push({
         x: c * cellDev,
-        y: (r - BUF + 0.5) * cellDev,
+        y: up + Math.round((r - BUF + 0.5) * cellDev),
         w: cw, h: cw
       });
     }
@@ -5288,13 +5097,9 @@ window.addEventListener("resize", layout);
     return -1;
   }
   function bwTopRedYOf(side){ return bwTopRedY(bwTopEl(side)); }
-  /* 本侧 ❌ 画布像素总数（主场地 + 顶部 overlay） */
+  /* 本侧 ❌ 画布像素总数（单块绘制区：主场地画布就是全部） */
   function bwCanvasRed(side){
-    const main = side === "bot" ? el("botBoard") : el("board");
-    let n = bwWhole(main);
-    const top = bwTopEl(side);
-    if(top && top.width && top.height) n += bwWhole(top);
-    return n;
+    return bwWhole(side === "bot" ? el("botBoard") : el("board"));
   }
   function bwDebugX(side){
     try{ const d = window.__blockWarn(side); return d ? d.x : null; }catch(e){ return null; }
@@ -5404,11 +5209,9 @@ window.addEventListener("resize", layout);
         "spotY=" + (dbgUp2 && dbgUp2.spawnSpot ? dbgUp2.spawnSpot.y : "?") + "/exp" + (BUF - 2) +
         " stdPx=" + up2Std + " ovPx=" + up2Ov + " topY=" + topYUp2);
       const xUp2 = dbgUp2 && dbgUp2.x;
-      const topOverlayH = bwTopEl("player") ? bwTopEl("player").height : -1;
-      chk("X_SPAWN_UP2_OVERLAY_UNIQUE", !!xUp2 && xUp2.mainCells === 0 &&
-        xUp2.topCells === 1 && xUp2.mainHalf === 3 &&
-        xUp2.xCells === 4 && xUp2.xUnique === 4 && bwXKeysUnique(xUp2),
-        xUp2 ? ("topCells=" + xUp2.topCells + " mainHalf=" + xUp2.mainHalf + " mainCells=" + xUp2.mainCells + " unique=" + xUp2.xUnique) : "no-x");
+      chk("X_SPAWN_UP2_ABOVE_FIELD", !!xUp2 && xUp2.mainCells === 4 && xUp2.mainHalf === 0 &&
+        xUp2.topCells === 0 && xUp2.xCells === 4 && xUp2.xUnique === 4 && bwXKeysUnique(xUp2),
+        xUp2 ? ("mainCells=" + xUp2.mainCells + " topCells=" + xUp2.topCells + " unique=" + xUp2.xUnique) : "no-x");
 
       /* ---------- 2c) clutchPending=true → ❌ 也只到 BUF-2（视觉上限 2 格，不跟 Clutch 往上） ---------- */
       bwPut(board, 19, 3, "J", 802002);
@@ -5442,25 +5245,17 @@ window.addEventListener("resize", layout);
         xTop ? ("cells=" + xTop.xCells + " spawn=" + xTop.spawnCellCount + " unique=" + xTop.xUnique +
           " dropped=" + xTop.xDropped + " clamped=" + xTop.xClamped + " keys=" + xTop.xKeys.join("|")) : "no-x");
 
-      /* ---------- 2e) 关闭超屏视野 → ❌ 仍在顶部 overlay（与超屏视野无关），主场地不 clamp 重复 ---------- */
+      /* ---------- 2e) 关闭超屏视野 → 画布只剩场地，场地上方没有空间，❌ 被裁掉（不再有第二块 overlay） ---------- */
       tune.overflowView = false;
-      bwPaint();
-      const offTopPx = (function(){
-        const cv = bwTopEl("player");
-        return (cv && cv.width) ? bwWhole(cv) : 0;
-      })();
-      const offMainHalfPx = bwCountRedInRect(el("board"), { x: 0, y: 0, w: el("board").width,
-        h: Math.max(1, Math.round(cellDev / 2 + dpr)) });
-      const offMainBelowHalf = bwCountRedInRect(el("board"), { x: 0, y: Math.round(cellDev / 2 + dpr),
-        w: el("board").width, h: Math.max(1, Math.round(2 * cell * dpr)) });
-      const offOvOutPx = (function(){
-        const cv = el("overflowOut");
-        return (cv && cv.width && cv.style.display !== "none") ? bwWhole(cv) : 0;
-      })();
-      chk("X_OVERFLOW_OFF_OVERLAY", offTopPx > 0 && offMainHalfPx > 0 && offMainBelowHalf === 0 && offOvOutPx === 0,
-        "topPx=" + offTopPx + " mainHalfPx=" + offMainHalfPx + " mainBelowHalf=" + offMainBelowHalf + " ovOutPx=" + offOvOutPx);
+      layout();
+      const offUp = bwUpDev("player");
+      const offSurfaceH = el("board").height;
+      const offFieldH = Math.round(cellDev * fieldRowsNow());
+      const offTopPx = offUp > 0 ? bwCountRedInRect(el("board"), bwOverlayRect("player", BUF - 2, BUF - 1)) : 0;
+      chk("X_OVERFLOW_OFF_CLIPPED", offUp === 0 && offSurfaceH === offFieldH && offTopPx === 0,
+        "up=" + offUp + " h=" + offSurfaceH + "/" + offFieldH + " topPx=" + offTopPx);
       tune.overflowView = true;
-      bwPaint();
+      layout();
 
       /* ---------- 3) 预测 = 当前块硬降 0 消行 + 抬 2 行 → ❌ 在 BUF-2（顶部 overlay），无重复 ---------- */
       bwBlank(board); bwBlank(BotField.board); bwClearAtk();
@@ -5480,12 +5275,15 @@ window.addEventListener("resize", layout);
         "spotY=" + (dbgLockLift && dbgLockLift.spawnSpot ? dbgLockLift.spawnSpot.y : "?") + "/exp" + (BUF - 2) +
         " liftedG=" + (dbgLockLift && dbgLockLift.predict ? dbgLockLift.predict.liftedG : "?") +
         " cleared=" + (dbgLockLift && dbgLockLift.predict ? dbgLockLift.predict.cleared : "?"));
-      /* 20.5 行接缝：r=BUF-1 的 ❌ 上半格在 overlay、下半格在主场地顶边（红像素只在主场地
-         顶部半格内，不应有整格 ❌ 落到可见区里）。 */
-      const lockMainHalfRed = bwCountRedInRect(el("board"), { x: 0, y: 0, w: el("board").width,
+      /* 单块绘制区：❌ 整格画在预测格上。T 在 BUF-2 时占行 18/19：行 18 整格在场地顶上方，
+         行 19 正好是场地可见区最上面的半格 → 上半在场地上方、下半在场地顶部半格，拼成一个完整 ❌。 */
+      const lockHalfTop = bwUpDev("player");
+      const lockMainHalfRed = bwCountRedInRect(el("board"), { x: 0, y: lockHalfTop, w: el("board").width,
         h: Math.max(1, Math.round(cellDev / 2 + dpr)) });
-      chk("PREDICT_LOCK_LIFT_TOP_PX", lockTopPx > 0 && lockMainHalfRed > 0 && lockMainRed <= lockMainHalfRed,
-        "topPx=" + lockTopPx + " mainRed=" + lockMainRed + " mainHalfRed=" + lockMainHalfRed);
+      const lockDeepRed = bwCountRedInRect(el("board"), { x: 0, y: lockHalfTop + Math.round(cellDev / 2 + dpr),
+        w: el("board").width, h: Math.max(1, Math.round(1.5 * cell * dpr)) });
+      chk("PREDICT_LOCK_LIFT_TOP_PX", lockTopPx > 0 && lockMainHalfRed > 0 && lockDeepRed === 0,
+        "topPx=" + lockTopPx + " halfRed=" + lockMainHalfRed + " deepRed=" + lockDeepRed + " mainRed=" + lockMainRed);
       chk("PREDICT_LOCK_LIFT_UNIQUE", !!xLockLift && xLockLift.xCells === 4 && xLockLift.xUnique === 4 &&
         xLockLift.spawnCellCount === 4 && bwXKeysUnique(xLockLift) && xLockLift.xDups.length === 0,
         xLockLift ? ("cells=" + xLockLift.xCells + " unique=" + xLockLift.xUnique + " keys=" + xLockLift.xKeys.join("|")) : "no-x");
@@ -5501,7 +5299,7 @@ window.addEventListener("resize", layout);
       const dbgClearLift = window.__blockWarn("player");
       const clearRects = bwSpawnRects("O");
       const clearMainPx = bwSum(bwCountRedPerCell(el("board"), clearRects));
-      const clearTopShown = bwTopShown("player");
+      const clearTopPx = bwCountRedInRect(el("board"), bwOverlayRect("player", BUF - 3, BUF - 1));
       chk("PREDICT_CLEAR_NO_LIFT", dbgClearLift && dbgClearLift.predict &&
         dbgClearLift.predict.cleared === 1 && dbgClearLift.predict.liftedG === 0 && dbgClearLift.predict.clutchAfter === true &&
         dbgClearLift.spawnSpot && dbgClearLift.spawnSpot.y === BUF,
@@ -5509,8 +5307,8 @@ window.addEventListener("resize", layout);
         " liftedG=" + (dbgClearLift && dbgClearLift.predict ? dbgClearLift.predict.liftedG : "?") +
         " clutchAfter=" + (dbgClearLift && dbgClearLift.predict && dbgClearLift.predict.clutchAfter ? 1 : 0) +
         " spotY=" + (dbgClearLift && dbgClearLift.spawnSpot ? dbgClearLift.spawnSpot.y : "?"));
-      chk("PREDICT_CLEAR_NO_LIFT_PX", clearMainPx > 0 && !clearTopShown,
-        "mainPx=" + clearMainPx + " topShown=" + (clearTopShown ? 1 : 0));
+      chk("PREDICT_CLEAR_NO_LIFT_PX", clearMainPx > 0 && clearTopPx === 0,
+        "mainPx=" + clearMainPx + " abovePx=" + clearTopPx);
 
       /* ---------- 5) 预测 = 无当前块（spawn 窗口）+ 待受 G 抬升 → ❌ 在 BUF-2 overlay ---------- */
       bwBlank(board); bwBlank(BotField.board); bwClearAtk();
@@ -5520,24 +5318,28 @@ window.addEventListener("resize", layout);
       playerAtk = [2];
       bwPaint();
       const dbgWin = window.__blockWarn("player");
-      const winTopPx = bwCountRedInRect(bwTopEl("player"), bwOverlayRect("player", BUF - 2, BUF - 1));
+      const winTopPx = bwCountRedInRect(el("board"), bwOverlayRect("player", BUF - 2, BUF - 1));
       const winMainRed = bwWhole(el("board"));
-      const winMainHalfRed = bwCountRedInRect(el("board"), { x: 0, y: 0, w: el("board").width,
+      const winHalf = bwUpDev("player");
+      const winMainHalfRed = bwCountRedInRect(el("board"), { x: 0, y: winHalf, w: el("board").width,
         h: Math.max(1, Math.round(cellDev / 2 + dpr)) });
+      const winDeepRed = bwCountRedInRect(el("board"), { x: 0, y: winHalf + Math.round(cellDev / 2 + dpr),
+        w: el("board").width, h: Math.max(1, Math.round(1.5 * cell * dpr)) });
       chk("PREDICT_SPAWN_WINDOW_LIFT", dbgWin && dbgWin.predict && dbgWin.predict.spawnWindow === true &&
         dbgWin.predict.liftedG === 2 && dbgWin.spawnSpot && dbgWin.spawnSpot.y === BUF - 2 &&
-        winTopPx > 0 && winMainHalfRed > 0 && winMainRed <= winMainHalfRed,
+        winTopPx > 0 && winMainHalfRed > 0 && winDeepRed === 0,
         "window=" + (dbgWin && dbgWin.predict && dbgWin.predict.spawnWindow ? 1 : 0) +
         " liftedG=" + (dbgWin && dbgWin.predict ? dbgWin.predict.liftedG : "?") +
         " spotY=" + (dbgWin && dbgWin.spawnSpot ? dbgWin.spawnSpot.y : "?") +
-        " topPx=" + winTopPx + " mainRed=" + winMainRed + " mainHalfRed=" + winMainHalfRed);
+        " topPx=" + winTopPx + " mainHalfRed=" + winMainHalfRed + " deepRed=" + winDeepRed);
       /* 对照：无待受 G → spawn 回到 BUF（主场地） */
       playerAtk = [];
       bwPaint();
       const dbgWinCtl = window.__blockWarn("player");
       const winCtlPx = bwSum(bwCountRedPerCell(el("board"), bwSpawnRects("T")));
       chk("PREDICT_SPAWN_WINDOW_CONTROL", dbgWinCtl && dbgWinCtl.predict && dbgWinCtl.predict.liftedG === 0 &&
-        dbgWinCtl.spawnSpot && dbgWinCtl.spawnSpot.y === BUF && winCtlPx > 0 && !bwTopShown("player"),
+        dbgWinCtl.spawnSpot && dbgWinCtl.spawnSpot.y === BUF && winCtlPx > 0 &&
+        bwCountRedInRect(el("board"), bwOverlayRect("player", BUF - 3, BUF - 1)) === 0,
         "liftedG=" + (dbgWinCtl && dbgWinCtl.predict ? dbgWinCtl.predict.liftedG : "?") +
         " spotY=" + (dbgWinCtl && dbgWinCtl.spawnSpot ? dbgWinCtl.spawnSpot.y : "?") + " mainPx=" + winCtlPx);
 
@@ -5590,7 +5392,7 @@ window.addEventListener("resize", layout);
       playerAtk = [2];
       bwPaint();
       const dbgFieldOn = window.__blockWarn("player");
-      const fieldOnFlag = bwRedShadow(el("board"));
+      const fieldOnFlag = bwRedShadow(fieldBoxFor("player"));
       chk("FIELD_WARN_ON", fieldOnFlag && dbgFieldOn && dbgFieldOn.fieldRisk && dbgFieldOn.fieldRisk.topout === true,
         "lines=" + (dbgFieldOn && dbgFieldOn.fieldRisk ? dbgFieldOn.fieldRisk.lines : "?") + " G=" + (dbgFieldOn && dbgFieldOn.fieldRisk ? dbgFieldOn.fieldRisk.G : "?"));
 
@@ -5598,7 +5400,7 @@ window.addEventListener("resize", layout);
       bwBlank(board);
       for(let r=22;r<=23;r++){ bwPut(board, r, 4, "J", 822000 + r); bwPut(board, r, 5, "J", 822100 + r); }
       bwPaint();
-      chk("FIELD_WARN_SAFE", !bwRedShadow(el("board")), "");
+      chk("FIELD_WARN_SAFE", !bwRedShadow(fieldBoxFor("player")), "");
 
       /* ---------- 13) 消行不触抬升 + Clutch 兜底：硬降消 1 行 → 不预警 ---------- */
       bwBlank(board); bwClearAtk();
@@ -5609,7 +5411,7 @@ window.addEventListener("resize", layout);
       playerAtk = [2];
       bwPaint();
       const dbgClear = window.__blockWarn("player");
-      chk("FIELD_CLEAR_NO_WARN", !bwRedShadow(el("board")) && dbgClear && dbgClear.fieldRisk &&
+      chk("FIELD_CLEAR_NO_WARN", !bwRedShadow(fieldBoxFor("player")) && dbgClear && dbgClear.fieldRisk &&
         dbgClear.fieldRisk.topout === false && dbgClear.fieldRisk.lines === 1 && dbgClear.fieldRisk.G === 0,
         "lines=" + (dbgClear && dbgClear.fieldRisk ? dbgClear.fieldRisk.lines : "?") +
         " G=" + (dbgClear && dbgClear.fieldRisk ? dbgClear.fieldRisk.G : "?"));
@@ -5622,7 +5424,7 @@ window.addEventListener("resize", layout);
       playerAtk = [2];
       bwPaint();
       const dbgNoClear = window.__blockWarn("player");
-      chk("FIELD_NO_CLEAR_LIFT_WARN", bwRedShadow(el("board")) && dbgNoClear && dbgNoClear.fieldRisk &&
+      chk("FIELD_NO_CLEAR_LIFT_WARN", bwRedShadow(fieldBoxFor("player")) && dbgNoClear && dbgNoClear.fieldRisk &&
         dbgNoClear.fieldRisk.topout === true && dbgNoClear.fieldRisk.lines === 0 && dbgNoClear.fieldRisk.G === 2,
         "lines=" + (dbgNoClear && dbgNoClear.fieldRisk ? dbgNoClear.fieldRisk.lines : "?") +
         " G=" + (dbgNoClear && dbgNoClear.fieldRisk ? dbgNoClear.fieldRisk.G : "?"));
@@ -5645,7 +5447,7 @@ window.addEventListener("resize", layout);
       const allJRects = bwSpawnRects("J");
       const allX = bwSum(bwCountRedPerCell(el("board"), allJRects));
       const allHold = bwRedShadow(holdCardL);
-      const allField = bwRedShadow(el("board"));
+      const allField = bwRedShadow(fieldBoxFor("player"));
       const dbgAll = window.__blockWarn("player");
       const allXCells = dbgAll && dbgAll.x ? dbgAll.x.xCells : 0;
       chk("ALL_THREE_SCENE", allXCells > 0 && allHold && allField,
@@ -5661,13 +5463,13 @@ window.addEventListener("resize", layout);
         box.checked = false; box.dispatchEvent(new Event("change"));
         const offX = bwCanvasRed("player");
         const offHold = bwRedShadow(holdCardL);
-        const offField = bwRedShadow(el("board"));
+        const offField = bwRedShadow(fieldBoxFor("player"));
         try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOffOk = !!raw && raw.blockWarn === false; }catch(e){}
         cbOff = offX === 0 && !offHold && !offField;
         box.checked = true; box.dispatchEvent(new Event("change"));
         const onX = bwCanvasRed("player");
         const onHold = bwRedShadow(holdCardL);
-        const onField = bwRedShadow(el("board"));
+        const onField = bwRedShadow(fieldBoxFor("player"));
         try{ const raw = JSON.parse(localStorage.getItem(STORE_TUNE) || "null"); savedOnOk = !!raw && raw.blockWarn === true; }catch(e){}
         try{ persistOk = loadJSON(STORE_TUNE, DEFAULT_TUNE).blockWarn === true; }catch(e){}
         cbOn = onX > 0 && onHold && onField;
@@ -5681,7 +5483,7 @@ window.addEventListener("resize", layout);
       tune.blockWarn = false;
       bwPaint();
       const directOffX = bwCanvasRed("player");
-      chk("SWITCH_DIRECT_OFF", directOffX === 0 && !bwRedShadow(el("board")) && !bwRedShadow(holdCardL), "px=" + directOffX);
+      chk("SWITCH_DIRECT_OFF", directOffX === 0 && !bwRedShadow(fieldBoxFor("player")) && !bwRedShadow(holdCardL), "px=" + directOffX);
       tune.blockWarn = true;
       bwPaint();
       chk("SWITCH_DIRECT_ON", bwCanvasRed("player") > 0, "");
@@ -5737,12 +5539,12 @@ window.addEventListener("resize", layout);
       botAtk = [2];
       bwPaint();
       const dbgBotField = window.__blockWarn("bot");
-      chk("BOT_FIELD_WARN", bwRedShadow(el("botBoard")) && dbgBotField && dbgBotField.fieldRisk && dbgBotField.fieldRisk.topout === true,
+      chk("BOT_FIELD_WARN", bwRedShadow(fieldBoxFor("bot")) && dbgBotField && dbgBotField.fieldRisk && dbgBotField.fieldRisk.topout === true,
         "lines=" + (dbgBotField && dbgBotField.fieldRisk ? dbgBotField.fieldRisk.lines : "?") +
         " G=" + (dbgBotField && dbgBotField.fieldRisk ? dbgBotField.fieldRisk.G : "?"));
       bwBlank(BotField.board); BotField.cur = null; botAtk = [];
       bwPaint();
-      chk("BOT_FIELD_SAFE", !bwRedShadow(el("botBoard")), "");
+      chk("BOT_FIELD_SAFE", !bwRedShadow(fieldBoxFor("bot")), "");
 
       /* ---------- 收尾：报告 ---------- */
       const pass = fails.length === 0;
@@ -5755,7 +5557,7 @@ window.addEventListener("resize", layout);
         " PREDICT_CLEAR=" + (dbgClearLift && dbgClearLift.predict ? (dbgClearLift.predict.cleared + "/lift" + dbgClearLift.predict.liftedG) : "?") +
         " SPAWN_WINDOW_Y=" + (dbgWin && dbgWin.spawnSpot ? dbgWin.spawnSpot.y : "?") +
         " TOPOUT_X=" + (xTop ? (xTop.xCells + "/" + xTop.xUnique + "/drop" + xTop.xDropped) : "?") +
-        " TOP_OVERLAY_H=" + topOverlayH +
+        " SURF_UP=" + bwUpDev("player") +
         " HOLD_ON=" + (holdOnFlag ? 1 : 0) + " FIELD_ON=" + (fieldOnFlag ? 1 : 0) +
         " ALL_X=" + allX + " ALL_HOLD=" + (allHold ? 1 : 0) + " ALL_FIELD=" + (allField ? 1 : 0) +
         " BOT_X_ON=" + botXOn + " BOT_X_SAFE=" + botXOff +

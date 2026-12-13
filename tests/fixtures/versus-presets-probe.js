@@ -110,7 +110,11 @@
     if (card) { card.click(); await wait(80); }
     out.menu.afterAlt = { preset: GameMenu.versus.preset(), tune: tune.versusPreset };
     const startBtn = document.querySelector('[data-act="versus-start"]');
-    if (startBtn) { startBtn.click(); await wait(700); }
+    if (startBtn) {
+      startBtn.click();
+      const t0 = Date.now();
+      while (!running && Date.now() - t0 < 7000) await wait(80);   // 引擎 3-2-1 倒计时
+    }
     out.menu.started = {
       menuOpen: GameMenu.isOpen(), running: !!running, mode: tune.mode, preset: tune.versusPreset,
       ppsWrap: !!(document.getElementById("ovVersusPpsWrap") && document.getElementById("ovVersusPpsWrap").style.display !== "none")

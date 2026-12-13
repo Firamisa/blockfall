@@ -59,7 +59,7 @@
       note: "一个人刷分，成绩计入本地记录",
       items: [
         { id: "marathon", name: "马拉松", desc: "标准重力曲线 · 消行升级 · 计入本地记录", tag: "刷分" },
-        { id: "practice", name: "练习", desc: "重力 0G · 锁定无限 · Ctrl+Z 撤销 / Ctrl+Y 重做", tag: "0G" }
+        { id: "master", name: "大师模式", desc: "全程 20G · 从 M10 开始 · 单独排行榜", tag: "20G" }
       ]
     },
     {
@@ -71,8 +71,9 @@
     },
     {
       title: "训练场",
-      note: "专练反噬、核弹与垃圾行，不计入记录",
+      note: "练习 0G 与反噬 / 核弹 / 垃圾训练，开局不显示倒计时，不计入记录",
       items: [
+        { id: "practice", name: "练习", desc: "重力 0G · 锁定无限 · Ctrl+Z 撤销 / Ctrl+Y 重做", tag: "0G" },
         { id: "backfire", name: "反噬练习", desc: "自己消行打出的攻击原样打回自己，练接反噬", tag: "训练" },
         { id: "nuke", name: "核弹练习", desc: "攻击不进攻击条，下一块出场前直接压回自己", tag: "训练" },
         { id: "garbage", name: "垃圾训练", desc: "固定波次垃圾 · 无高度上限 · 顶死即结束", tag: "训练" }
@@ -90,15 +91,12 @@
   ];
 
   /* ---------- 目录：多人模式 ----------
-     目前只有混战（真人 1 人 + BOT 补位）；在线混战是接入统一服务器后的形态，先占位。 */
+     只有「混战」一个入口。玩家页的混战开局设置里可以直接加入在线房间；
+     房间里的空位由 BOT 补（人数 / 对手速度就是原来的混战设置）。 */
   var MULTI_ITEMS = [
     {
       id: "melee", go: "melee", name: "混战", tag: "3~8 人",
-      desc: "你 + 3~7 个 BOT 同场，消行攻击随机送给存活对手，被顶出即淘汰"
-    },
-    {
-      id: "online", off: true, name: "在线混战", tag: "联机开发中",
-      desc: "接入统一服务器，真人 2~8 人同场；现在还不能玩"
+      desc: "你 + 3~7 个 BOT 同场；玩家页也可以在开局设置里加入在线房间，和真人同场（空位 BOT 补）"
     }
   ];
 
@@ -116,6 +114,12 @@
   /* 对局是否真的在进行（running / over 是 engine 的顶层 let，跨脚本可读但不在 window 上） */
   function gameLive() {
     try { return !!(running && !over); } catch (e) { return false; }
+  }
+  /* 在线混战测试是否可用：只有玩家页加载了 online.js 才点亮（其它页保持「开发中」） */
+  function onlineReady() {
+    if (!IS_PLAYER) return false;
+    try { return !!(window.Online && (typeof window.Online.available !== "function" || window.Online.available())); }
+    catch (e) { return false; }
   }
 
   /* ---------- 2. 样式（注入一次，四個页面共用） ---------- */
@@ -184,8 +188,10 @@
       ".gm-choice-tags{position:absolute;right:16px;top:14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}",
       ".gm-choice-tags .gm-choice-n{position:static;right:auto;top:auto}",
       ".gm-choice-n.gm-soon{color:#ffe27a;border-style:dashed;border-color:rgba(255,214,64,.6);background:rgba(255,206,64,.10)}",
+      ".gm-choice-n.gm-live{color:#7ef0c0;border-style:solid;border-color:rgba(126,240,192,.5);background:rgba(126,240,192,.10)}",
       ".gm-soon-tag{font-style:normal;font-size:11px;letter-spacing:1px;color:#ffe27a;border:1px dashed rgba(255,214,64,.6);",
       "border-radius:999px;padding:2px 9px;margin-left:10px;vertical-align:middle;background:rgba(255,206,64,.10)}",
+      ".gm-soon-tag.gm-live-tag{color:#7ef0c0;border-style:solid;border-color:rgba(126,240,192,.5);background:rgba(126,240,192,.10)}",
       ".gm-choice-d b{color:#ffe27a;font-weight:600;white-space:nowrap}",
       ".gm-group{margin:0 0 13px}",
       ".gm-group:last-child{margin-bottom:0}",
@@ -219,6 +225,22 @@
       ".gm-chip.on{border-color:var(--gm-accent);color:#04121b;background:linear-gradient(180deg,#2ee6f6,#1b9ecb);font-weight:700}",
       ".gm-range{width:100%;accent-color:var(--gm-accent);cursor:pointer}",
       ".gm-note{margin:0;font-size:12px;line-height:1.8;color:var(--gm-dim);opacity:.9}",
+      "/* 混战开局设置里的在线房间：复用 .gm-field 的盒子，只加输入框/名单 */",
+      ".gm-online-form{display:flex;gap:8px;flex-wrap:wrap}",
+      ".gm-input{flex:1 1 180px;min-height:38px;padding:0 11px;border-radius:9px;border:1px solid var(--gm-line);",
+      "background:rgba(8,11,24,.75);color:var(--gm-ink);font:inherit;font-size:13px;min-width:0}",
+      ".gm-input:focus{outline:none;border-color:var(--gm-accent)}",
+      ".gm-online-list{display:flex;flex-direction:column;gap:5px;max-height:190px;overflow:auto}",
+      ".gm-online-p{display:flex;align-items:center;gap:9px;padding:6px 9px;border-radius:8px;border:1px solid var(--gm-line);",
+      "background:rgba(8,11,24,.42);font-size:12px}",
+      ".gm-online-p b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;letter-spacing:.5px}",
+      ".gm-online-p span{font-size:10px;color:var(--gm-dim);border:1px solid var(--gm-line);border-radius:999px;padding:1px 7px}",
+      ".gm-online-p i{font-style:normal;font-size:11px;color:var(--gm-dim);min-width:66px;text-align:right}",
+      ".gm-online-p.ready i{color:#7ef0c0}",
+      ".gm-online-p.me{border-color:rgba(46,230,246,.45)}",
+      ".gm-online-p.bot{opacity:.78}",
+      "/* 在线混战里暂停/重开会和服务器脱节：跟引擎顶栏共用，直接收掉 */",
+      "body.melee-online #btnStart,body.melee-online #btnPause{display:none !important}",
       ".gm-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}",
       ".gm-btn{min-height:42px;padding:10px 20px;border-radius:11px;border:1px solid var(--gm-line);",
       "background:linear-gradient(180deg,#1b2245,#141936);color:var(--gm-ink);font:inherit;font-size:13px;",
@@ -362,6 +384,20 @@
     if (act === "mode") { pickModeItem(el); return; }
     if (act === "count") { setMeleeCount(parseInt(el.getAttribute("data-val"), 10)); return; }
     if (act === "melee-start") { startMelee(); return; }
+    if (act === "online-join") { joinOnline(); return; }
+    if (act === "online-new-window") {
+      try { window.open(location.href.split("#")[0], "_blank"); } catch (e) {}
+      return;
+    }
+    if (act === "online-ready") { try { if (window.Online && Online.toggleReady) Online.toggleReady(); } catch (e) {} return; }
+    if (act === "online-leave") { try { if (window.Online && Online.leave) Online.leave(true); } catch (e) {} render(); return; }
+    if (act === "online-bot") {
+      var onNow = onlineStateSafe();
+      var base = (onNow && onNow.live && onNow.targetPlayers) ? (onNow.targetPlayers | 0) : meleeCount;
+      if (base >= 8) { toast("最多 8 人"); return; }
+      setMeleeCount(base + 1);
+      return;
+    }
     if (act === "vpreset") { setVsPreset(el.getAttribute("data-val")); return; }
     if (act === "versus-start") { startVersus(); return; }
     if (act === "soon") { toast(el.getAttribute("data-msg") || "这个玩法还在开发中"); return; }
@@ -384,7 +420,10 @@
   }
   function onChange(e) {
     if (!e.target) return;
-    if (e.target.id === "gmPps") pushMeleeToPage();
+    if (e.target.id === "gmPps") {
+      pushMeleeToPage();
+      try { if (window.Online && Online.isOn) Online.setTarget(meleeCount, meleePps); } catch (err) {}
+    }
     else if (e.target.id === "gmVPps") pushVersusToPage();
   }
   function clampPps(v) {
@@ -393,9 +432,13 @@
   }
 
   /* ---------- 6. 打开 / 关闭 / 层级 ---------- */
+  function leaveRoomOnNavigate() {
+    try { if (window.Online && Online.isOn && Online.isOn()) Online.leave(true); } catch (e) {}
+  }
   function openMenu(screen) {
     build();
     screen = SCREENS[screen] ? screen : "root";
+    if (screen !== "melee") leaveRoomOnNavigate();
     stack = (screen === "root") ? ["root"] : (screen === "melee" ? ["root", "multi", "melee"] :
       (screen === "versus" ? ["root", "solo", "versus"] : ["root", screen]));
     confirmEl.classList.add("hide");
@@ -410,6 +453,7 @@
   }
   function closeMenu() {
     if (!layer || !openState) return;
+    stopOnlineTicker();
     openState = false;
     layer.classList.add("hide");
     layer.classList.remove("gm-asking");
@@ -420,6 +464,7 @@
   }
   function goTo(screen) {
     if (!SCREENS[screen]) return;
+    if (topScreen() === "melee" && screen !== "melee") leaveRoomOnNavigate();
     if (screen === "root") stack = ["root"];
     else if (screen === "melee") stack = ["root", "multi", "melee"];
     else if (screen === "versus") stack = ["root", "solo", "versus"];
@@ -428,7 +473,10 @@
     render();
   }
   function back() {
-    if (stack.length > 1) { stack.pop(); render(); }
+    if (stack.length > 1) {
+      if (topScreen() === "melee") leaveRoomOnNavigate();
+      stack.pop(); render();
+    }
   }
   /* 非玩家页：菜单只是盖在上面，对局还在后台 → 允许「关闭菜单」 */
   function canClose() { return !IS_PLAYER; }
@@ -447,6 +495,7 @@
   }
   function render() {
     if (!openState) return;
+    stopOnlineTicker();
     var sc = topScreen();
     crumbEl.innerHTML = crumbHTML();
     backEl.hidden = stack.length <= 1;
@@ -458,12 +507,19 @@
     bodyEl.scrollTop = 0;
     if (sc === "solo") bodyEl.innerHTML = renderSolo();
     else if (sc === "multi") bodyEl.innerHTML = renderMulti();
-    else if (sc === "melee") bodyEl.innerHTML = renderMelee();
+    else if (sc === "melee") { bodyEl.innerHTML = renderMelee(); startOnlineTicker(); }
     else if (sc === "versus") bodyEl.innerHTML = renderVersus();
     else bodyEl.innerHTML = renderRoot();
   }
 
   function renderRoot() {
+    var online = onlineReady();
+    var multiTags = online
+      ? '<span class="gm-choice-n">真人 2 人以上</span><span class="gm-choice-n gm-live">可加在线房间</span>'
+      : '<span class="gm-choice-n">真人 2 人以上</span><span class="gm-choice-n gm-soon">联机开发中</span>';
+    var multiDesc = online
+      ? '混战：你 + BOT 补位；在玩家页的混战开局设置里可以<b>加入在线房间</b>，真人同场，空位仍由 BOT 补。'
+      : '混战：多块场地同场竞技，被顶出即淘汰。现在是你 + BOT 补位，<b>联机开发中</b>（接入统一服务器后真人同场）';
     return [
       '<div class="gm-screen">',
       '  <div class="gm-hero">',
@@ -478,9 +534,9 @@
       '      <span class="gm-choice-d">马拉松 · 练习 · 人机对战 · 反噬 / 核弹 / 垃圾训练，还有实验室与挖掘</span>',
       '    </button>',
       '    <button class="gm-choice multi" data-act="go" data-screen="multi">',
-      '      <span class="gm-choice-tags"><span class="gm-choice-n">真人 2 人以上</span><span class="gm-choice-n gm-soon">联机开发中</span></span>',
+      '      <span class="gm-choice-tags">' + multiTags + '</span>',
       '      <span class="gm-choice-k">多人模式</span>',
-      '      <span class="gm-choice-d">混战：多块场地同场竞技，被顶出即淘汰。现在是你 + 3~7 个 BOT 补位，<b>联机开发中</b>（接入统一服务器后真人同场）</span>',
+      '      <span class="gm-choice-d">' + multiDesc + '</span>',
       '    </button>',
       '  </div>',
       '</div>'
@@ -493,12 +549,14 @@
     var target = it.page || "player";
     var isCur = target === CUR;
     var jump = target !== CUR;
+    /* online 条目已并入「混战」开局设置；这里保留 soon 判断给以后可能加的条目。 */
+    var soon = !!it.off;
     var cls = "gm-item";
-    if (it.off) cls += " is-off";
-    if (isCur && !it.off) cls += " is-cur";
+    if (soon) cls += " is-off";
+    if (isCur && !soon) cls += " is-cur";
     if (jump) cls += " is-jump";
     var attrs = ' class="' + cls + '"';
-    if (it.off) {
+    if (soon) {
       attrs += ' data-act="soon" data-msg="' + txt(it.name + "还在开发中：" + it.desc) + '"';
     } else if (opts.act === "go") {
       attrs += ' data-act="go" data-screen="' + txt(it.go) + '"';
@@ -538,12 +596,18 @@
   }
 
   function renderMulti() {
+    var online = onlineReady();
     var html = [
       '<div class="gm-screen">',
       '  <div class="gm-lead">',
-      '    <h2>多人模式 <span class="gm-soon-tag">联机开发中</span></h2>',
+      '    <h2>多人模式 ' + (online
+        ? '<span class="gm-soon-tag gm-live-tag">可加在线房间</span>'
+        : '<span class="gm-soon-tag">联机开发中</span>') + '</h2>',
       '    <p>多人混战：多块场地同时落块，消行攻击随机送给存活对手，被顶出即淘汰。',
-      '      现在除了你以外的玩家暂时由 BOT 补位；<b>真人联机还在开发中</b>，接入统一服务器之后就能真人同场。</p>',
+      online
+        ? '      进「混战」的开局设置即可加入在线房间（先双击根目录 <b>联机测试.cmd</b>）；'
+          + '人数里空出的位置由 BOT 补，BOT 用原来的对手速度。'
+        : '      现在除了你以外的玩家暂时由 BOT 补位；<b>真人联机还在开发中</b>，接入统一服务器之后就能真人同场。</p>',
       '  </div>',
       '  <div class="gm-grid">'
     ];
@@ -552,32 +616,151 @@
     return html.join("\n");
   }
 
+  function onlineStateSafe() {
+    try { return (IS_PLAYER && window.Online && isFunction(window.Online.state)) ? window.Online.state() : null; }
+    catch (e) { return null; }
+  }
+  function onlinePhaseText(on) {
+    if (!on) return "未加入";
+    if (on.lost) return on.serverGone ? "服务器已重启" : "连接中断，正在重试…";
+    if (on.phase === "waiting") {
+      var ready = (on.players || []).filter(function (p) { return !p.bot && p.ready; }).length;
+      return "等待准备 · " + ready + "/" + (on.humans || 0) + " 真人已准备";
+    }
+    if (on.phase === "countdown") return "全员准备 · " + Math.max(1, Math.ceil((on.phaseLeft || 0) / 1000)) + " 秒后开始";
+    if (on.phase === "playing") return on.you && on.you.inRound ? "对局中" : "本局进行中 · 等下一局";
+    if (on.phase === "ended") return "本局结束";
+    return "未加入";
+  }
+  function onlineReadyCount(on) {
+    return (on.players || []).filter(function (p) { return !p.bot && p.ready; }).length;
+  }
+  function renderOnlineBox(on) {
+    if (!onlineReady()) return "";
+    var joined = !!(on && on.live);
+    if (!joined) {
+      var cfg = { server: "", name: "" };
+      try { cfg = (window.Online && Online.config) ? Online.config() : cfg; } catch (e) {}
+      /* 重渲染（改人数 / 改 PPS 都会 render）时不要丢掉用户刚输入、还没加入的服务器/名字 */
+      var svEl = byId("gmOnlineServer"), nmEl = byId("gmOnlineName");
+      var serverVal = svEl ? svEl.value : cfg.server;
+      var nameVal = nmEl ? nmEl.value : cfg.name;
+      return [
+        '<div class="gm-field gm-online">',
+        '  <label>在线房间<b id="gmOnlinePhase">未加入</b></label>',
+        '  <div class="gm-online-form">',
+        '    <input class="gm-input" id="gmOnlineServer" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8787" value="' + txt(serverVal) + '">',
+        '    <input class="gm-input" id="gmOnlineName" maxlength="12" spellcheck="false" autocomplete="off" placeholder="你的名字" value="' + txt(nameVal) + '">',
+        '    <button class="gm-btn" data-act="online-join">加入房间</button>',
+        '    <button class="gm-btn" data-act="online-new-window">再开一个窗口</button>',
+        '  </div>',
+        '  <p class="gm-note">先双击根目录 <b>联机测试.cmd</b> 起服务器。加入后真人同场；',
+        '    人数里空出的位置由 BOT 补（BOT 用下面的「对手速度」打）。',
+        '    不加入也能直接开始离线混战。</p>',
+        '</div>'
+      ].join("\n");
+    }
+    var rows = [];
+    var list = on.players || [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      var tag = p.id === (on.me && on.me.id) ? "你" : (p.bot ? "BOT" : "真人");
+      var st = p.place ? ("第 " + p.place + " 名") : (p.ready ? "✓ 已准备" : "等待准备");
+      if (!p.inRound) st = "等下一局";
+      rows.push('<div class="gm-online-p' + (p.ready ? " ready" : "") + (p.bot ? " bot" : "") + (p.id === (on.me && on.me.id) ? " me" : "") + '">' +
+        '<b>' + txt(p.name) + '</b><span>' + tag + '</span><i>' + txt(st) + '</i></div>');
+    }
+    var fill = on.botFill || 0;
+    if (on.phase === "waiting" && fill > 0) {
+      for (var b = 0; b < fill; b++) {
+        rows.push('<div class="gm-online-p bot"><b>BOT-' + (b + 1) + '</b><span>BOT</span><i>开局补位</i></div>');
+      }
+    }
+    var readyTxt = (on.you && on.you.ready) ? "取消准备" : "我准备好了";
+    var readyDisabled = on.phase !== "waiting" || !on.you || !on.you.inRound;
+    return [
+      '<div class="gm-field gm-online">',
+      '  <label>在线房间<b id="gmOnlinePhase">' + txt(onlinePhaseText(on)) + '</b></label>',
+      '  <div class="gm-online-list">' + rows.join("") + '</div>',
+      '  <p class="gm-note">真人 <b>' + (on.humans | 0) + '</b> · BOT <b>' + (on.botFill | 0) + '</b> · 总人数 <b>' + (on.targetPlayers | 0) + '</b>。',
+      '    人数空位由 BOT 补；全员准备后 3 秒倒计时开局。</p>',
+      '  <div class="gm-actions">',
+      '    <button class="gm-btn primary" id="gmOnlineReady" data-act="online-ready"' + (readyDisabled ? " disabled" : "") + '>' + readyTxt + '</button>',
+      '    <button class="gm-btn" data-act="online-bot"' + (on.targetPlayers >= 8 ? " disabled" : "") + '>＋ 添加 BOT</button>',
+      '    <button class="gm-btn" data-act="online-leave">离开房间</button>',
+      '  </div>',
+      '</div>'
+    ].join("\n");
+  }
+  var onlineTicker = 0;
+  function stopOnlineTicker() {
+    if (onlineTicker) { clearInterval(onlineTicker); onlineTicker = 0; }
+  }
+  function updateOnlineTicker() {
+    var on = onlineStateSafe();
+    var el = byId("gmOnlinePhase");
+    if (el && on) el.textContent = onlinePhaseText(on);
+    var btn = byId("gmOnlineReady");
+    if (btn && on) {
+      btn.textContent = (on.you && on.you.ready) ? "取消准备" : "我准备好了";
+      btn.disabled = on.phase !== "waiting" || !on.you || !on.you.inRound;
+    }
+  }
+  function startOnlineTicker() {
+    stopOnlineTicker();
+    if (!onlineReady()) return;
+    onlineTicker = setInterval(updateOnlineTicker, 250);
+  }
+  function onOnlineChange(kind) {
+    if (!openState || topScreen() !== "melee") return;
+    if (kind === "tick") { updateOnlineTicker(); return; }
+    render();
+  }
+
   function renderMelee() {
     syncMeleeFromPage();
+    var on = onlineStateSafe();
+    var joined = !!(on && on.live);
+    /* 房间里以服务器 targetPlayers 为准（别人也可能改人数）；离线用本地设置 */
+    var shownCount = (joined && on.targetPlayers) ? (on.targetPlayers | 0) : meleeCount;
     var nums = ["3", "4", "5", "6", "7", "8"];
     var chips = [];
     for (var i = 0; i < nums.length; i++) {
       var n = parseInt(nums[i], 10);
-      chips.push('<button class="gm-chip' + (n === meleeCount ? " on" : "") + '" data-act="count" data-val="' + n + '">' + n + " 人</button>");
+      chips.push('<button class="gm-chip' + (n === shownCount ? " on" : "") + '" data-act="count" data-val="' + n + '">' + n + " 人</button>");
+    }
+    var actions;
+    if (joined) {
+      actions = [
+        '    <button class="gm-btn" data-act="online-leave">离开房间</button>',
+        '    <button class="gm-btn" data-act="back">返回</button>'
+      ];
+    } else {
+      actions = [
+        '    <button class="gm-btn primary" data-act="melee-start">开始混战（' + meleeCount + ' 人）</button>',
+        '    <button class="gm-btn" data-act="back">返回</button>'
+      ];
     }
     return [
       '<div class="gm-screen">',
       '  <div class="gm-lead">',
       '    <h2>混战 · 开局设置</h2>',
-      '    <p>你自己的场地和其它模式一样大；其余 ' + (meleeCount - 1) + ' 块场地排在右边。',
-      '      对手会随机用不同 BOT（DeepSeek-Quad / Hydrogen-TSpin / DeepSeek-Zero）。</p>',
+      '    <p>你自己的场地和其它模式一样大；其余 ' + (shownCount - 1) + ' 块场地排在右边。',
+      '      对手会随机用不同 BOT（DeepSeek-Quad / Hydrogen-TSpin / DeepSeek-Zero）。',
+      onlineReady() ? '      <b>加入在线房间</b>后真人同场，空位仍由 BOT 补。' : '',
+      '    </p>',
       '  </div>',
       '  <div class="gm-field">',
-      '    <label>人数（含你自己）<b>' + meleeCount + ' 人</b></label>',
+      '    <label>总人数（真人 + BOT 补位）<b>' + shownCount + ' 人</b></label>',
       '    <div class="gm-chips">' + chips.join("") + "</div>",
-      '    <label>对手速度<b id="gmPpsVal">' + meleePps.toFixed(1) + " 块/秒</b></label>",
+      '    <label>对手速度（BOT）<b id="gmPpsVal">' + meleePps.toFixed(1) + " 块/秒</b></label>",
       '    <input class="gm-range" id="gmPps" type="range" min="0.2" max="8" step="0.1" value="' + meleePps.toFixed(1) + '">',
-      '    <p class="gm-note">速度只限制对手「下一块开始输入」的时间，出块与消行动画不受影响；',
+      '    <p class="gm-note">速度只限制 BOT「下一块开始输入」的时间，出块与消行动画不受影响；',
       '      你自己的手感完全按设置里的 DAS / ARR / SDF。攻击有 500ms 生效延迟，期间消行仍可抵消。</p>',
       '  </div>',
+      renderOnlineBox(on),
       '  <div class="gm-actions">',
-      '    <button class="gm-btn primary" data-act="melee-start">开始混战（' + meleeCount + ' 人）</button>',
-      '    <button class="gm-btn" data-act="back">返回</button>',
+      actions.join("\n"),
       '  </div>',
       '</div>'
     ].join("\n");
@@ -612,10 +795,11 @@
 
   function startPlayerMode(mode) {
     closeMenu();
+    try { if (window.Online && isFunction(window.Online.isOn) && window.Online.isOn()) window.Online.quit(true); } catch (e) {}
     try { if (window.Melee && window.Melee.isOn()) window.Melee.leave(); } catch (e) {}
     try { if (isFunction(bfEvalHide)) bfEvalHide(); } catch (e) {}
     var t = 0;
-    if (mode === "marathon" || mode === "practice" || mode === "versus" || mode === "backfire" || mode === "nuke") {
+    if (mode === "marathon" || mode === "practice" || mode === "versus" || mode === "backfire" || mode === "nuke" || mode === "master") {
       try { pickMode(mode); t = 1; } catch (e) {}
     } else if (mode === "garbage") {
       /* 垃圾训练 = 反噬练习 + 固定波次垃圾（引擎看 window.__garbageTrain） */
@@ -624,7 +808,7 @@
       t = 1;
     }
     if (!t) return;
-    try { start(); } catch (e) {}
+    try { if (typeof window.startWithCountdown === "function") window.startWithCountdown(); else start(); } catch (e) {}
   }
 
   function syncMeleeFromPage() {
@@ -645,6 +829,7 @@
     storeSet(MELEE_COUNT_KEY, meleeCount);
     var sel = byId("ovMeleeCount");
     if (sel) sel.value = String(meleeCount);
+    try { if (window.Online && Online.isOn) Online.setTarget(meleeCount, meleePps); } catch (e) {}
     render();
   }
   /* 把菜单里的选择写回开始遮罩里那两个控件（melee.js 读的是它们，也是存档来源） */
@@ -658,14 +843,37 @@
     }
     storeSet(MELEE_COUNT_KEY, meleeCount);
   }
+  function joinOnline() {
+    var s = (byId("gmOnlineServer") || {}).value || "";
+    var n = (byId("gmOnlineName") || {}).value || "";
+    if (!window.Online || !isFunction(window.Online.join)) { toast("在线房间只在玩家页可用"); return; }
+    var r = window.Online.join(s, n, meleeCount, meleePps);
+    if (r && r.then) r.then(function (res) {
+      if (res && !res.ok) toast("加入失败：" + (res.error || "未知错误"));
+      else { render(); startOnlineTicker(); }
+    });
+  }
+
   function startMelee() {
     pushMeleeToPage();
     closeMenu();
+    try { if (window.Online && isFunction(window.Online.isOn) && window.Online.isOn()) window.Online.quit(true); } catch (e) {}
     try { if (window.Melee && window.Melee.isOn()) window.Melee.leave(); } catch (e) {}
     if (!IS_PLAYER) { location.href = PAGES.player.file + "#menu=melee"; return; }
-    try { window.Melee.enter(meleeCount); } catch (e) {
-      try { pickMode("versus"); start(); } catch (e2) {}
+    var go = function(){
+      try { window.Melee.enter(meleeCount); } catch (e) {
+        try { pickMode("versus"); start(); } catch (e2) {}
+      }
+    };
+    /* 离线混战：倒计时交给 Melee.start（复用引擎 start(true)+runCountdown，
+       先 reset 空场、建好对手面板，倒计时结束才统一出第一块）。 */
+    if (window.Melee && isFunction(window.Melee.start)) {
+      try { window.Melee.start(meleeCount); }
+      catch (e) { try { pickMode("versus"); start(); } catch (e2) {} }
+      return;
     }
+    if (typeof window.runCountdown === "function") window.runCountdown(go, "混战");
+    else go();
   }
 
   /* ---------- 人机对战 · 开局设置（规则预设） ---------- */
@@ -765,6 +973,7 @@
   }
   /* 玩家页放弃本局：停掉引擎循环 / 混战 / 音效，清掉场上的临时面板 */
   function abandonPlayerRun() {
+    try { if (window.Online && isFunction(window.Online.isOn) && window.Online.isOn()) window.Online.quit(true); } catch (e) {}
     try { if (window.Melee && window.Melee.isOn()) window.Melee.leave(); } catch (e) {}
     try { if (isFunction(bfEvalHide)) bfEvalHide(); } catch (e) {}
     try { if (isFunction(clearInputState)) clearInputState(); } catch (e) {}
@@ -892,8 +1101,9 @@
     var m = /(?:^#|&)play=([a-z]+)/.exec(String(location.hash || ""));
     return m ? m[1] : "";
   }
-  var PLAY_IDS = { marathon: 1, practice: 1, versus: 1, backfire: 1, nuke: 1, garbage: 1 };
+  var PLAY_IDS = { marathon: 1, practice: 1, versus: 1, backfire: 1, nuke: 1, garbage: 1, master: 1 };
   function boot() {
+    try { if (window.Online && isFunction(Online.onChange)) Online.onChange(onOnlineChange); } catch (e) {}
     ensureHomeButton();
     ensureOverlayButton();
     /* 混战人数存档写回开始遮罩里的那个 select（melee.js 读的是它） */

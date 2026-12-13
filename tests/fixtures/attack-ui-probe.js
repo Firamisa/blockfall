@@ -31,8 +31,9 @@
     else if (!b && inB) { inB = false; bands.push([st, y - 1]); }
   }
   if (inB) bands.push([st, cv.height - 1]);
-  var rows = (typeof fieldRowsNow === "function") ? fieldRowsNow() : 20.5;
-  var rowDev = board.height / rows;
+  /* 每行设备像素 = 场地画布的格宽（board.width / 10）。注意不能用 board.height / 行数：
+     场地画布现在向上多画了一段透明的缓冲行，位图高 ≠ 场地 20.5 行。 */
+  var rowDev = board.width / 10;
   var H = cv.height, gap = Math.max(1, Math.round(dpr));
   o.align = {
     bands: bands, H: H, rowDev: +rowDev.toFixed(3), gap: gap,
