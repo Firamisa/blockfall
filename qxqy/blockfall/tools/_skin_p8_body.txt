@@ -1,0 +1,109 @@
+function V.olEmit(set, list, stride, ox, oy, cell, hex, t, stE, stT, inside)
+  local n = #list
+  if n == 0 then return end
+  -- ★ 全部用**设计坐标**（1920×1080 的 1:1 屏幕像素）算，再用 V.placeRaw 直接交出去，
+  --   不吸附画布像素（画布 1600×900 时吸附会让 2px 线在屏幕上变成 2~3px 抖动）。
+  local td = t or K.OL_LINE
+  local EL, ET, ER, EB = {}, {}, {}, {}
+  for i = 1, n do
+    local rr, cc = list[i][1], list[i][2]
+    local k = rr * stride + cc
+    EL[k] = ox + cc * cell
+    ET[k] = oy + rr * cell
+    ER[k] = ox + (cc + 1) * cell
+    EB[k] = oy + (rr + 1) * cell
+  end
+  local function put(x, y, w, h, hex2, alpha)
+    local st = (hex2 ~= nil) and stT or stE
+    local pool = (hex2 ~= nil) and stT.pool or stE.pool
+    st.n = st.n + 1
+    if st.n > st.cap then
+      if st.grow then
+        local c = V.RECT(0, 0, 4, 2, "000000", 255, false)
+        if c ~= nil then
+          pool[#pool + 1] = c
+          st.cap = #pool
+        end
+      end
+      if st.n > st.cap then return end
+    end
+    local ctl = pool[st.n]
+    if ctl == nil then return end
+    V.placeRaw(ctl, x, y, math.max(1, w), math.max(1, h))
+    pcall(function()
+      ctl.imageColor = V.col(hex2 or st.hex, alpha or st.alpha or 255)
+      ctl:SetVisible(true)
+    end)
+  end
+  stE.hex = V.shadeHex(hex, 0.52)
+  local topR, botR, leftC, rightC = {}, {}, {}, {}
+  for i = 1, n do
+    local rr, cc = list[i][1], list[i][2]
+    if not set[(rr - 1) * stride + cc] then
+      topR[rr] = topR[rr] or {}; local a = topR[rr]; a[#a + 1] = cc
+    end
+    if not set[(rr + 1) * stride + cc] then
+      botR[rr] = botR[rr] or {}; local a = botR[rr]; a[#a + 1] = cc
+    end
+    if not set[rr * stride + (cc - 1)] then
+      leftC[cc] = leftC[cc] or {}; local a = leftC[cc]; a[#a + 1] = rr
+    end
+    if not set[rr * stride + (cc + 1)] then
+      rightC[cc] = rightC[cc] or {}; local a = rightC[cc]; a[#a + 1] = rr
+    end
+  end
+  local function mergeList(a)
+    table.sort(a)
+    local out = {}
+    local i = 1
+    while i <= #a do
+      local st0, v = a[i], a[i]
+      while i + 1 <= #a and a[i + 1] == v + 1 do i = i + 1; v = a[i] end
+      out[#out + 1] = { st0, v }
+      i = i + 1
+    end
+    return out
+  end
+  local straddle = (inside and 0 or 1)
+  local function hRun(mapR, isTop)
+    for rr, cols in pairs(mapR) do
+      local runs = mergeList(cols)
+      for _, seg in ipairs(runs) do
+        local c0, c1 = seg[1], seg[2]
+        local k0, k1 = rr * stride + c0, rr * stride + c1
+        local x, x2 = EL[k0], ER[k1]
+        local y, y2 = ET[k0], EB[k0]
+        local w = x2 - x
+        if isTop then
+          put(x, y, w, td, nil, nil)
+          if K.OL_TOPHL ~= false and w > td * 2 then
+            put(x + td, y + td, w - td * 2, td, "ffffff", 56)
+          end
+        else
+          put(x, y2 - td + straddle, w, td, nil, nil)
+        end
+      end
+    end
+  end
+  local function vRun(mapC, isLeft)
+    for cc, rows in pairs(mapC) do
+      local runs = mergeList(rows)
+      for _, seg in ipairs(runs) do
+        local r0, r1 = seg[1], seg[2]
+        local k0, k1 = r0 * stride + cc, r1 * stride + cc
+        local y, y2 = ET[k0], EB[k1]
+        local h = y2 - y
+        if isLeft then
+          put(EL[k0], y, td, h, nil, nil)
+        else
+          put(ER[k0] - td + straddle, y, td, h, nil, nil)
+        end
+      end
+    end
+  end
+  hRun(topR, true)
+  hRun(botR, false)
+  vRun(leftC, true)
+  vRun(rightC, false)
+end
+

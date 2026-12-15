@@ -1702,7 +1702,11 @@ function resolvePreInput(){
     const prev = holdType;
     holdType = incoming;
     ensureQueue();
-    spawn(prev == null ? null : prev, true, dir);
+    /* 预暂存 = 「下一块直接取出暂存位那块」：按**正常出块**结算（fromHold=false → 会抬 pending 垃圾），
+       只是出的块换成先前暂存的那块；换出来的块仍不可再次暂存（下一行把 canHold 设回）。
+       对比：普通暂存（doHold）是与场上方块交换、不抬垃圾（fromHold=true）。
+       2026-12-14 修：以前这里也是 fromHold=true，导致「上一块没消行吃下的垃圾被预暂存推迟」。 */
+    spawn(prev == null ? null : prev, false, dir);
     canHold = playerPracticeLike() ? true : false; // 与普通暂存一致：换出的块不可再次暂存（练习/挖掘试做不限）
     beep(240, .03, "triangle", .012);
     return;
@@ -19626,7 +19630,7 @@ window.__CC_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ/fwBg
        可达落点并记录最短动作路径（软降钻洞/屋檐下的落点也在内）；另有
        「HOLD 换块」根分支，从换出块的标准生成位重新 BFS。
        根计划返回前会用引擎同款规则完整重放校验，保证可执行。
-     · 深层：按「当前块 + next[0..3]」推进 4 块（总视野 5 块），beam 搜索
+     · 深层：按「当前块 + next[0..4]」推进 5 块（总视野 6 块），beam 搜索
        （每层保留 BEAM 条路线）。节点值 = 沿途攻击 * W_ATK + 棋面评估。
        深层也允许换牌（hold 里有块就换出；当前是 I 且 hold 空就先把 I 存起来）。
      · 垃圾：0 消行会吃下最老一波，并在下一块出块前整波抬起。吃垃圾的分支把
@@ -19638,17 +19642,18 @@ window.__CC_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ/fwBg
          - 场上已有未清垃圾时再吃一波 → 额外重罚 W_EAT_WITH_G（防垃圾叠层成饼）；
          - 消行取消待受垃圾按取消行数给防御奖励（堆越高/波越大越高）。
      · 评估：洞、洞深（线性+平方）、含洞行、行/列跳变、台阶、平均高度、
-       最大高度分段超线性惩罚、井就绪行（井列必须完全空 I 才能垂直进入）、
-       井深、意外深坑、HOLD 里的 I、B2B/Combo 保持、I 浪费惩罚。
+       最大高度分段超线性惩罚、动态井选择（只在最低 2 格高度内选，列先验 +
+       就绪行 - 高度差）、意外深坑、HOLD 里的 I、B2B/Combo 保持、I 浪费惩罚。
 
-   实测（lead-v2 评估口径；seed 数见 tools）：
-     · 双批 16×400：400/400 零死亡（攻/块 atkSent 0.584 / 0.563；
-       四消 39.3 / 38.3；终局洞 0.3 / 1.5；终局 maxH 6.4 / 6.8；p50 约 3ms）。
-     · 第三批 16×400（seedBase 555555）：400/400 零死亡，攻/块 0.585。
-     · 加压 8×800（每 8 块 6 行）：存活 318.8 / 8 seeds。
-     · 对 Cold Clear 12 局：4 胜 6 负 2 平（旧版 0 胜 12 负）。
-   已试过但放弃的方向：T-Spin 落点/攻击（A 批出现 2 死、加压崩到 182），
-   所以本版只做稳定四消，不主动搭 T 槽（见交接文档）。
+   实测（2026-12-15，lead-v2 评估口径；seed 数见 tools）：
+     · 双批 16×400：400/400 零死亡（攻/块 atkSent 0.631 / 0.621；
+       四消 40.1 / 39.4；终局洞 1.8 / 0.9；终局 maxH 6.4 / 5.9；p50 约 4.5ms）。
+     · 第三批 16×400（seedBase 555555）：400/400 零死亡，攻/块 0.619。
+     · 加压 8×800（每 8 块 6 行）：存活 727.5 / 8 seeds、1 死、atkSent 0.602。
+     · 对 Cold Clear 12 局：6 胜 1 负 5 平（旧版基线 4 胜 7 负 1 平）。
+   已试过但放弃的方向：完整 T-Spin 落点/攻击、以及 2026-12-15 的机会式
+   仅根层 T-Spin 识别（样本中几乎不触发、无指标收益），所以本版只做稳定四消，
+   不主动搭 T 槽（见交接文档）。
    ============================================================================ */
 (function () {
   "use strict";
@@ -19668,9 +19673,9 @@ window.__CC_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ/fwBg
   var ROTN = [[0, 1], [0, 1, 2, 3], [0, 1, 2, 3], [0], [0, 1], [0, 1, 2, 3], [0, 1]];
 
   /* ================================================================ 搜索参数 */
-  var DEPTH = 5;        /* 含当前块一共看几块 */
-  var BEAM = 18;        /* 每层保留路线数 */
-  var ROOT_KEEP = 24;   /* 根层保留候选数 */
+  var DEPTH = 6;        /* 含当前块一共看几块 */
+  var BEAM = 24;        /* 每层保留路线数 */
+  var ROOT_KEEP = 32;   /* 根层保留候选数 */
 
   /* ================================================================ 评估权重（1 行攻击 = 100） */
   var W_ATK = 100;       /* 每 1 行攻击 */
@@ -19680,7 +19685,6 @@ window.__CC_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ/fwBg
   var W_HOLD_I_HI = 12;  /* 高堆时 HOLD 里 I 的价值（赶紧用掉） */
   var W_READY = 26;      /* 井列底部连续「只缺本列一格」的行 */
   var W_READY4 = 16;     /* 四行全就绪且堆不高时的附加 */
-  var W_PIT = 14;        /* 井深（相邻列最小高度 - 本列高度，封顶 4） */
   var W_PIT_PEN = 16;    /* 非井列的深坑（>=3）罚分 */
   var W_HOLE = 34;       /* 每个洞格 */
   var W_HDEPTH = 9;      /* 每个洞上方实心格数（封顶 8） */
@@ -20093,25 +20097,19 @@ window.__CC_WASM_B64 = "AGFzbQEAAAABswEXYAJ/fwF/YAN/f38Bf2ABfwBgBH9/f38AYAJ/fwBg
     for (r = startRow + 1; r < TOTR; r++) colTrans += POP[g[r] ^ g[r - 1]];
     if (maxH > 0) colTrans += POP[g[TOTR - 1]];
 
-    /* 4) 井列选择：相邻列最小高度 - 本列高度（>=0 的坑），并带井就绪行 */
-    var bestWellScore = -99999, bestWell = -1, bestWellRdy = 0;
+    /* 4) 井列选择（参考 Hydrogen 的动态井思路，单独实现）：只在最低的 2 格高度内选，
+       用列先验 + 就绪行 - 高度差评分；不再只按“坑深”选井，避免选中被埋或不可进入的深坑。 */
+    var minH = 99, WELL_BON = [12, -10, 4, 16, 10, 12, 18, 6, -10, 14];
+    for (c = 0; c < COLSN; c++) if (EVALH[c] < minH) minH = EVALH[c];
+    var bestWellScore = -99999, bestWell = 0, bestWellRdy = 0;
     for (c = 0; c < COLSN; c++) {
-      var lp = (c > 0) ? EVALH[c - 1] : EVALH[c + 1];
-      var rp = (c < COLSN - 1) ? EVALH[c + 1] : EVALH[c - 1];
-      var adj = (lp < rp) ? lp : rp;
-      var pit = adj - EVALH[c];
-      if (pit < 0) pit = 0;
-      if (pit > 4) pit = 4;
-      if (pit <= 0) {
-        if (bestWell < 0 && EVALH[c] <= 1) { bestWell = c; bestWellScore = 0; }
-        continue;
-      }
+      if (EVALH[c] > minH + 2) continue;
       var rdy = 0, gm = GAPM[c];
-      for (k = 0; k < 4; k++) { if (g[TOTR - 1 - k] === gm) rdy++; else break; }
-      /* 井列必须完全空（height 0）I 才能垂直进入；否则就绪行只是「潜在」价值 */
+      var wr = TOTR - 1 - EVALH[c];
+      while (wr >= 0 && g[wr] === gm && rdy < 4) { rdy++; wr--; }
       var blocked = EVALH[c] > 0;
-      var sc = pit * W_PIT + rdy * W_READY * (blocked ? 0.35 : 1);
-      if (sc > bestWellScore) { bestWellScore = sc; bestWell = c; bestWellRdy = rdy; }
+      var wsc = WELL_BON[c] + rdy * W_READY * (blocked ? 0.35 : 1) - (EVALH[c] - minH) * 14;
+      if (wsc > bestWellScore) { bestWellScore = wsc; bestWell = c; bestWellRdy = rdy; }
     }
     if (bestWell < 0) bestWell = 0;
 

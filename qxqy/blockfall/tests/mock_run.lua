@@ -62,6 +62,7 @@ _G.Enum = {
   TextVerticalAlignment = { Top = 1, Middle = 2, Bottom = 3 },
   KeyboardKeyCode = { MoveLeftKey = 1, MoveRightKey = 2, MoveBackwardKey = 3, CraftspersonKey36 = 4, JumpKey = 5, InteractKey = 6 },
   ControllerKeyCode = { JumpKey = 1, InteractKey = 2 },
+  CursorEventType = { CursorClick = 1, CursorDown = 2, CursorUp = 3 },
 }
 
 _G.game = {
@@ -92,6 +93,27 @@ print("OnStart ok=" .. tostring(ok2) .. " err=" .. tostring(err2))
 print("instantiated controls: " .. created)
 if not ok2 then os.exit(1) end
 
+print("KEYMAP 标准: " .. BF.keymap())
+BF.preset(2)
+print("KEYMAP 作者专用: " .. BF.keymap())
+BF.startGame()  -- 跳过主菜单
+
+
+-- ===== DAS 跨块连续性检查（对应 engine.js rearmShift） =====
+BF.press("L")
+for i = 1, 6 do OnUpdate(1 / 60) end
+local h1 = BF.state().held.L
+print(string.format("DAS-A 按住6帧(<DAS) t=%.0f next=%.0f charged=%s", h1.t, h1.next, tostring(h1.charged)))
+BF.hardDrop()
+for i = 1, 8 do OnUpdate(1 / 60) end
+local st2 = BF.state()
+local h2 = st2.held.L
+print(string.format("DAS-B 出块后 t=%.0f next=%.0f blocked=%s pending=%s cur.x=%s",
+  h2.t, h2.next, tostring(h2.blocked), tostring(h2.pending), st2.cur and tostring(st2.cur.x) or "-"))
+for i = 1, 30 do OnUpdate(1 / 60) end
+local st3 = BF.state()
+print(string.format("DAS-C 再跑0.5s cur.x=%s t=%.0f", st3.cur and tostring(st3.cur.x) or "-", st3.held.L.t))
+BF.release("L")
 -- 跑 3 秒
 for i = 1, 180 do
   local o, e = pcall(OnUpdate, 1 / 60)
@@ -125,7 +147,7 @@ print(string.format("after 20 pieces: score=%s lines=%s over=%s", tostring(st.sc
 -- 按键监听数量
 print("key listeners: " .. #listeners)
 local o3, e3 = pcall(function()
-  for _, l in ipairs(listeners) do l.fn() end
+  local snap = {} ; for i = 1, #listeners do snap[i] = listeners[i] end ; for _, l in ipairs(snap) do if l.fn ~= nil then l.fn() end end
 end)
 print("触发全部监听 ok=" .. tostring(o3) .. " err=" .. tostring(e3))
 print("MOCK RUN DONE")

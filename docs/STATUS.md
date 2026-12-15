@@ -2607,3 +2607,53 @@ CC 落点排第 1：50.0%；前 3：59.2%；前 5：68.4%；前 10：78.1%；>10
   - 修后：4 个 BOT 逐个顶出（`takeGarbage(30)`）均无长任务，最大帧 44.5ms（最后一个触发结算），
     常态 18~21ms；出局覆盖层「第 5 名」正常显示，面板保留最后一帧。
   - `node tests/run.mjs` fast 18 套件全绿；`--full --only=browser` 整项 PASS；`--share` 四页 0 错。
+
+## 2026-12-15 · DeepSeek-Quad 稳定性：动态井列 + 搜索加宽（保留四消，T-Spin 再次放弃）
+
+- 进因：基线井列只看「坑深 × 就绪」，容易选中被盖/不可进入的井；加压 8×800 仅 318.8 / 7 死，
+  对 CC 12 局 4-7-1，A/B 虽 400/400 但净攻/块只有 0.584 / 0.563。
+- 改动（`src/shared/deepseek-quad.js`）：
+  - 井列选择改为只在 `h <= minH + 2` 的列里选：`WELL_BON=[12,-10,4,16,10,12,18,6,-10,14]`
+    + 从**本列堆顶上方**往下数的就绪行 × 26（被列内已有方块挡住时 ×0.35）
+    − 高出最低列每格 14；删掉不再使用的 `W_PIT`；
+  - 搜索参数 `DEPTH=6 / BEAM=24 / ROOT_KEEP=32`（原 5 / 18 / 24）；p50 4.5ms，仍远低于 60ms；
+  - 其余评估权重、垃圾 rise 模型、根 BFS/verifyPlan/HOLD 接口不变。
+- 实测（lead-v2）：A/B 16×400 仍 **400/400 零死**，atkSent 0.5844/0.5628 → **0.6314/0.6208**，
+  四消 39.31/38.31 → 40.06/39.44；第三批 555555 仍 400/400、atkSent 0.6188；
+  stress 默认组 318.8/7 死 → **727.5/1 死**（另两组种子 555.1/3 死、567.1/3 死，如实记录）；
+  CC 12 局 4-7-1 → **6-1-5**（另一组 987654321 为 7-2-3）。
+- 证伪：吃波期望垃圾洞/物理抬升、逐节点垃圾掩码 + 行/盖/开放井权重、待受≥6 重压模式、
+  深层一格侧塞、自动加宽 beam、W_EAT_WITH_G / W_DIG 单点拉高均未过稳定性或跨种子复验。
+  机会式根层 T-Spin（不搭槽）A/B/stress 只触发 2/0/1 次旋转消行且无指标收益，**已放弃**；
+  `DEPTH=7` 无第 7 块可展会退化为根层贪心，禁止在补 7-bag 前直接加。
+- 测试：`node tools/gen-bots.mjs` 重生成；`tests/golden/simple-{fast,standard}.json` 因 BOT
+  行为有意改变而 `--only=simple --update`（fast/standard 两档）；fast 18/18、standard 21/21。
+  浏览器冒烟在线混战里 BOT 会更早打出 1 行合法攻击，旧断言要求 staged 队列为空导致误报；
+  `tests/browser-smoke.mjs` 改为按注入波 id 追踪 4 行波离队且攻击条只新增 1 次 4 行波，
+  `--full --only=browser` PASS，完整 `--full` 重跑 PASS。
+- 交接：`docs/交接/HANDOFF-20261215-DeepSeek-Quad-稳定性.md`；现状同步到 `docs/DEEPSEEK-QUAD.md`。
+  **千星 Lua 移植 `qxqy/blockfall/bot/quad.lua` 未同步**（当日后续已同步，见下节），
+  当时仍是 2026-12-09 参数/井选择。
+
+## 2026-12-15（后续）· 千星奇域 DeepSeek-Quad 移植同步 + 性能优化
+
+- 策略同步：`qxqy/blockfall/bot/quad.lua` 改为动态井（最低两档列 + `WELL_BON` + 从列顶数的
+  就绪行 − 高度差），`DEPTH=6 / BEAM=24 / ROOT_KEEP=32`；`game.lua` 的 Quad 起手调参同步为
+  6/24/32（Hydrogen 仍用原 5/18/24 起手，不联动）；重生成 200 例 `quad_fixtures.lua`。
+- 性能优化（输出逐位不变）：
+  - `evalBoard`：SWAR 6 bit/列打包计数算洞深（去掉逐列再扫 40 行）、权重/数组局部化、
+    行列跳变合并；`seedLayer` 与层收尾选 K 改用 `table.sort`（同分下标升序 = 原首次优先）。
+  - 分片：`rootBfs` 拆 `rootBfsBegin/rootBfsStep`（96 队列节点/片）；根落点 4 个/片；
+    HOLD 根 BFS 准备、`seedLayer` 各自成片；层收尾拆排序（1 片/层）+ 物化（6 子节点/片）；
+    `planBegin` 只做初始化 + 开根 BFS。
+  - 驱动：Quad 初始 `Bot.stepsPerFrame=16`、自适应上限 20（Hydrogen 仍 8 / 4096）。
+- luanode 同 4 状态基准：新版默认（未优化→优化）整块 p50 **1088.4→913.4ms**、平均
+  1048.4→918.1ms；`planBegin` p50 **94.5→0.8ms**（max 142→30ms 首初始化）；
+  planStep p50 **8.0→5.3**、p90 **12.3→9.5**、p99 **20.1→15.6ms**；片数 128→179。
+  旧版默认（5/18/24 旧井）同组 p50 1009.2ms（新搜索更强而同量级/略快）。
+  单状态 `_bench_quad.lua`：新默认 1035.9ms/plan，旧默认 757.8ms（搜索量更大，正常）。
+- 回归：新版夹具 **QUAD 200/200 MATCH**；新增 `quad_slice_test.lua` **QUAD-SLICE 24/24**；
+  `noco_test.lua` 0 失败（分层 182/166 片、12/11 帧 @16 片/帧）；`rules_test.lua` 全过；
+  `mock_run.lua` MOCK RUN DONE；`build.py` 自检通过（`blockfall-real.lua` 10784 行）。
+- 交接：`docs/交接/HANDOFF-20261215-千星Quad移植与性能优化.md`（备份与基准脚本在
+  `_debug/bot-opt/qxqy-port-20261215/`）。真机上的实际帧耗时待在千星沙箱确认。

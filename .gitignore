@@ -35,6 +35,10 @@ Desktop.ini
 # 依赖（本项目无需 npm install，仅防误提交）
 node_modules/
 
+# Python 缓存
+__pycache__/
+*.pyc
+
 # 日志
 *.log
 

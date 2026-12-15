@@ -2008,7 +2008,11 @@ function resolvePreInput(){
     const prev = holdType;
     holdType = incoming;
     ensureQueue();
-    spawn(prev == null ? null : prev, true, dir);
+    /* 预暂存 = 「下一块直接取出暂存位那块」：按**正常出块**结算（fromHold=false → 会抬 pending 垃圾），
+       只是出的块换成先前暂存的那块；换出来的块仍不可再次暂存（下一行把 canHold 设回）。
+       对比：普通暂存（doHold）是与场上方块交换、不抬垃圾（fromHold=true）。
+       2026-12-14 修：以前这里也是 fromHold=true，导致「上一块没消行吃下的垃圾被预暂存推迟」。 */
+    spawn(prev == null ? null : prev, false, dir);
     canHold = playerPracticeLike() ? true : false; // 与普通暂存一致：换出的块不可再次暂存（练习/挖掘试做不限）
     beep(240, .03, "triangle", .012);
     return;

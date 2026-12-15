@@ -23,14 +23,11 @@
 --]]
 
 -- ============================================================ 1. constants
-local unpack = table.unpack or unpack
 local COLS, ROWS = 10, 20
-local FIELD_ROWS = 40
-local BUF = FIELD_ROWS - ROWS          -- 20：首个可见完整行在矩阵中的行号
-local TOT = FIELD_ROWS
+local BUF = 40 - ROWS          -- 20：首个可见完整行在矩阵中的行号
+local TOT = 40
 local SPAWN_UP = 2
-local MAX_FALL = 20
-local MIN_FALL_MS = (1000 / 60) / MAX_FALL   -- ≈0.8333ms/格 = 20G 上限
+local MIN_FALL_MS = (1000 / 60) / 20   -- ≈0.8333ms/格 = 20G 上限
 
 local TYPES = { "I", "J", "L", "O", "S", "T", "Z" }
 -- engine.js COLOR（#RRGGBB）
@@ -39,8 +36,6 @@ local COLOR_HEX = {
   S = "3ddc84", T = "c05cff", Z = "ff5c7a", G = "7c8698",
 }
 -- player/style.css 调色板
-local C_BG, C_BG2, C_PANEL, C_LINE = "070913", "0d1024", "12172e", "242c4d"
-local C_INK, C_DIM, C_ACCENT, C_ACCENT2 = "e8ecff", "8f9ac4", "2ee6f6", "c05cff"
 local C_BOARD_BG = "080b18"
 
 local BASE_MATRIX = {
@@ -94,8 +89,56 @@ local KICK_180 = {
 -- 手感设置：engine.js DEFAULT_TUNE 里单人马拉松实际会用到的那部分
 local tune = {
   das = 150, arr = 40, sdf = 30, lock = 500, resets = 15,
+  dcd = 0,               -- DCD 跨块接续延迟（ms），0 = 关闭（engine.js tune.dcd）
   spawnWait = 80, clearWait = 220, srsPlus = true,
+  -- 预输入拆成两项：预旋转（cw/ccw）与预暂存（hold），各自 off / click / hold
+  preRotate = "click",
+  preHold = "click",
   hardGuard = true, hardGuardMs = 50, ghost = true,
+  mode = "marathon",   -- marathon / master / practice / backfire / nuke
+  garbageTrain = false,-- 垃圾训练（复用 backfire 的单场地语义，但不回弹攻击）
+  bfCap = 14,          -- 反噬 / 核弹练习的垃圾上限（8~20，engine.js bfCapLimit）
+  -- 显示开关（engine.js DEFAULT_TUNE：默认都是 true，旧存档缺键视为开）
+  garbagePreview = true,   -- 垃圾行抬升预览（阶梯虚线）
+  blockWarn = true,        -- 方块阻挡预警（生成位 ❌ / HOLD 红框 / 场地红框）
+  outline = true,          -- 方块描边皮肤（开关；关掉=纯色平面）
+  garbageOutline = "wave", -- 垃圾行描边：none=无 / wave=每波左右两大块 / row=每行左右各一块
+  vsPreset = "lead",   -- 人机对战规则预设：lead（领先 2 块）/ pps（PPS 控速）/ alt（玩家先放）
+  vsPps = 1.2,         -- pps 预设下对手每秒放下的块数（engine.js versusPps）
+}
+
+-- 模式判定（与 engine.js:107-184 同名同义）
+local function practiceMode() return tune.mode == "practice" end
+local function soloBackfireMode() return tune.mode == "backfire" end
+local function soloNukeMode() return tune.mode == "nuke" end
+local function garbageTrainMode() return tune.garbageTrain == true and soloBackfireMode() end
+-- 练习：无限 HOLD（换出的块可以马上再换）
+local function playerPracticeLike() return practiceMode() end
+-- 无限规则 = 0G + 不自动锁定 + 重置次数无限（练习 / 反噬 / 核弹；垃圾训练沿用 backfire）
+local function versusMode() return tune.mode == "versus" end
+local function endlessRules()
+  -- PPS 控速 = 混战场地规则（engine.js versusPpsFieldRules）：**不**走 0G/无限锁定，
+  -- 而是「1 级重力 1000ms/格 + 锁定 500ms + 重置 15 次」。
+  if versusMode() and tune.vsPreset == "pps" then return false end
+  return practiceMode() or versusMode() or soloBackfireMode() or soloNukeMode()
+end
+-- 训练场：开局不显示 3-2-1 倒计时
+local function trainingMode()
+  return practiceMode() or soloBackfireMode() or soloNukeMode() or garbageTrainMode()
+end
+local function resetLimit() return endlessRules() and math.huge or math.max(0, tune.resets or 0) end
+-- 反噬 / 核弹的垃圾上限（8~20）
+local function bfCapLimit()
+  local v = math.floor(tonumber(tune.bfCap) or 14)
+  if v < 8 then v = 8 end
+  if v > 20 then v = 20 end
+  return v
+end
+
+-- 高阶锁定延迟表（engine.js:200 HIGH_LOCK_MS）：内部 20 级 = M10（491.6）→ 40 级 = M30（91.6），41 级起封顶
+local HIGH_LOCK_MS = {
+  491.6, 460, 420, 380, 340, 291.6, 280, 260, 250, 220, 191.6,
+  190, 180, 170, 160, 141.6, 140, 130, 120, 110, 91.6,
 }
 
 -- ============================================================ 2. geometry
@@ -139,6 +182,8 @@ local board, bag, queue, queueEnd = nil, {}, {}, {}
 local cur, curState, curSpawn = nil, nil, nil
 local holdType, canHold = nil, true
 local score, lines, level, combo, b2b = 0, 0, 1, -1, false
+-- B2B 连续条数：第一条 B2B 记 0（「刚起步」），之后每条 +1（engine.js:1680 b2bChain）
+local b2bChain = 0
 local tspins = 0
 local pieces, pieceUid = 0, 0
 local running, paused, over = true, false, false
@@ -149,12 +194,32 @@ local forceLock, forcedFall, hardDropLock = false, false, false
 local lastAutoLockAt = -1e9
 local lastAction, lastKick = "", 0
 local playMs = 0
--- 多人：待受垃圾行 + 每个客户端自己的 token（用来忽略自己发出的攻击）
-local pendingGarbage = 0
+-- 攻击 / 垃圾（engine.js 同名字段）：
+--   playerAtk            = 待受攻击条，每一波是一个行数（消行时先抵消，0 消行吃下最老一波）
+--   playerGarbagePending = 已吃下、等下次出块抬起的垃圾行
+--   backfirePending      = 反噬 / 核弹：自己打出的攻击，下一块出块前抬回自己
+local playerAtk = {}
+-- 对手场地（第 7.8 节才定义，但 7.4 节和 applyScore 都要提前读 Bot.on/Bot.staged）
+local Bot
+local playerGarbagePending = 0
+local backfirePending = 0
+-- 每个客户端自己的 token（多人时用来忽略自己发出的攻击）
 local myToken = "t" .. tostring(math.random(100000, 999999)) .. tostring(math.floor((playMs + 1) * 7))
+-- 是否真的联机（由视图根据检测到的房间人数设置；单人时不发攻击信号）
+netActive = false
+-- 人机对战结果："win" / "lose" / nil
+vsResult = nil
+-- 垃圾训练波次（engine.js gtWaves / gtNextAt）
+local gtWaves, gtNextAt = 0, 10
+-- 已抬起的垃圾行累计次数（视图用它触发「受到垃圾行」音效）
+garbageRaiseCount = 0
+-- 上一次锁定是否消除了行：只有这时才允许 Clutch 抬升（engine.js:259 clutchPending）
+local clutchPending = false
 local held = {
-  L = { down = false, t = 0, next = 0, blocked = false, charged = false, tap = false },
-  R = { down = false, t = 0, next = 0, blocked = false, charged = false, tap = false },
+  L = { down = false, t = 0, next = 0, blocked = false, charged = false, pending = false, tap = false,
+        dcd = 0, dcdT = 0 },
+  R = { down = false, t = 0, next = 0, blocked = false, charged = false, pending = false, tap = false,
+        dcd = 0, dcdT = 0 },
   active = nil, soft = false,
 }
 -- view 前向声明：spawn / lock 等规则函数会调用
@@ -200,9 +265,26 @@ local function bagRand()
   bagSeedState = x
   return x / 4294967296
 end
+
+-- 垃圾行缺口列用**独立**的随机流（engine.js garbRand：xorshift32，种子由局种子异或派生）。
+-- 与 bag 共用一条流会让「消行产生的垃圾」改变后续出块顺序，与原版不一致。
+local garbSeedState = 0
+local function garbSetSeed(s)
+  garbSeedState = (((s or 0) ~ 0x9E3779B9) & 0xFFFFFFFF)   -- engine.js:707 同款派生
+end
+local function garbRand()
+  if garbSeedState == 0 then return math.random() end
+  local x = garbSeedState
+  x = (x ~ (x << 13)) & 0xFFFFFFFF
+  x = (x ~ (x >> 17)) & 0xFFFFFFFF
+  x = (x ~ (x << 5)) & 0xFFFFFFFF
+  garbSeedState = x
+  return x / 4294967296
+end
+
 local function refill()
   if #bag == 0 then
-    bag = { unpack(TYPES) }
+    bag = { table.unpack(TYPES) }
     for i = #bag, 2, -1 do
       local j = math.floor(bagRand() * i) + 1
       bag[i], bag[j] = bag[j], bag[i]
@@ -264,6 +346,9 @@ end
 -- 抬垃圾：底部插入 lines 行、整波同一缺口列；返回是否顶出（照 engine.js riseGarbageRowsOn）
 local function riseGarbageRows(lines, hole)
   local topout = false
+  local go = tune.garbageOutline
+  pieceUid = pieceUid + 2
+  local gLeftId, gRightId = pieceUid - 1, pieceUid
   for i = 1, lines do
     local top = board[1]
     for c = 1, COLS do
@@ -271,29 +356,220 @@ local function riseGarbageRows(lines, hole)
     end
     table.remove(board, 1)
     local row = {}
-    for c = 1, COLS do
-      if (c - 1) == hole then row[c] = 0 else row[c] = { t = "G", id = 9999 } end
+    -- 描边皮肤的分组（用户 2026-12-14）：
+    --   wave（每波）：一波里洞口左右各一个 id → 整波两个外框；
+    --   row（每行）：每一行洞口左右各一个 id → 每行两个外框（玩家能数一行一行）；
+    --   none：id = -99，描边皮肤跳过 → 不描边。
+    local rowL, rowR = gLeftId, gRightId
+    if go == "row" then
+      pieceUid = pieceUid + 2
+      rowL, rowR = pieceUid - 1, pieceUid
     end
-    board[TOT + 1] = row
+    for c = 1, COLS do
+      if (c - 1) == hole then
+        row[c] = 0
+      elseif go == "none" then
+        row[c] = { t = "G", id = -99 }
+      else
+        row[c] = { t = "G", id = ((c - 1) < hole) and rowL or rowR }
+      end
+    end
+    -- 关键：table.remove 之后 #board 变成 39，新行要接在 **第 40 个位置**。
+    -- 以前写成 board[TOT + 1] = row（=41），会在第 40 行留一个 nil，
+    -- 之后任何 fits / 渲染读到 board[40] 都会崩（多人抬垃圾一直没真的抬过，所以没暴露）。
+    board[#board + 1] = row
   end
   return topout
 end
 
-local resolvePreInput, lockPiece, tryMove, tryRotate, applyScore, collapseRows, doHold
+-- 当前堆高（行）：从最上面一行有方块的算起（engine.js:6075 stackHeight）
+local function stackHeight()
+  for r = 1, TOT do
+    for c = 1, COLS do
+      if board[r][c] ~= 0 then return TOT - (r - 1) end
+    end
+  end
+  return 0
+end
+
+-- 抵消待受攻击（从最老一波开始），返回没抵消掉的部分（engine.js:5173 cancelAtk）
+local function cancelAtk(q, atk)
+  while atk > 0 and #q > 0 do
+    if atk >= q[1] then atk = atk - q[1]; table.remove(q, 1)
+    else q[1] = q[1] - atk; atk = 0 end
+  end
+  return atk
+end
+
+-- ============================================================ 7.4 混战规则：500ms 待生效攻击
+-- engine.js:5147-5200。PPS 控速 = 混战场地规则（versusPpsFieldRules）：
+-- 攻击不会立刻进对手的攻击条，而是先进「待生效队列」，500ms 后才生效；
+-- 抵消时先抵消自己**已生效**的，再抵消自己**待生效**的，仍有剩余才进对手的待生效队列。
+local playerAtkStaged = {}   -- { rows=行数, at=生效时刻(ms) }
+VERSUS_PPS_ATK_DELAY_MS = 500
+-- 堆高 + 待抬行数 ≥ 这个值 → 生成区有被占风险（可见 20 行）
+GARBAGE_WARN_ROWS = 18
+
+local function ppsAtkStagedMode()
+  return versusMode() and tune.vsPreset == "pps"
+end
+
+local function stageAtk(q, rows)
+  if rows <= 0 then return end
+  q[#q + 1] = { rows = rows, at = playMs + VERSUS_PPS_ATK_DELAY_MS }
+end
+
+local function cancelStagedAtk(q, atk)
+  while atk > 0 and #q > 0 do
+    if atk >= q[1].rows then
+      atk = atk - q[1].rows
+      table.remove(q, 1)
+    else
+      q[1].rows = q[1].rows - atk
+      atk = 0
+    end
+  end
+  return atk
+end
+
+-- 到点：待生效 → 真攻击条（先到先生效）
+local function matureAtkStaged()
+  if not ppsAtkStagedMode() then return end
+  while #playerAtkStaged > 0 and playerAtkStaged[1].at <= playMs do
+    playerAtk[#playerAtk + 1] = table.remove(playerAtkStaged, 1).rows
+  end
+  local bs = Bot.staged
+  if bs ~= nil then
+    while #bs > 0 and bs[1].at <= playMs do
+      Bot.atkQueue[#Bot.atkQueue + 1] = table.remove(bs, 1).rows
+    end
+  end
+end
+
+-- 消行结算：own 是自己的攻击条，other 是对手的攻击条
+local function resolveAttack(ownQ, ownStaged, otherQ, otherStaged, atk)
+  local left = cancelAtk(ownQ, atk)
+  if left > 0 then
+    if ppsAtkStagedMode() and ownStaged ~= nil and otherStaged ~= nil then
+      left = cancelStagedAtk(ownStaged, left)
+      if left > 0 then stageAtk(otherStaged, left) end
+    else
+      otherQ[#otherQ + 1] = left
+    end
+  end
+  return left
+end
+
+-- 反噬：先抵消自己的待受攻击，剩下的「发给自己」压回攻击条（engine.js:1605 applyBackfireAttack）
+local function applyBackfireAttack(atk)
+  local left = math.max(0, math.floor(atk))
+  while left > 0 and #playerAtk > 0 do
+    local w = math.max(0, playerAtk[1])
+    if w <= left then left = left - w; table.remove(playerAtk, 1)
+    else playerAtk[1] = w - left; left = 0 end
+  end
+  if left > 0 then playerAtk[#playerAtk + 1] = left end
+end
+
+-- 多人：收到服务端广播的攻击时压进攻击条（0 消行时才会被吃下）
+queueAttack = function(n)
+  local v = math.max(0, math.floor(tonumber(n) or 0))
+  if v > 0 then playerAtk[#playerAtk + 1] = v end
+end
+
+-- 垃圾训练：按块数到点就往攻击条里压一波（第 10 块起每 12 块一波，每 6 波 +1 行、封顶 6 行）
+local function garbageTrainReset() gtWaves, gtNextAt = 0, 10 end
+local function garbageTrainStep()
+  if not garbageTrainMode() then return 0 end
+  local added = 0
+  while pieces >= gtNextAt do
+    local rows = math.min(6, 4 + math.floor(gtWaves / 6))
+    playerAtk[#playerAtk + 1] = rows
+    gtWaves = gtWaves + 1
+    added = added + rows
+    gtNextAt = gtNextAt + 12
+    print(string.format("GT 第 %d 波：%d 行（块 %d）", gtWaves, rows, pieces))
+  end
+  return added
+end
+
+local resolvePreInput, lockPiece, tryMove, tryRotate, applyScore, collapseRows, doHold, preClear, phys
 local function refreshView() if view.refresh then view.refresh() end end
 
+--[[ 出块后接续方向键（逐行移植 engine.js:485-520 rearmShift）：
+   · 按住不放时蓄力计时是连续的（跨块不清零）：已充满就按 ARR 续移，没充满接着蓄剩下的部分；
+   · 只有「松开再按」才会在 pressShift 里把 t 清回 0；
+   · blocked / 已充满 / 已到阈值 时把 next 对齐到 t（避免一解除就补跳好几格）；
+   · 出块窗口里按下的键（pending）补上那 1 格。 ]]
+local function rearmShift()
+  local any = nil
+  for _, k in ipairs({ "L", "R" }) do
+    local st = held[k]
+    if st.down then
+      any = k
+      -- DCD：跨块时已经按住的方向键（pending 是出块窗口里刚按下的，不算）→ 冻结 DAS
+      local dcd = math.max(0, tonumber(tune.dcd) or 0)
+      if dcd > 0 and not st.pending then
+        st.dcd = dcd
+        st.dcdT = st.t
+      else
+        st.dcd, st.dcdT = 0, 0
+      end
+      if st.blocked or st.charged or st.t >= st.next then
+        st.blocked = false
+        st.next = st.t
+      end
+      st.tap = false
+    end
+  end
+  if any ~= nil then
+    held.active = (held.active ~= nil and held[held.active].down) and held.active or any
+  end
+  if held.active ~= nil then
+    local st = held[held.active]
+    if st ~= nil and st.down and st.pending then
+      st.pending = false
+      local x0 = cur and cur.x or nil
+      tryMove(held.active == "L" and -1 or 1, 0)
+      st.tap = (x0 ~= nil and cur ~= nil and cur.x == x0)
+    end
+  end
+end
+
 local function spawn(type, fromHold, preRot)
-  if pendingGarbage > 0 then
-    local hole = math.floor(bagRand() * COLS)
-    local topout = riseGarbageRows(pendingGarbage, hole)
-    print(string.format("GARBAGE +%d hole=%d", pendingGarbage, hole))
-    pendingGarbage = 0
-    if topout then
-      over = true
-      running = false
-      print("GAMEOVER (garbage) score=" .. score)
-      refreshView()
-      return
+  -- 出块前结算垃圾（engine.js:1014-1050）。★ 统一规则：Hold 换牌只重新生成块，不触发抬垃圾。
+  if not fromHold then
+    -- 反噬 / 核弹：上一块打出的攻击在这里变成自己的待抬垃圾
+    if backfirePending > 0 then
+      playerGarbagePending = playerGarbagePending + backfirePending
+      backfirePending = 0
+    end
+    if garbageTrainMode() then garbageTrainStep() end
+    if playerGarbagePending > 0 then
+      -- 垃圾训练不设高度上限（要测真实水平，顶死即结束）；只有反噬 / 核弹用 bfCap 保护
+      local capMode = (not garbageTrainMode()) and (soloBackfireMode() or soloNukeMode())
+      local g = playerGarbagePending
+      if capMode then
+        local capH = bfCapLimit()
+        local hNow = stackHeight()
+        g = math.max(0, math.min(playerGarbagePending, capH - hNow))
+      end
+      if g > 0 then
+        playerGarbagePending = playerGarbagePending - g
+        local hole = math.floor(garbRand() * COLS)
+        local topout = riseGarbageRows(g, hole)
+        garbageRaiseCount = garbageRaiseCount + 1
+        print(string.format("GARBAGE +%d hole=%d pending=%d", g, hole, playerGarbagePending))
+        if topout then
+          over = true
+          running = false
+          if Bot.on then vsResult = "lose" end
+          print("GAMEOVER (garbage) score=" .. score)
+          if view.setOver then view.setOver(true) end
+          refreshView()
+          return
+        end
+      end
     end
   end
   if not type then
@@ -302,10 +578,13 @@ local function spawn(type, fromHold, preRot)
     table.remove(queueEnd, 1)
     ensureQueue()
   end
-  local spot = findSpawnSpotOn(board, type, preRot) or findSpawnClutchOn(board, type, preRot)
+  local spot = findSpawnSpotOn(board, type, preRot)
+  -- 标准生成区被堵：只有「上一次锁定消了行」才允许继续向上抬（Clutch），否则顶出
+  if not spot and clutchPending then spot = findSpawnClutchOn(board, type, preRot) end
   if not spot then
     over = true
     running = false
+    if Bot.on then vsResult = "lose" end
     print("GAMEOVER score=" .. score .. " lines=" .. lines)
     if view.setOver then view.setOver(true) end
     refreshView()
@@ -322,6 +601,7 @@ local function spawn(type, fromHold, preRot)
   gravityAcc = 0
   forcedFall = false
   canHold = not fromHold
+  rearmShift()   -- engine.js:485-520 出块后接续方向键（DAS 进度连续，不清零）
   lastAction = "spawn"
   lastKick = spot.kick
   print("SPAWN " .. type .. " x" .. spot.x .. " y" .. spot.y .. " r" .. spot.rot)
@@ -329,11 +609,13 @@ local function spawn(type, fromHold, preRot)
 end
 
 doHold = function()
-  if not cur or not running or paused or over or clearing or (not canHold) or forceLock or forcedFall then return end
+  if not cur or not running or paused or over or clearing
+     or (not canHold and not playerPracticeLike()) or forceLock or forcedFall then return end
   local prev = holdType
   holdType = cur.type
   spawn(prev, true)
-  canHold = false
+  -- 练习模式不限 HOLD（换出的块可以立刻再换，engine.js:1090 playerPracticeLike）
+  canHold = playerPracticeLike() and true or false
   refreshView()
 end
 
@@ -347,11 +629,11 @@ end
 
 local function touchLockReset()
   if not cur then return true end
-  local lim = tune.resets
+  local lim = resetLimit()
   if lockResets < lim then lockAcc = 0; lockResets = lockResets + 1 end
   if lockResets >= lim then
     local steps = 0
-    while steps < MAX_FALL and pieceLowestRow() <= lockFloorRow and fits(cur.type, cur.rot, cur.x, cur.y + 1) do
+    while steps < 20 and pieceLowestRow() <= lockFloorRow and fits(cur.type, cur.rot, cur.x, cur.y + 1) do
       cur.y = cur.y + 1; steps = steps + 1
     end
     gravityAcc = 0
@@ -459,7 +741,9 @@ end
 
 local function hardDrop(force)
   if not cur or not running or paused or over or clearing then return end
-  if not force and tune.hardGuard and (playMs - lastAutoLockAt) < tune.hardGuardMs then return end
+  -- 防误硬降改成窗口时间：0ms = 关闭（原来还有一个 hardGuard 开关，现在只看时间）
+  local hgMs = tonumber(tune.hardGuardMs) or 0
+  if not force and hgMs > 0 and (playMs - lastAutoLockAt) < hgMs then return end
   local gy = ghostY()
   local d = gy - cur.y
   if d > 0 then score = score + d * 2; cur.y = gy; lastAction = "drop" end
@@ -501,8 +785,19 @@ local function detectSpin()
   return { spin = true, mini = mini }
 end
 
--- engine.js attackLines：Combo 附加攻击（sfxComboAttack）暂按 0，其余逐项一致
-local function attackLines(n, spin, isB2B, perfect)
+-- Zone Battle 式连击附加攻击表（engine.js:3182 sfxComboAttack）：连击 1→0，2–3→1，4–11→2，12+→3 行
+-- 名字里的 sfx 是历史原因（原本只用来定音高），实际是**攻击表**，必须与原版一致。
+local function comboAttack(c)
+  c = math.floor(tonumber(c) or 1)
+  if c < 1 then c = 1 end
+  if c > 20 then c = 20 end
+  if c <= 1 then return 0 end
+  if c <= 3 then return 1 end
+  if c <= 11 then return 2 end
+  return 3
+end
+
+local function attackLines(n, spin, isB2B, perfect, comboAtk)
   local a = 0
   if spin.spin then
     if spin.mini then
@@ -515,6 +810,7 @@ local function attackLines(n, spin, isB2B, perfect)
   end
   if n > 0 and isB2B then a = a + 1 end
   if perfect then a = a + 5 end
+  if n > 0 then a = a + math.max(0, comboAtk or 0) end   -- Combo 附加攻击（0–3 行）
   return a
 end
 
@@ -537,12 +833,39 @@ applyScore = function(n, spin, fullRows)
   local lv = level
   if n > 0 then
     lines = lines + n
-    local levelNow = math.floor(lines / 10) + 1
-    if levelNow > level then level = levelNow; print("LEVEL " .. level) end
+    if tune.mode == "master" then
+      -- 大师：内部等级 20 起（= M10），每 10 行升一档，40（= M30）封顶（engine.js:1622-1624）
+      local levelNow = math.min(40, 20 + math.floor(lines / 10))
+      if levelNow > level then
+        level = levelNow
+        print("LEVEL M" .. math.max(10, level - 10))
+      end
+    elseif tune.mode == "marathon" then
+      -- ★ 升级只在马拉松 / 大师里做（engine.js:1619-1625）。
+      -- 练习 / 反噬 / 核弹 / 垃圾训练 / 人机对战 的等级恒为 1，速度曲线也不该跟着变
+      -- （PPS 控速走的是「1 级 1000ms/格」的混战场地规则，等级一涨速度就错了）。
+      local levelNow = math.floor(lines / 10) + 1
+      if levelNow > level then level = levelNow; print("LEVEL " .. level) end
+    end
   end
   local perfect = n > 0 and isBoardEmpty(fullRows)
   local hard = n >= 4 or (spin.spin and n > 0) or perfect
   local isB2B = n > 0 and hard and b2b
+  -- Combo 附加攻击：按「本次消除是第 combo+1 连击」查表，必须在 combo 自增之前算（engine.js:1632）
+  local extraAtk = (n > 0) and comboAttack(combo + 1) or 0
+  -- 视图用：本次消行的分类（音效与动画需要 n / T-Spin / 是否可续 B2B / 是否已在 B2B 链中）
+  -- 只有「消了行 / T-Spin」才更新（engine.js:1679 只在 n>0 或 spin 时重建 lastClear）；
+  -- 0 消行的普通落块不能把面板内容清掉，否则原版那种「淡出中途仍在显示」的表现就没了。
+  local showInfo = (n > 0 or spin.spin)
+  local lci = nil
+  if showInfo then
+    clearInfoSeq = (clearInfoSeq or 0) + 1
+    lci = { seq = clearInfoSeq, n = n, rows = n,
+            spin = (spin.spin and true or false),
+            mini = (spin.spin and spin.mini) and true or false,
+            hard = hard, chain = isB2B, perfect = perfect,
+            combo = 0, b2bChain = 0, extraAtk = extraAtk }
+  end
   local base, tag = 0, ""
   if spin.spin then
     if spin.mini then
@@ -552,7 +875,10 @@ applyScore = function(n, spin, fullRows)
       base = (n == 0) and 400 or ((n == 1) and 800 or ((n == 2) and 1200 or 1600))
       tag = "T-Spin"
     end
-    if n > 0 then tspins = tspins + 1 end
+    if n > 0 then
+      tspins = tspins + 1
+      tag = tag .. " " .. (CLEAR_WORD[n] or (n .. " 行"))   -- T-Spin 也要带消行数
+    end
   elseif n > 0 then
     base = ({ 0, 100, 300, 500, 800 })[n + 1]
     tag = (CLEAR_WORD[n] or (n .. " 行"))
@@ -575,26 +901,174 @@ applyScore = function(n, spin, fullRows)
   else
     combo = -1
   end
+  -- B2B 链计数 + 消行信息卡要显示的字段（引擎只在 n>0 时更新，0 消行 T-Spin 显示 spin 行）
+  if n > 0 then
+    if hard then
+      b2bChain = isB2B and (b2bChain + 1) or 0
+    else
+      b2bChain = 0
+    end
+  end
+  if showInfo then
+    if n > 0 then
+      lci.b2bChain = b2bChain
+      lci.combo = (combo > 0) and combo or 0
+    else
+      lci.b2bChain = 0
+      lci.combo = 0
+    end
+    lastClearInfo = lci
+  end
+  -- B2B 那条是常驻行（链条断了才消失），视图直接读这两个全局
+  b2bShown = b2b and true or false
+  b2bChainShown = b2bChain
   if gain > 0 then score = score + gain end
   lastClearText = (n > 0 or spin.spin) and (tag .. "  +" .. gain) or lastClearText
   if n > 0 or spin.spin then
     print(string.format("CLEAR %d %s +%d score=%d lines=%d level=%d", n, tag, gain, score, lines, level))
   end
-  -- 多人：消行 → 攻击发给服务器（服务器广播给所有客户端，自己按 token 忽略）
-  local atk = attackLines(n, spin, isB2B, perfect)
-  if atk > 0 then
-    local sig = game.ServerSignal("BF_Atk")
-    sig:AddInt(atk)
-    sig:AddString(myToken)
-    sig:SendSignal()
-    print(string.format("ATK %d token=%s", atk, myToken))
+  -- 攻击结算（engine.js:1693-1766）：单人压力练习不发出去；0 消行吃下最老一波攻击
+  local atk = attackLines(n, spin, isB2B, perfect, extraAtk)
+  local soloMode = soloBackfireMode() or soloNukeMode()
+  if n > 0 and atk > 0 then
+    if soloMode then
+      if garbageTrainMode() then
+        cancelAtk(playerAtk, atk)            -- 垃圾训练：攻击只用来抵消待受垃圾，不回弹
+        print(string.format("ATK %d（抵消待受，剩 %d）", atk, #playerAtk))
+      elseif soloNukeMode() then
+        backfirePending = backfirePending + atk   -- 核弹：攻击直接变成自己的待抬垃圾
+        print(string.format("ATK %d → backfirePending=%d", atk, backfirePending))
+      else
+        applyBackfireAttack(atk)                   -- 反噬：先抵消，剩下的发给自己
+        print(string.format("ATK %d（反噬，待受 %d）", atk, backfirePending))
+      end
+    elseif Bot.on then
+      -- 人机对战：先抵消自己的待受攻击，剩下的打给对手（engine.js resolveAttack）
+      Bot.staged = Bot.staged or {}
+      local left = resolveAttack(playerAtk, playerAtkStaged, Bot.atkQueue, Bot.staged, atk)
+      print(string.format("ATK %d（打给对手，剩 %d）%s", atk, left,
+        ppsAtkStagedMode() and " [500ms 待生效]" or ""))
+    elseif netActive and game ~= nil and game.ServerSignal ~= nil then
+      -- 多人：攻击发给服务器（服务器广播给所有客户端，自己按 token 忽略）
+      local sig = game.ServerSignal("BF_Atk")
+      sig:AddInt(atk)
+      sig:AddString(myToken)
+      sig:SendSignal()
+      print(string.format("ATK %d token=%s", atk, myToken))
+    end
+  elseif n == 0 and #playerAtk > 0 then
+    -- 0 消行：吃下最老一波，下一块出块前抬起
+    local g = table.remove(playerAtk, 1)
+    playerGarbagePending = playerGarbagePending + g
+    print(string.format("EAT %d pending=%d", g, playerGarbagePending))
   end
   refreshView()
 end
 lastClearText = ""
 
+-- ============================================================ 7.6 撤销 / 重做（练习模式，engine.js:1302+）
+-- 每次落块前存一份完整快照；撤销把快照恢复回来（那块以落下前的姿态回到手里），重做再放回去。
+-- 只要又落了一块，重做栈就清空。
+local MAX_UNDO = 300
+local undoStack, redoStack = {}, {}
+
+local function undoReset() undoStack, redoStack = {}, {} end
+
+-- useSpawn：撤销栈记的是「这块还在生成位」的状态（engine.js:1395 snapState(true)），
+-- 否则 cur 会停在它落下去的位置，撤销后看起来跟没撤销一样。
+local function undoSnapshot(useSpawn)
+  local b = {}
+  for r = 1, TOT do
+    local row, src = {}, board[r]
+    for c = 1, COLS do
+      local cell = src[c]
+      row[c] = (cell ~= 0 and cell ~= nil) and { t = cell.t, id = cell.id } or 0
+    end
+    b[r] = row
+  end
+  local cr, cx, cy = nil, nil, nil
+  if cur then
+    local s = (useSpawn and curSpawn) or cur
+    cr, cx, cy = s.rot, s.x, s.y
+  end
+  return {
+    board = b,
+    cur = cur and { type = cur.type, rot = cr, x = cx, y = cy, uid = cur.uid } or nil,
+    spawn = curSpawn and { rot = curSpawn.rot, x = curSpawn.x, y = curSpawn.y } or nil,
+    pieceUid = pieceUid,
+    holdType = holdType, canHold = canHold,
+    bag = { table.unpack(bag) }, queue = { table.unpack(queue) }, queueEnd = { table.unpack(queueEnd) },
+    bagSeedState = bagSeedState,
+    score = score, lines = lines, level = level, combo = combo, b2b = b2b,
+    b2bChain = b2bChain, pieces = pieces, tspins = tspins,
+    gtWaves = gtWaves, gtNextAt = gtNextAt,
+    playerAtk = { table.unpack(playerAtk) },
+    playerGarbagePending = playerGarbagePending,
+    backfirePending = backfirePending,
+  }
+end
+
+local function undoRestore(s)
+  board = s.board
+  cur = s.cur
+  curState = cur and SHAPES[cur.type][cur.rot] or nil
+  -- 生成位也要跟着恢复：撤销后这块要回到「刚出来」的姿态，再按方向键才是从生成位开始
+  curSpawn = s.spawn or (cur and { rot = cur.rot, x = cur.x, y = cur.y }) or nil
+  if s.pieceUid ~= nil then pieceUid = s.pieceUid end
+  holdType, canHold = s.holdType, s.canHold
+  bag, queue, queueEnd = { table.unpack(s.bag) }, { table.unpack(s.queue) }, { table.unpack(s.queueEnd) }
+  bagSeedState = s.bagSeedState
+  score, lines, level = s.score, s.lines, s.level
+  combo, b2b, b2bChain = s.combo, s.b2b, s.b2bChain
+  pieces, tspins = s.pieces, s.tspins
+  gtWaves, gtNextAt = s.gtWaves, s.gtNextAt
+  playerAtk, playerGarbagePending, backfirePending = { table.unpack(s.playerAtk) }, s.playerGarbagePending, s.backfirePending
+  -- 手牌回到「落下前」：当前块恢复原姿态，重力/锁定计时清零
+  clearing, spawnWait, spawnHold = nil, nil, false
+  forceLock, forcedFall, hardDropLock = false, false, false
+  gravityAcc, lockAcc, lockResets = 0, 0, 0
+  lockFloorRow = pieceLowestRow()
+  grounded = false
+  over, running = false, true
+  held.L = { down = false, t = 0, next = 0, blocked = false, charged = false, pending = false, tap = false }
+  held.R = { down = false, t = 0, next = 0, blocked = false, charged = false, pending = false, tap = false }
+  held.active, held.soft = nil, false
+  preClear()
+  phys.cw, phys.ccw, phys.hold = false, false, false
+  if view.setOver then view.setOver(false) end
+  refreshView()
+end
+
+undoPush = function()
+  if not playerPracticeLike() or over then return end
+  undoStack[#undoStack + 1] = undoSnapshot(true)   -- 记「这块还在生成位」
+  if #undoStack > MAX_UNDO then table.remove(undoStack, 1) end
+  redoStack = {}
+end
+
+local function undoAction()
+  if not playerPracticeLike() or #undoStack == 0 then return false end
+  redoStack[#redoStack + 1] = undoSnapshot(false)
+  local s = table.remove(undoStack, #undoStack)
+  undoRestore(s)
+  if view.actionTip then view.actionTip("撤销") end
+  print(string.format("UNDO 剩余 %d 步", #undoStack))
+  return true
+end
+
+local function redoAction()
+  if not playerPracticeLike() or #redoStack == 0 then return false end
+  undoStack[#undoStack + 1] = undoSnapshot(false)
+  local s = table.remove(redoStack, #redoStack)
+  undoRestore(s)
+  if view.actionTip then view.actionTip("重做") end
+  print(string.format("REDO 剩余 %d 步", #redoStack))
+  return true
+end
+
 lockPiece = function()
   if not cur then return end
+  undoPush()   -- 练习模式：落块前存快照（其他模式是空操作）
   local viaHardDrop = hardDropLock
   hardDropLock = false
   if not viaHardDrop then lastAutoLockAt = playMs end
@@ -613,9 +1087,11 @@ lockPiece = function()
     end
     if s then full[#full + 1] = r end
   end
+  clutchPending = (#full > 0)   -- 本次锁定消了行 → 下一次出块/换牌被堵时可以 Clutch 抬升
   clearing = (#full > 0) and full or nil
   clearAcc = 0
   if not clearing then spawnWait = 0 end
+  capturePreOnLock()   -- 按键先于窗口发生：此刻仍按住的旋转/暂存键武装为预输入
   applyScore(#full, spin, full)
   pieces = pieces + 1
   print(string.format("LOCK %s x%d y%d r%d 消%d%s%s", cur.type, cur.x, cur.y, cur.rot, #full,
@@ -642,6 +1118,8 @@ end
 
 -- ============================================================ 8. loop
 local function speedMs()
+  if endlessRules() then return math.huge end          -- 练习 / 反噬 / 核弹：重力 0（engine.js:2008）
+  if tune.mode == "master" then return MIN_FALL_MS end   -- 大师：固定 20G（engine.js:2009）
   local lv = math.max(1, level)
   local f = 0.8 - (lv - 1) * 0.007
   local raw = math.max(0.01, math.max(0.05, f) ^ (lv - 1) * 1000)
@@ -653,7 +1131,18 @@ local function fallInterval()
   if not held.soft then return speedMs() end
   return math.min(speedMs(), softIv)
 end
-local function lockDelayMs() return tune.lock end
+-- 锁定延迟：19 级及以前完全用设置值；20 级起每级取「设置值」与「该级 M 档表值」的较小值
+-- （engine.js:204-215 lockTableIndex / lockDelayMs）
+local function lockDelayMs()
+  if endlessRules() then return math.huge end   -- 练习 / 反噬 / 核弹：不自动锁定
+  local slider = math.max(0, tune.lock or 0)
+  local lv = math.max(1, level)
+  if lv < 20 then return slider end
+  local idx = math.min(#HIGH_LOCK_MS, lv - 19)
+  local tv = HIGH_LOCK_MS[idx]
+  if tv == nil then return slider end
+  return math.min(slider, tv)
+end
 local function playerCanFall() return cur ~= nil and not clearing and fits(cur.type, cur.rot, cur.x, cur.y + 1) end
 
 local softCatchUpFrame = false
@@ -707,13 +1196,16 @@ local function fieldStepFall(dt, fallMs, lockMs)
 end
 
 local function retryTapBuffer()
-  if not cur or clearing then return end
+  if not cur or clearing or forceLock then return end
   for _, k in ipairs({ "L", "R" }) do
     local st = held[k]
-    if st.down and st.tap then
+    -- 只补「当前生效侧」且仍按住的方向；DAS 已经试过并被挡住的交给 releaseWallBlock
+    if (st.dcd or 0) > 0 then
+      -- DCD 窗口内不补（和普通横移一样）
+    elseif st.down and st.tap and (not st.blocked) and held.active == k then
       local x0 = cur.x
       tryMove(k == "L" and -1 or 1, 0)
-      if cur.x ~= x0 then st.tap = false end
+      if cur and cur.x ~= x0 then st.tap = false end
     end
   end
 end
@@ -722,6 +1214,10 @@ local function stepHorizontalMoves()
   for _, k in ipairs({ "L", "R" }) do
     local st = held[k]
     if st.down then
+      -- DCD 窗口内不移动、不续 ARR（engine.js stepHorizontalMoves 同口径）
+      if (st.dcd or 0) > 0 then
+        -- skip
+      else
       local guard = 0
       while held.active == k and not st.blocked and not forceLock and st.t >= st.next and guard < 30 do
         guard = guard + 1
@@ -729,6 +1225,7 @@ local function stepHorizontalMoves()
         st.tap = false
         if tune.arr == 0 then st.next = st.t else st.next = st.next + math.max(tune.arr, 1) end
         softDropCatchUp()
+      end
       end
     end
   end
@@ -742,19 +1239,23 @@ local function pressShift(side)
   st.next = tune.das
   st.blocked = false
   st.charged = false
+  st.dcd, st.dcdT = 0, 0      -- 新按下 = 重新蓄 DAS（不吃上一块的 DCD）
   local other = (side == "L") and held.R or held.L
   other.tap = false
+  st.pending = (cur == nil)   -- 场上没有方块（消行 / 出块窗口里按下）：这一格留到出块时补
   held.active = side
-  if not cur then return end
+  if st.pending then st.tap = false; return end
   local x0 = cur.x
   tryMove(side == "L" and -1 or 1, 0)
-  st.tap = (cur ~= nil and cur.x == x0)
+  st.tap = (x0 ~= nil and cur ~= nil and cur.x == x0)
 end
 local function releaseShift(side)
   local st = held[side]
   if not st.down then return end
   st.down = false
+  st.pending = false
   st.tap = false
+  st.dcd, st.dcdT = 0, 0      -- 松开就取消 DCD 窗口
   if held.active == side then
     local other = (side == "L") and held.R or held.L
     held.active = other.down and (side == "L" and "R" or "L") or nil
@@ -765,14 +1266,779 @@ local function updateHeldClock(dt)
   for _, k in ipairs({ "L", "R" }) do
     local st = held[k]
     if st.down then
-      st.t = st.t + dt
-      if st.t >= st.next then st.charged = true end
+      -- DCD 窗口内：DAS 充能冻结在接续瞬间的进度（窗口时间不算进按住时长）
+      if (st.dcd or 0) > 0 then
+        st.dcd = st.dcd - dt
+        if st.dcd < 0 then st.dcd = 0 end
+        st.t = st.dcdT or st.t
+        st.charged = st.t >= st.next
+      else
+        st.t = st.t + dt
+        if st.t >= st.next then st.charged = true end
+      end
     end
   end
 end
 
+-- 预输入（engine.js:369-435 / 1096-1113 / 1578）
+-- 键盘物理状态：keydown 记、keyup 清（原版 keyPhys）
+phys = { cw = false, ccw = false, hold = false }
+local pre = { cw = false, ccw = false, lastDir = 0, hold = false }
+local function preInWindow() return clearing ~= nil or spawnWait ~= nil or spawnHold end
+-- which = "rotate"（cw/ccw）或 "hold"（暂存）；两项独立设置
+local function preMode(which)
+  local m = (which == "hold") and tune.preHold or tune.preRotate
+  if m ~= "off" and m ~= "hold" and m ~= "click" then m = "click" end
+  return m
+end
+preClear = function() pre.cw, pre.ccw, pre.hold, pre.lastDir = false, false, false, 0 end
+
+-- 按下：无论是否窗口内都记录物理状态；窗口内按模式武装（原版 setKeyPhys）
+pressPre = function(kind)
+  phys[kind] = true
+  if over then return false end
+  local mode = preMode((kind == "hold") and "hold" or "rotate")
+  if mode == "off" then return false end
+  if mode == "click" then
+    if not preInWindow() and not countdownActive then return false end   -- 倒计时也算窗口
+    if kind == "cw" then pre.cw = true; pre.lastDir = 1
+    elseif kind == "ccw" then pre.ccw = true; pre.lastDir = -1
+    else pre.hold = true end
+    return true
+  end
+  if kind == "cw" then pre.cw = true; pre.lastDir = 1
+  elseif kind == "ccw" then pre.ccw = true; pre.lastDir = -1
+  else pre.hold = true end
+  return preInWindow()
+end
+
+releasePre = function(kind)
+  phys[kind] = false
+  if preMode((kind == "hold") and "hold" or "rotate") ~= "hold" then return end
+  if kind == "cw" then pre.cw = false
+  elseif kind == "ccw" then pre.ccw = false
+  else pre.hold = false end
+end
+
+-- 锁定瞬间补捕物理按住状态（engine.js:1578 capturePreOnLock，仅按住型需要）
+capturePreOnLock = function()
+  if preMode("rotate") == "hold" then
+    if phys.cw then pre.cw = true; pre.lastDir = 1 end
+    if phys.ccw then pre.ccw = true; pre.lastDir = -1 end
+  end
+  if preMode("hold") == "hold" and phys.hold then pre.hold = true end
+end
+
+-- 人机对战「规则预设」的出块门控（engine.js turnSpawnBlockedFor）：
+--   lead = 任一方已放置块数比对手多 2 → 该方延迟出块，等对手追上
+--   alt  = 严格轮转，玩家先放
+--   pps  = 不按块数停顿（双方各自出块，只有对手的输入被 PPS 限速）
+local function playerSpawnBlocked()
+  if not Bot.on or tune.vsPreset == "pps" then return false end
+  if tune.vsPreset == "lead" then return pieces >= Bot.pieces + 2 end
+  if tune.vsPreset == "alt" then return pieces > Bot.pieces end
+  return false
+end
+
 resolvePreInput = function()
-  spawn(nil, false, 0)
+  -- 被规则预设挡住：先不结算预输入，等下一拍重试（视觉上就是「等对手」）
+  if playerSpawnBlocked() then
+    spawnWait = 0
+    return
+  end
+  local wantHold = pre.hold and preMode("hold") ~= "off"
+  local dir = 0
+  if preMode("rotate") ~= "off" then
+    if pre.cw and pre.ccw then dir = pre.lastDir
+    elseif pre.cw then dir = 1
+    elseif pre.ccw then dir = -1 end
+  end
+  preClear()
+  if wantHold and queue[1] ~= nil then
+    local incoming = table.remove(queue, 1)
+    table.remove(queueEnd, 1)
+    ensureQueue()
+    local prev = holdType
+    holdType = incoming
+    -- 预暂存 = 「下一块直接取出暂存位那块」：按**正常出块**结算（会抬 pending 垃圾），
+    -- 只是出的块换成先前暂存的那块；换出来的块仍不可再暂存（canHold 在 spawn 之后设回 false）。
+    -- 用户 2026-12-14：普通暂存与场上方块交换时不抬垃圾（fromHold=true），预暂存要抬。
+    spawn(prev, false, dir)
+    canHold = playerPracticeLike() and true or false
+    return
+  end
+  spawn(nil, false, dir)
+end
+
+
+-- 这两个给测试接口用（BF.botForceSpawn / botForceLock），其余辅助函数只在下面的 do 块里活着：
+-- 主 chunk 的 200 local 额度很紧，BOT 那十几个 local function 必须收进块作用域。
+local botSpawn, botLock
+do   -- ==== 7.8 对手场地（块作用域：辅助函数在这里面声明，出去就释放）
+-- ============================================================ 7.8 对手场地（人机对战）
+-- 一块独立的棋盘 + 独立 7-bag + 由 BFBOT 规划器（DeepSeek-Quad / Hydrogen-TSpin）驱动出招。
+-- 规则口径与玩家侧一致：同一套 SRS 踢墙 / 消行计分 / 攻击表；0 消行吃下最老一波攻击；
+-- 出块前抬起待受垃圾（同样整波同缺口列）；先被顶出的一方输。
+Bot = {
+  on = false, kind = nil,
+  board = nil, cur = nil, curSpawn = nil,
+  bag = {}, queue = {}, queueEnd = {}, seedState = 0,
+  holdType = nil, canHold = true,
+  score = 0, lines = 0, level = 1, combo = -1, b2b = false, b2bChain = 0, pieces = 0, tspins = 0,
+  over = false,
+  plan = nil, planIdx = 1, actAcc = 0,
+  spawnWait = nil, clearing = nil, clearAcc = 0,
+  pending = 0, atkQueue = {},
+}
+BOT_ACT_MS, BOT_SOFT_MS = 30, 20   -- 每步动作节拍（engine.js 对战预设：软降 20ms / 其它 30ms）
+-- 规划分片（不依赖时钟）：
+-- · 有 planBegin/planStep 的规划器走分层路径：每帧片数由 botTick 的 Bot.stepsPerFrame 决定。
+--   Quad 2026-12-15：每片粒度 = 根 BFS ≤96 节点 / 根落点 ≤4 / HOLD 根 BFS / seedLayer /
+--   一个 beam 父节点 / 一层排序 / 物化 ≤6 子节点。初始 16 片/帧、自适应上限 20
+--   （luanode 单步 p50≈5.3ms，约 12 帧算完一块；真机更快）。Hydrogen 保持 8 片/帧起手。
+-- · 下面两个预算只用于「没有 planBegin、退回协程」的规划器路径。
+BOT_PLAN_RESUMES_PER_FRAME = 12
+BOT_PLAN_BUDGET_MS = 6     -- 有可用时钟时的附加上限（没有 os.clock 时它是摆设）
+BOT_STEP_BUDGET_MS = 6     -- 预留；分层路径按片数驱动，不依赖这个毫秒预算
+
+-- 单调时钟（毫秒）；没有 os.clock 时退化成 0（语义上等于不分片）
+local function nowMs()
+  if os ~= nil and os.clock ~= nil then return os.clock() * 1000 end
+  return 0
+end
+
+-- 协程可用性：千星的 Lua 沙箱**不一定有 coroutine 库**。
+-- 没有就直接同步调用规划器（一帧算完、会有卡顿，但至少能动），
+-- 不能用它的话每帧都会抛错 → 表现为「对手出了一块就再也不动」。
+local HAS_CO = (type(coroutine) == "table" and type(coroutine.create) == "function"
+  and type(coroutine.resume) == "function" and type(coroutine.status) == "function")
+
+-- 没有协程时，规划只能「一帧算完」→ 按实测耗时自动降档（棋力换流畅）。
+-- 有 os.clock 就自动测：单次 > SLOW_MS 降一档，< FAST_MS 升一档，来回最多走一遍。
+BOT_PLAN_LEVELS = {
+  { 6, 24, 32 },   -- 0 2026-12-15 原版强度（动态井 + 六块视野）
+  { 4, 12, 20 },
+  { 4, 10, 16 },
+  { 3, 8, 12 },
+  { 3, 6, 8 },
+  { 2, 4, 4 },
+}
+BOT_SLOW_MS, BOT_FAST_MS = 16, 6   -- 一帧 16.7ms：超过一帧就降档
+
+local function applyPlanLevel(kind, lv)
+  local t = BOT_PLAN_LEVELS[lv]
+  if t == nil then return end
+  if kind == "quad" and BFBOT ~= nil and BFBOT.quad ~= nil and BFBOT.quad.setTuning ~= nil then
+    BFBOT.quad.setTuning({ depth = t[1], beam = t[2], keep = t[3] })
+  elseif kind == "hydrogen" and BFBOT ~= nil and BFBOT.hydrogen ~= nil
+      and BFBOT.hydrogen.setTuning ~= nil then
+    BFBOT.hydrogen.setTuning({
+      depth = math.max(2, t[1]), beam = t[2], keep = t[3],
+      beamByD = { t[2] + 6, t[2] + 4, t[2] + 2, t[2], math.max(2, t[2] - 2), math.max(2, t[2] - 4) },
+    })
+  end
+  print(string.format("BOT 降档 %s -> Lv%d depth=%d beam=%d keep=%d",
+    tostring(kind), lv, t[1], t[2], t[3]))
+end
+
+local function botRand()
+  if Bot.seedState == 0 then return math.random() end
+  local x = Bot.seedState
+  x = (x ~ (x << 13)) & 0xFFFFFFFF
+  x = (x ~ (x >> 17)) & 0xFFFFFFFF
+  x = (x ~ (x << 5)) & 0xFFFFFFFF
+  Bot.seedState = x
+  return x / 4294967296
+end
+local function botRefill()
+  if #Bot.bag == 0 then
+    Bot.bag = { table.unpack(TYPES) }
+    for i = #Bot.bag, 2, -1 do
+      local j = math.floor(botRand() * i) + 1
+      Bot.bag[i], Bot.bag[j] = Bot.bag[j], Bot.bag[i]
+    end
+  end
+end
+local function botEnsureQueue()
+  while #Bot.queue < 6 do
+    botRefill()
+    Bot.queue[#Bot.queue + 1] = table.remove(Bot.bag)
+    Bot.queueEnd[#Bot.queueEnd + 1] = (#Bot.bag == 0)
+  end
+end
+local function botFits(type, rot, x, y) return boardFitsOn(Bot.board, type, rot, x, y) end
+local function botGhostY()
+  local y = Bot.cur.y
+  while botFits(Bot.cur.type, Bot.cur.rot, Bot.cur.x, y + 1) do y = y + 1 end
+  return y
+end
+
+local function botReset(seed)
+  Bot.board = makeBoard()
+  Bot.bag, Bot.queue, Bot.queueEnd = {}, {}, {}
+  -- 对手的随机流由本局种子派生（engine.js:732 botBagState）
+  local s = ((seed or 1) ~ 0x517CC1B7) & 0xFFFFFFFF
+  if s == 0 then s = 1 end
+  Bot.seedState = s
+  Bot.cur, Bot.curSpawn = nil, nil
+  Bot.holdType, Bot.canHold = nil, true
+  Bot.lines, Bot.level = 0, 1
+  Bot.combo, Bot.b2b, Bot.b2bChain = -1, false, 0
+  Bot.pieces, Bot.tspins = 0, 0
+  Bot.spawned = 0   -- 出块计数（只用于格子 id，不显示）
+  Bot.lastSpawnMs = nil   -- 新局第一次出块不受 PPS 节流
+  Bot.gravityAcc, Bot.lockAcc = 0, 0
+  Bot.over = false
+  Bot.atkQueue, Bot.pending, Bot.staged = {}, 0, {}   -- 攻击条 / 待抬行 / 混战待生效
+  Bot.plan, Bot.planIdx, Bot.actAcc = nil, 1, 0
+  Bot.planCo = nil   -- 丢弃上一步未算完的分片计划
+  Bot.stepped = nil  -- 丢弃未算完的分层计划
+  Bot.spawnWait, Bot.clearing, Bot.clearAcc = nil, nil, 0
+  Bot.pending, Bot.atkQueue = 0, {}
+  botEnsureQueue()
+end
+
+local function botCollapse()
+  local set = {}
+  for _, r in ipairs(Bot.clearing) do set[r] = true end
+  local keep = {}
+  for r = 0, TOT - 1 do
+    if not set[r] then keep[#keep + 1] = Bot.board[r + 1] end
+  end
+  while #keep < TOT do
+    local row = {}
+    for c = 1, COLS do row[c] = 0 end
+    table.insert(keep, 1, row)
+  end
+  Bot.board = keep
+end
+
+-- 对手抬垃圾：整波同缺口列；顶出返回 true
+local function botRiseGarbage(lines, hole)
+  local go = tune.garbageOutline
+  pieceUid = pieceUid + 2
+  local gLeftId, gRightId = pieceUid - 1, pieceUid
+  for i = 1, lines do
+    local top = Bot.board[1]
+    for c = 1, COLS do
+      if top[c] ~= 0 then Bot.over = true; return true end
+    end
+    table.remove(Bot.board, 1)
+    local row = {}
+    local rowL, rowR = gLeftId, gRightId
+    if go == "row" then
+      pieceUid = pieceUid + 2
+      rowL, rowR = pieceUid - 1, pieceUid
+    end
+    for c = 1, COLS do
+      if (c - 1) == hole then
+        row[c] = 0
+      elseif go == "none" then
+        row[c] = { t = "G", id = -99 }
+      else
+        row[c] = { t = "G", id = ((c - 1) < hole) and rowL or rowR }
+      end
+    end
+    Bot.board[#Bot.board + 1] = row
+  end
+  return false
+end
+
+botSpawn = function(type, fromHold)
+  -- 规则预设的出块门控（只挡「从队列出新块」，hold 换牌不受限）
+  if not fromHold and Bot.on then
+    if tune.vsPreset == "lead" and Bot.pieces >= pieces + 2 then return end
+    if tune.vsPreset == "alt" and Bot.pieces >= pieces then return end
+  end
+  if not fromHold and Bot.pending > 0 then
+    local g = Bot.pending
+    Bot.pending = 0
+    if botRiseGarbage(g, math.floor(garbRand() * COLS)) then return end
+  end
+  botEnsureQueue()
+  local t = type
+  if not t then
+    t = table.remove(Bot.queue, 1)
+    table.remove(Bot.queueEnd, 1)
+  end
+  local spot = findSpawnSpotOn(Bot.board, t, 0)
+  if not spot then Bot.over = true; return end
+  -- ★ 落块数只统计「已经落下的块」（和玩家侧 pieces 同口径、也和面板显示一致）；
+  --   出块计数单独用 Bot.spawned（只用来给格子发唯一 id，不显示）。
+  Bot.spawned = (Bot.spawned or 0) + 1
+  Bot.lastSpawnMs = Bot.clockMs or 0
+  Bot.cur = { type = t, rot = spot.rot, x = spot.x, y = spot.y, uid = Bot.spawned }
+  Bot.curSpawn = { rot = spot.rot, x = spot.x, y = spot.y }
+  Bot.lastAction, Bot.lastKick = "spawn", spot.kick or 0   -- engine.js:1073
+  -- 出块时重置下落 / 锁定累计（和玩家侧 spawn 一致：engine.js spawn 里 gravityAcc/lockAcc 清零）
+  Bot.gravityAcc, Bot.lockAcc = 0, 0
+  if not fromHold then Bot.canHold = true end
+  Bot.plan, Bot.planIdx, Bot.actAcc = nil, 1, 0
+  Bot.planCo = nil   -- 丢弃上一步未算完的分片计划
+  Bot.stepped = nil  -- 丢弃未算完的分层计划
+end
+
+-- 对手消行计分 / 攻击（与玩家同一套表；对手不主动做 T-Spin，按普通消行算）
+botLock = function()
+  local c0 = Bot.cur
+  -- ★ T-Spin 必须在写入方块**之前**判定（engine.js:1559 先 detectSpin 再写盘）：
+  -- 否则 T 朝下时它自己的两个上角会被算成"已填"，判定就错了。
+  local spin = { spin = false, mini = false }
+  if c0.type == "T" and Bot.lastAction == "rotate" then
+    local cs = tSpinCornersOn(Bot.board, c0.rot, c0.x, c0.y)
+    if cs.filled >= 3 then
+      local mini = not cs.frontBoth
+      if Bot.lastKick == 4 then mini = false end
+      spin = { spin = true, mini = mini }
+    end
+  end
+  Bot.spinLast = spin
+  Bot.pieces = Bot.pieces + 1      -- 落块数 = 已落下的块（面板显示的就是这个）
+  for _, p in ipairs(occupied(c0.type, c0.rot, c0.x, c0.y)) do
+    local c, r = p[1], p[2]
+    if r >= 0 and r < TOT and c >= 0 and c < COLS then
+      Bot.board[r + 1][c + 1] = { t = c0.type, id = c0.uid }
+    end
+  end
+  local full = {}
+  for r = 0, TOT - 1 do
+    local s = true
+    for c = 0, COLS - 1 do
+      if Bot.board[r + 1][c + 1] == 0 then s = false; break end
+    end
+    if s then full[#full + 1] = r end
+  end
+  local n = #full
+  if n > 0 then Bot.lines = Bot.lines + n end
+  -- 全消判定（塌陷后全空）
+  local perfect = false
+  if n > 0 then
+    local set = {}
+    for _, r in ipairs(full) do set[r] = true end
+    perfect = true
+    for r = 0, TOT - 1 do
+      if not set[r] then
+        for c = 0, COLS - 1 do
+          if Bot.board[r + 1][c + 1] ~= 0 then perfect = false; break end
+        end
+      end
+      if not perfect then break end
+    end
+  end
+  local hard = n >= 4 or perfect or (spin.spin and n > 0)
+  local isB2B = n > 0 and hard and Bot.b2b
+  local extra = (n > 0) and comboAttack(Bot.combo + 1) or 0
+  -- ★ 对手**不计分**：原版 BOT 的统计里就没有 score（只有 pieces/lines/atk/taken/maxH/spin），
+  -- 而且真要对齐就得连软降/硬降的分数一起算（+1/+2 每格），否则永远对不上 —— 干脆不显示。
+  -- 这里只维护攻击/连击链需要的状态。
+  if n > 0 then
+    Bot.b2b = hard
+    Bot.combo = Bot.combo + 1
+  else
+    Bot.combo = -1
+  end
+  if n > 0 and hard then
+    Bot.b2bChain = isB2B and (Bot.b2bChain + 1) or 0
+  elseif n > 0 then
+    Bot.b2bChain = 0
+  end
+  Bot.cur = nil
+  Bot.sinceLockMs = 0
+  if n > 0 then
+    Bot.clearing, Bot.clearAcc = full, 0
+  else
+    Bot.spawnWait = 0
+  end
+  -- 攻击：先抵消自己的待受，剩下的打给玩家。
+  local atk = attackLines(n, spin, isB2B, perfect, extra)
+  if n > 0 and atk > 0 then
+    Bot.staged = Bot.staged or {}
+    local left = resolveAttack(Bot.atkQueue, Bot.staged, playerAtk, playerAtkStaged, atk)
+    print(string.format("BOT ATK %d%s → 玩家待受 %d", left,
+      (spin.spin and (spin.mini and " (T-Spin Mini)" or " (T-Spin)") or "")
+        .. (ppsAtkStagedMode() and " [500ms 待生效]" or ""), #playerAtk))
+  elseif n == 0 and #Bot.atkQueue > 0 then
+    local g = table.remove(Bot.atkQueue, 1)
+    Bot.pending = Bot.pending + g
+    print(string.format("BOT EAT %d pending=%d", g, Bot.pending))
+  end
+end
+
+-- 给规划器准备 state（0 基，格式与 JS / Lua 规划器一致）
+local function botMakeState()
+  local st = { board = {}, cur = nil, next = {}, hold = Bot.holdType, canHold = Bot.canHold }
+  for r = 0, TOT - 1 do
+    local row, src = {}, Bot.board[r + 1]
+    for c = 0, COLS - 1 do
+      local cell = src[c + 1]
+      row[c] = (cell ~= 0 and cell ~= nil) and cell.t or false
+    end
+    st.board[r] = row
+  end
+  if Bot.cur then
+    st.cur = { type = Bot.cur.type, rot = Bot.cur.rot, x = Bot.cur.x, y = Bot.cur.y }
+  end
+  for i = 1, 5 do st.next[i] = Bot.queue[i] end
+  st.b2b = Bot.b2b
+  st.combo = Bot.combo
+  return st
+end
+
+local function botDo(act)
+  local c = Bot.cur
+  if c == nil then return end
+  if act == "left" then
+    if botFits(c.type, c.rot, c.x - 1, c.y) then c.x = c.x - 1; Bot.lastAction = "move" end
+  elseif act == "right" then
+    if botFits(c.type, c.rot, c.x + 1, c.y) then c.x = c.x + 1; Bot.lastAction = "move" end
+  elseif act == "soft" then
+    if botFits(c.type, c.rot, c.x, c.y + 1) then c.y = c.y + 1; Bot.lastAction = "move" end
+  elseif act == "cw" or act == "ccw" then
+    local dir = (act == "cw") and 1 or -1
+    local from = c.rot
+    local to = (from + dir + 4) % 4
+    local tbl = kickTable(c.type)[tostring(from) .. tostring(to)]
+    for ki, k in ipairs(tbl or {}) do
+      if botFits(c.type, to, c.x + k[1], c.y + k[2]) then
+        c.x, c.y, c.rot = c.x + k[1], c.y + k[2], to
+        -- T-Spin 判定要用「最后一次动作是旋转」+「第几号踢墙」（engine.js lastAction/lastKick）。
+        -- 引擎 BOT 侧 lastKick 是 indexOf 的 0 基结果，所以这里 ki-1（Mini 规则比的是 ==4）。
+        Bot.lastAction, Bot.lastKick = "rotate", ki - 1
+        break
+      end
+    end
+  elseif act == "hold" then
+    if Bot.canHold then
+      local prev = Bot.holdType
+      Bot.holdType = c.type
+      Bot.canHold = false
+      Bot.cur = nil
+      botSpawn(prev, true)
+    end
+  elseif act == "hard" then
+    -- 和 engine.js 一致：硬降真的移动了才把 lastAction 改成 "drop"
+    -- （旋转入位、位移为 0 的硬降保留 "rotate"，T-Spin 才算数）
+    local gy = botGhostY()
+    if gy ~= c.y then
+      c.y = gy
+      Bot.lastAction = "drop"
+    end
+    botLock()
+  end
+end
+
+-- 对手每帧推进（消行等待 → 出块间隔 → 按节拍执行规划动作）
+-- PPS 控速：相邻两次**出块**之间至少 1000/pps 毫秒。
+-- 注意必须是「出块→出块」：如果按「落锁→出块」算，BOT 规划+执行动作的时间会叠加在
+-- 等待之外，实际速度就掉到设定值的一半（实测 1.2 只有 0.85）。这里 PPS 是**上限**。
+local function botPpsWaitOk()
+  if tune.vsPreset ~= "pps" then return true end
+  local pps = math.max(0.2, math.min(8, tonumber(tune.vsPps) or 1.2))
+  local gap = (Bot.clockMs or 0) - (Bot.lastSpawnMs or -1e9)
+  return gap >= (1000 / pps)
+end
+
+function botTick(dt)
+  if not Bot.on or Bot.over or over then return end
+  -- 两个时钟：sinceLockMs（距上次落锁）/ clockMs（全局累计，用于出块节拍）
+  Bot.sinceLockMs = (Bot.sinceLockMs or 0) + dt
+  Bot.clockMs = (Bot.clockMs or 0) + dt
+  if Bot.clearing ~= nil then
+    Bot.clearAcc = Bot.clearAcc + dt
+    if Bot.clearAcc >= tune.clearWait then
+      botCollapse()
+      Bot.clearing = nil
+      Bot.spawnWait = 0
+    end
+    return
+  end
+  if Bot.spawnWait ~= nil then
+    Bot.spawnWait = Bot.spawnWait + dt
+    if Bot.spawnWait >= math.max(0, tune.spawnWait) then
+      if not botPpsWaitOk() then return end   -- 出块间隔没到：继续等（消行/出块等待已走完）
+      Bot.spawnWait = nil
+      botSpawn(nil)
+    end
+    return
+  end
+  if Bot.cur == nil then
+    -- ★ PPS 控速只限制「每块之间的最小间隔」，等价于 engine.js 的「下一块不早于 …」。
+    -- 之前把节流放在动作/规划之前，等于每块额外多等 1000/pps，实际速度只有设定值的一半。
+    if not botPpsWaitOk() then return end
+    botSpawn(nil)
+    return
+  end
+  -- ★ 混战场地规则（PPS 控速）下对手也有重力：engine.js BotField.gravityOn = versusPpsFieldRules()
+  -- 即「1 级重力 1000ms/格 + 锁定 500ms」，对手的块会自己往下掉、落地后自动锁定。
+  if not endlessRules() and Bot.cur ~= nil then
+    Bot.gravityAcc = (Bot.gravityAcc or 0) + dt
+    local iv = speedMs()
+    if Bot.gravityAcc >= iv then
+      Bot.gravityAcc = 0
+      if botFits(Bot.cur.type, Bot.cur.rot, Bot.cur.x, Bot.cur.y + 1) then
+        Bot.cur.y = Bot.cur.y + 1
+        Bot.lockAcc = 0
+        Bot.lastAction = "fall"
+      end
+    end
+    if not botFits(Bot.cur.type, Bot.cur.rot, Bot.cur.x, Bot.cur.y + 1) then
+      Bot.lockAcc = (Bot.lockAcc or 0) + dt
+      if Bot.lockAcc >= tune.lock then
+        botLock()
+        return
+      end
+    else
+      Bot.lockAcc = 0
+    end
+  end
+  -- ------------------------------------------------------------------ 规划（时间分片）
+  -- 千星只有客户端 Lua（服务端只有节点图），规划器搬不到服务端，只能在这里跑。
+  -- 为避免「一次 plan 卡住整帧」，把 plan 放进协程，每帧只给 BOT_PLAN_BUDGET_MS 毫秒预算，
+  -- 算不完下一帧继续（规划期间对手那块原地等着，玩家侧完全不受影响）。
+  -- 规划器里没有让出点时，第一次 resume 就会跑完 —— 退化成原来的「一帧算完」但不报错。
+  if Bot.plan == nil then
+    local f = BFBOT and BFBOT[Bot.kind]
+    if f ~= nil and f.planBegin ~= nil then
+      -- ★ 首选：规划器自带「按层可中断」接口（不依赖协程）。
+      -- 每帧推进「自适应片数」：不同规划器单片成本差很多
+      -- （quad 一片 = 一个父节点；hydrogen 一片 = 一个落点，片数 1400~5200）。
+      -- 按「一块计划用了几帧」自动调：太多帧就加倍，太少就减半。不依赖 os.clock。
+      if not Bot.stepped then
+        f.planBegin(botMakeState())
+        Bot.stepped = true
+        Bot.stepFrames = 0        -- 一共推进了多少个分片
+        Bot.planFramesUsed = 0    -- 一共占了多少帧（自适应用）
+        Bot.stepsPerFrame = Bot.stepsPerFrame or 8
+      end
+      local done = false
+      local nSteps = 0
+      local budget = Bot.stepsPerFrame or 8
+      -- quad 新搜索（2026-12-15）单片更小但片数更多（约 180 片/块）：
+      -- 初值 16 片/帧 ≈ 12 帧算完一块；自适应爬坡上限 20 片，避免一帧塞进几十片。
+      local maxBudget = (Bot.kind == "quad") and 20 or 4096
+      -- 迟滞：一个计划已经占了很多帧还没算完（首块 / 刚换规划器），本帧临时多给 8 倍，
+      -- 否则 hydrogen 这种「一片 = 一个落点、单块 4000 片」的第一块要算上百帧（对手像冻住）。
+      if (Bot.planFramesUsed or 0) > 40 then budget = math.min(maxBudget, budget * 8) end
+      while nSteps < budget do
+        local more = f.planStep()
+        nSteps = nSteps + 1
+        Bot.stepFrames = (Bot.stepFrames or 0) + 1
+        if more == false then done = true; break end
+      end
+      Bot.planFramesUsed = (Bot.planFramesUsed or 0) + 1
+      if done then
+        local frames = Bot.planFramesUsed or 1
+        if frames > 20 then
+          Bot.stepsPerFrame = math.min(maxBudget, budget * 4)   -- 片数极多的规划器（hydrogen）快速爬坡
+        elseif frames < 6 and budget > 4 then
+          Bot.stepsPerFrame = math.max(4, math.floor(budget / 2))
+        end
+        Bot.stepped = nil
+        local plan = f.planResult()
+        if type(plan) ~= "table" or #plan == 0 then plan = { "hard" } end
+        Bot.plan, Bot.planIdx = plan, 1
+        Bot.planN = (Bot.planN or 0) + 1
+        Bot.planMaxFrames = math.max(Bot.planMaxFrames or 0, frames)
+        print(string.format("PLAN %s 分层 %d 片 / %d 帧（每帧 %d 片，最慢 %d 帧）",
+          tostring(Bot.kind), Bot.stepFrames or 0, frames, budget, Bot.planMaxFrames))
+      else
+        return
+      end
+    elseif not HAS_CO then
+      -- 没有协程库：直接同步算（一帧算完），保证 BOT 能动
+      local f = BFBOT and BFBOT[Bot.kind]
+      local plan = nil
+      local hasClock = (os ~= nil and os.clock ~= nil)
+      local t0 = hasClock and (os.clock() * 1000) or 0
+      if f ~= nil then
+        local ok, res = pcall(f.plan, botMakeState())
+        plan = ok and res or nil
+      end
+      if hasClock then
+        local ms = (os.clock() * 1000) - t0
+        Bot.planMsMax = math.max(Bot.planMsMax or 0, ms)
+        Bot.planMsSum = (Bot.planMsSum or 0) + ms
+        Bot.planN = (Bot.planN or 0) + 1
+        print(string.format("PLAN %s 同步 %.1fms (max %.1f / avg %.1f)", tostring(Bot.kind),
+          ms, Bot.planMsMax, Bot.planMsSum / Bot.planN))
+        -- 自动降档：太慢就降一级，明显有余量就升一级（避免一上来就把棋力砍掉）
+        local lv = Bot.planLevel or 0
+        if ms > BOT_SLOW_MS and lv < #BOT_PLAN_LEVELS - 1 then
+          Bot.planLevel = lv + 1
+          applyPlanLevel(Bot.kind, Bot.planLevel)
+        elseif ms < BOT_FAST_MS and lv > 0 then
+          Bot.planLevel = lv - 1
+          applyPlanLevel(Bot.kind, Bot.planLevel)
+        end
+      end
+      if type(plan) ~= "table" or #plan == 0 then plan = { "hard" } end
+      Bot.plan, Bot.planIdx = plan, 1
+    else
+    if Bot.planCo == nil then
+      local f = BFBOT and BFBOT[Bot.kind]
+      local st = botMakeState()
+      Bot.planCo = coroutine.create(function()
+        if f == nil then return { "hard" } end
+        return f.plan(st)
+      end)
+      Bot.planCoMs = 0     -- 这块计划累计消耗（所有分片相加）
+      Bot.planCoN = 0      -- 分片数
+    end
+    -- ★ 每帧最多推进 N 个分片 —— **不依赖 os.clock**。
+    -- 之前按「时间预算」切，但沙箱里 os.clock 可能不存在/分辨率太粗（返回 0），
+    -- 于是 frameMs 永远到不了阈值 → 一帧内把整个计划跑完 → 仍会卡顿。
+    -- 分片计数是确定性的：每个分片只处理规划器里的 16 个节点，成本有上界。
+    local frameMs, frames = 0, (Bot.planFrames or 0)
+    local resumes = 0
+    while Bot.planCo ~= nil and coroutine.status(Bot.planCo) ~= "dead" do
+      local t0 = nowMs()
+      local ok, res = coroutine.resume(Bot.planCo)
+      local sliceMs = nowMs() - t0
+      Bot.planCoMs = (Bot.planCoMs or 0) + sliceMs
+      Bot.planCoN = (Bot.planCoN or 0) + 1
+      frameMs = frameMs + sliceMs
+      resumes = resumes + 1
+      if not ok then
+        print("PLAN 协程失败：" .. tostring(res))
+        Bot.planCo, Bot.plan = nil, { "hard" }
+        Bot.planIdx = 1
+        break
+      end
+      if coroutine.status(Bot.planCo) == "dead" then
+        Bot.planCo = nil
+        local plan = res
+        if type(plan) ~= "table" or #plan == 0 then plan = { "hard" } end
+        Bot.plan, Bot.planIdx = plan, 1
+        local ms = Bot.planCoMs or 0
+        Bot.planMsMax = math.max(Bot.planMsMax or 0, ms)
+        Bot.planMsSum = (Bot.planMsSum or 0) + ms
+        Bot.planN = (Bot.planN or 0) + 1
+        Bot.lastFramePlanMs = frameMs
+        print(string.format("PLAN %s 共 %.1fms / %d 片 / %d 帧，本帧 %.1fms (max %.1f / avg %.1f)",
+          tostring(Bot.kind), ms, Bot.planCoN or 0, frames + 1, frameMs,
+          Bot.planMsMax, Bot.planMsSum / Bot.planN))
+        Bot.planFrames = 0
+        break
+      end
+      if resumes >= BOT_PLAN_RESUMES_PER_FRAME then
+        Bot.planFrames = frames + 1
+        Bot.lastFramePlanMs = frameMs
+        return                 -- 本帧分片数用完，下一帧接着算
+      end
+    end
+    Bot.planFrames = frames
+    end
+  end
+  if Bot.plan == nil then return end   -- 还在算（对手原地等待）
+  Bot.actAcc = Bot.actAcc + dt
+  local plan = Bot.plan   -- 固定这一块的计划：hold 换牌会把它置 nil（新块要重新规划）
+  while Bot.cur ~= nil and Bot.plan == plan and Bot.planIdx <= #plan do
+    local act = plan[Bot.planIdx]
+    local cost = (act == "soft") and BOT_SOFT_MS or BOT_ACT_MS
+    if Bot.actAcc < cost then break end
+    Bot.actAcc = Bot.actAcc - cost
+    Bot.planIdx = Bot.planIdx + 1
+    botDo(act)
+  end
+  -- 规划用完了还没落块：补一次硬降（规划器本来就会以 hard 结尾，这里只是兜底）
+  if Bot.cur ~= nil and Bot.plan == plan and Bot.planIdx > #plan then botDo("hard") end
+end
+
+function botStart(kind, seed)
+  Bot.kind = kind
+  Bot.on = (kind ~= nil)
+  botReset(seed)
+  if kind == "quad" then
+    Bot.stepsPerFrame = 16       -- 新 Quad 更小的片 + 更多片数；见上面对 maxBudget 的说明
+  elseif kind == "hydrogen" then
+    Bot.stepsPerFrame = 8        -- 保持 Hydrogen 原来的起手值
+  end
+  print(string.format("BOT start kind=%s 协程=%s", tostring(kind),
+    HAS_CO and "yes" or "NO（同步模式，会卡顿但能动）"))
+  -- 没有协程 = 每次出块都同步算完，真机上会卡一下（高速操作时尤其明显）。
+  -- 起手先用中等档（Lv2），之后由实测耗时自动加减档：默认满强度仍保留在 Lv0
+  -- （差分测试按 Lv0 的默认参数跑）。
+  local f = BFBOT and BFBOT[kind]
+  if f ~= nil and f.planBegin ~= nil then
+    -- 有分层接口：不需要降档，每帧只推一层
+    Bot.planLevel = 0
+    if f.setTuning ~= nil then
+      if kind == "quad" then
+        f.setTuning({ depth = 6, beam = 24, keep = 32 })
+      else
+        -- 保持 Hydrogen 原有的起手调参，不随 Quad 本轮默认值联动
+        f.setTuning({ depth = 5, beam = 18, keep = 24 })
+      end
+    end
+  elseif not HAS_CO then
+    Bot.planLevel = 2
+    applyPlanLevel(kind, 2)
+  else
+    Bot.planLevel = 0
+  end
+end
+
+function botStop()
+  Bot.on, Bot.kind = false, nil
+  Bot.board = makeBoard()
+  Bot.cur, Bot.clearing, Bot.spawnWait = nil, nil, nil
+  Bot.plan = nil
+end
+
+end   -- ==== 7.8 结束
+-- ============================================================ 7.5 倒计时（engine.js:1806-1901）
+countdownActive, countdownMs, countdownN, countdownLabel = false, 0, 0, nil
+local COUNT_MS = 3000
+
+startGameCountdown = function(label)
+  countdownActive = true
+  countdownMs = 0
+  countdownN = 3
+  countdownLabel = label or "准备开始"
+  print("COUNTDOWN 3")
+end
+
+-- 把倒计时期间按住的横移折算成 DAS 蓄力（最多算到 DAS 满，engine.js:1885）
+local function capHeldAtSpawn()
+  local das = math.max(0, tune.das)
+  for _, k in ipairs({ "L", "R" }) do
+    local st = held[k]
+    if st.down then
+      local charged = math.min(math.max(0, st.t), das)
+      st.t = charged
+      st.next = math.max(das, charged + math.max(tune.arr, 1))
+      st.charged = false
+      st.blocked = false
+    end
+  end
+end
+
+-- 倒计时结束时的预输入结算（engine.js:1870-1882）：先出第一块；预暂存则换牌后出，预旋转作用在最终块上
+local function spawnFirstWithPre()
+  local rotOn = preMode("rotate") ~= "off"
+  local dir = 0
+  if rotOn then
+    if pre.cw and pre.ccw then dir = pre.lastDir
+    elseif pre.cw then dir = 1
+    elseif pre.ccw then dir = -1 end
+  end
+  local holdOn = pre.hold and preMode("hold") ~= "off"
+  preClear()
+  if holdOn then
+    spawn(nil, false)
+    if cur then doHold() end
+    if cur and dir ~= 0 then tryRotate(dir) end
+  else
+    spawn(nil, false, dir)
+  end
+end
+
+spawnFirstAfterCountdown = function()
+  capHeldAtSpawn()
+  if pre.cw or pre.ccw or pre.hold then spawnFirstWithPre() else spawn(nil, false) end
+  if not cur and not over then spawn(nil, false) end   -- 防御：别把第一块吞了
+  countdownActive = false
+  print("COUNTDOWN done")
 end
 
 local function reset(spawnFirst)
@@ -780,8 +2046,11 @@ local function reset(spawnFirst)
   bag, queue, queueEnd = {}, {}, {}
   holdType, canHold = nil, true
   bagSeedState = bagSeedIn
+  garbSetSeed(bagSeedIn)
   score, lines, level = 0, 0, 1
   combo, b2b, tspins = -1, false, 0
+  b2bChain = 0
+  b2bShown, b2bChainShown = false, 0
   pieces = 0
   playMs = 0
   gravityAcc, lockAcc, lockResets, grounded = 0, 0, 0, false
@@ -789,11 +2058,22 @@ local function reset(spawnFirst)
   clearing, spawnWait, spawnHold = nil, nil, false
   cur, curSpawn = nil, nil
   over, paused, running = false, false, true
+  vsResult = nil
   pieceUid = 0
   lastClearText = ""
-  held.L = { down = false, t = 0, next = 0, blocked = false, charged = false, tap = false }
-  held.R = { down = false, t = 0, next = 0, blocked = false, charged = false, tap = false }
+  lastClearInfo = nil        -- 新局：清掉上一局的消行信息（全消演出也随之隐藏）
+  lastAutoLockAt = -1e9   -- 重开后防误硬降不应继承上一局的时刻（engine.js:1795）
+  clutchPending = false
+  -- 攻击 / 垃圾 / 波次：新局全部清零（engine.js:1790）
+  playerAtk, playerGarbagePending, backfirePending = {}, 0, 0
+  playerAtkStaged = {}   -- 混战规则的 500ms 待生效队列也要清
+  garbageTrainReset()
+  undoReset()
+  held.L = { down = false, t = 0, next = 0, blocked = false, charged = false, pending = false, tap = false }
+  held.R = { down = false, t = 0, next = 0, blocked = false, charged = false, pending = false, tap = false }
   held.active = nil
+  preClear()
+  phys.cw, phys.ccw, phys.hold = false, false, false
   held.soft = false
   ensureQueue()
   if spawnFirst then spawn(nil, false, 0) end
@@ -802,19 +2082,55 @@ local function reset(spawnFirst)
 end
 
 local DEBUG_KEYS = false   -- 调试键：CraftspersonKey43 = 预铺两行（仅联机自测，正式保持 false）
-local dbgFrame = 0
-local lastLogSec = -1
+local DBG = { frame = 0 }
+DBG.lastLogSec = -1
 local function update(dt)
   -- 千星 OnUpdate(dt) 是「秒」；engine.js 全部按毫秒，这里统一换成毫秒
   dt = (dt or 0) * 1000
-  dbgFrame = dbgFrame + 1
+  -- engine.js:2148：单帧最多按 100ms 结算。卡顿 / 切后台回来时不会把一大段时间
+  -- 一次性灌进重力与 DAS，否则会「一下掉好几格 / 一次滑好几格」。
+  if dt > 100 then dt = 100 end
+  matureAtkStaged()   -- 混战规则：把到点的 500ms 待生效攻击转成真攻击
+  DBG.frame = DBG.frame + 1
   local secNow = math.floor(playMs / 1000)
-  if secNow ~= lastLogSec then
-    lastLogSec = secNow
+  if secNow ~= DBG.lastLogSec then
+    DBG.lastLogSec = secNow
     print(string.format("TICK %.1fs cur=%s g=%.0f lock=%.0f wait=%s over=%s", playMs / 1000,
       cur and (cur.type .. "@" .. cur.x .. "," .. cur.y) or "-", gravityAcc, lockAcc, tostring(spawnWait), tostring(over)))
   end
   if not running or paused or over then refreshView(); return end
+  -- 对手场地：与 engine.js 一致 —— 倒计时期间整个循环在 playMs/tickBot 之前就 return 了
+  -- （engine.js:2151 `if(countdownActive){ updateHud(); draw(); drawMini(); return; }`）
+  if Bot.on and not countdownActive then
+    -- 包一层 pcall：BOT 内部任何异常都不该让对手「悄悄冻住」——
+    -- 第一次出错就把原因打进日志（真机上这是唯一能看到的线索）
+    local okB, errB = pcall(botTick, dt)
+    if not okB and not Bot.errShown then
+      Bot.errShown = true
+      print("BOT tick 异常：" .. tostring(errB))
+    end
+    if Bot.over and not over then
+      over = true; running = false; vsResult = "win"
+      print("VS WIN（对手顶出）")
+      if view.setOver then view.setOver(true) end
+      refreshView()
+      return
+    end
+  end
+  if countdownActive then
+    -- 倒计时只推进倒计时本身：playMs 不涨（「用时」不含这 3 秒），对手也不动
+    countdownMs = countdownMs + dt
+    -- ★ 倒计时里也要蓄 DAS（按住方向键就在充能；原版 updateHeldClock 按时间算，倒计时自然会计入）
+    updateHeldClock(dt)
+    local n = 3 - math.floor(countdownMs / 1000)
+    if n ~= countdownN then countdownN = n end
+    if countdownMs >= COUNT_MS then
+      countdownActive = false
+      spawnFirstAfterCountdown()
+    end
+    refreshView()
+    return
+  end
   if forceLock then
     forceLock = false
     if cur and not clearing then lockPiece() end
@@ -839,7 +2155,7 @@ local function update(dt)
 
   if forcedFall then
     local steps = 0
-    while steps < MAX_FALL and pieceLowestRow() <= lockFloorRow and fits(cur.type, cur.rot, cur.x, cur.y + 1) do
+    while steps < 20 and pieceLowestRow() <= lockFloorRow and fits(cur.type, cur.rot, cur.x, cur.y + 1) do
       cur.y = cur.y + 1; steps = steps + 1
     end
     gravityAcc = 0
@@ -881,437 +2197,412 @@ local function update(dt)
 end
 
 
--- ============================================================ 9. view
--- 只预定义 3 个模板（客户端控件模板列表里）：图片 / 文本框 / 按钮
--- 模板索引：{真机, 模拟器}。真机导入 GIA 后索引会重排，这里两个都试，谁先成功用谁。
--- 模板索引：候选列表，按顺序试，第一个能实例化的就用。
--- 真机每次重新导入 GIA 都可能重排索引，所以历史值都留着（真机 2026-12-12: img=1073741851 text=1073741852）。
-local TPL = {
-  img  = { 1073741851, 1073741908, 1073742106 },  -- imageWithoutFill
-  text = { 1073741852, 1073741909, 1073742107 },  -- T_Text
-  btn  = { 1073741853, 1073742108 },              -- T_Btn
-}
+-- ============================================================ 7.9 垃圾行抬升预览 / 方块阻挡预警（只读）
+-- 这一整节都是「看」的功能：只读当前状态 + 固定 scratch 盘面，**绝不**改 board/cur/queue，
+-- 也不消耗随机数。逐函数对齐 engine.js（同名同义），差分测试见 tests/warn_diff_test.lua：
+--   gpPendingLinesLeft / gpPendingLinesBot / gpPreviewModel        （垃圾行抬升预览）
+--   bwDangerLevel / bwSpawnSpotFrom / bwSpawnSpotFromLifted       （① 生成位 ❌）
+--   bwPredictBoard / bwPredictSpawnSpot                           （① 的「锁定+抬升」预测）
+--   bwSpawnGarbageLeft / bwSpawnGarbageBot / bwFieldRisk          （③ 场地红框 / 预览线变红）
+--   bwHoldTopout                                                  （② HOLD 卡红框）
+BW_DANGER_ROWS = 17      -- engine.js BW_DANGER_ROWS：maxH + G ≥ 17 → 生成位画 ❌
+BW_VIS_ROWS = 20.5       -- engine.js VIS_ROWS：场地可见 20.5 行（预览 y 以「行」为单位）
+BW_DIAG = false          -- 作者诊断：预警状态翻转时打一行日志（上线关掉）
 
-local S = 1                    -- 设计分辨率缩放（1280×720 基准）
-local CX, CY = 0, 0            -- 画布中心
-local CELL = 30
-local BOARD_CX, BOARD_CY = 0, 0
-local TOUCH = false
-
-local function argb(hex) return tonumber("FF" .. hex, 16) end
-local function px(v) return v * S end
--- 注意：anchoredPosition 是「相对锚点(0.5 居中)的偏移」，不是画布绝对坐标
-local function ax(dx) return dx * S end
-local function ay(dy) return dy * S end
-
-local function inst(slot, parent)
-  local list = TPL[slot]
-  if not list then return nil end
-  for _, idx in ipairs(list) do
-    local ok, c = pcall(game.InstantiateClientUIControl, idx, parent)
-    if ok and c then return c end
+-- 固定 scratch 盘面（0/1，bd[r][c]，r=1..TOT）：避免每帧新建 40×10 张表。
+-- 三个用途互不嵌套（复制 → 预测 / 抬升），可以安全复用。
+function bwNewScratch()
+  local b = {}
+  for r = 1, TOT do
+    local row = {}
+    for c = 1, COLS do row[c] = 0 end
+    b[r] = row
   end
-  local parts = {}
-  for _, v in ipairs(list) do parts[#parts + 1] = tostring(v) end
-  print("TEMPLATE NIL: " .. slot .. " 候选索引都失败（" .. table.concat(parts, " / ") .. "）")
-  return nil
-end
-
-local function anchorCenter(c)
-  c.anchorMinX = 0.5; c.anchorMaxX = 0.5
-  c.anchorMinY = 0.5; c.anchorMaxY = 0.5
-  c.pivotX = 0.5; c.pivotY = 0.5
-  return c
-end
-
---- 绝对定位（相对画布中心，设计像素）
-local function place(c, dx, dy, w, h)
-  anchorCenter(c)
-  c.sizeDeltaX = math.max(1, math.floor(px(w)))
-  c.sizeDeltaY = math.max(1, math.floor(px(h)))
-  c.anchoredPositionX = math.floor(ax(dx))
-  c.anchoredPositionY = math.floor(ay(dy))
-  return c
-end
-
---- 相对父级中心的定位（像素）
-local function placeLocal(c, lx, ly, w, h)
-  anchorCenter(c)
-  c.sizeDeltaX = math.max(1, math.floor(w))
-  c.sizeDeltaY = math.max(1, math.floor(h))
-  c.anchoredPositionX = math.floor(lx)
-  c.anchoredPositionY = math.floor(ly)
-  return c
-end
-
-local function rect(parent, dx, dy, w, h, colorHex, alpha)
-  local c = inst("img", parent)
-  if not c then return nil end
-  c:SetImage("StaticReference", 100001)   -- 100001 = rect 图元（纯色矩形）
-  place(c, dx, dy, w, h)
-  local a = alpha or 0xFF
-  c.imageColor = a * 0x1000000 + tonumber(colorHex, 16)
-  return c
-end
-
-local function label(parent, dx, dy, w, h, text, size, colorHex, align)
-  local c = inst("text", parent)
-  if not c then return nil end
-  place(c, dx, dy, w, h)
-  c.text = text or ""
-  c.fontSize = math.max(10, math.floor((size or 16) * S))
-  c.minimumFontSize = 10
-  c.fontColor = argb(colorHex or C_INK)
-  c.horizontalAlignment = align or "Left"
-  c.verticalAlignment = "Middle"
-  c.enableOutline = false
-  return c
-end
-
---- 触摸按钮：按下/松开分别驱动 DAS 与一次性动作
-local function button(parent, dx, dy, w, h, text, onDown, onUp, onClick)
-  local b = inst("btn", parent)
-  if not b then return nil end
-  place(b, dx, dy, w, h)
-  b.interactable = true
-  local caption = inst(TPL_TEXT, b)
-  if caption then
-    placeLocal(caption, 0, 0, px(w), px(h))
-    caption.text = text or ""
-    caption.fontSize = math.max(10, math.floor(16 * S))
-    caption.fontColor = argb(C_INK)
-    caption.horizontalAlignment = "Middle"
-    caption.verticalAlignment = "Middle"
-    caption.enableOutline = false
-  end
-  b:AddCursorEventListener("CursorDown", function() if onDown then onDown() end end)
-  b:AddCursorEventListener("CursorUp", function() if onUp then onUp() end end)
-  b:AddCursorEventListener("CursorClick", function() if onClick then onClick() end end)
   return b
 end
+-- 三块可复用的 0/1 假设盘面（用途互不嵌套：场地风险 / 生成位预测 / 出块窗口）
+BW_SCR = { bwNewScratch(), bwNewScratch(), bwNewScratch() }
 
-local function buildView(root)
-  local cw, ch = game.GetUICanvasSize()
-  CX, CY = cw / 2, ch / 2
-  S = math.min(cw / 1280, ch / 720)
-  TOUCH = ch <= 760
-  CELL = math.floor((TOUCH and 26 or 30) * S)
-  if CELL < 8 then CELL = 8 end
-
-  -- 根容器：服务端模板里是 1600×900 居中面板，这里拉成全屏
-  root.anchorMinX = 0; root.anchorMaxX = 1
-  root.anchorMinY = 0; root.anchorMaxY = 1
-  root.sizeDeltaX = 0; root.sizeDeltaY = 0
-  root.anchoredPositionX = 0; root.anchoredPositionY = 0
-
-  view.cells = {}
-  view.root = root
-
-  local boardW, boardH = CELL * 10, CELL * 20
-  BOARD_CX, BOARD_CY = 0, (TOUCH and 30 or 0)
-  local halfW, halfH = boardW / 2 / S, boardH / 2 / S
-  local boardCXd, boardCYd = BOARD_CX / S, BOARD_CY / S
-
-  -- 背景层（先建 = 在下层；试玩渲染按创建顺序叠放，后建的在上面）
-  view.bg = rect(root, 0, 0, cw / S, ch / S, C_BG)
-  view.boardBg = rect(root, boardCXd, boardCYd, boardW / S + 6, boardH / S + 6, C_BOARD_BG)
-  for r = 1, 19 do
-    rect(root, boardCXd, boardCYd - halfH + r * (CELL / S), boardW / S, 1 / S, C_LINE)
-  end
-  for c = 1, 9 do
-    rect(root, boardCXd - halfW + c * (CELL / S), boardCYd, 1 / S, boardH / S, C_LINE)
-  end
-
-  -- 单元格（先建 = 显示在上层）
-  for r = 0, 19 do
-    for c = 0, 9 do
-      local x = boardCXd - halfW + (c + 0.5) * (CELL / S)
-      local y = boardCYd + halfH - (r + 0.5) * (CELL / S)
-      local cellC = rect(root, x, y, (CELL - 1) / S, (CELL - 1) / S, C_BOARD_BG)
-      cellC:SetVisible(false)
-      view.cells[r * 10 + c + 1] = cellC
+-- board → 0/1 假设盘面（engine.js bwCopyBoard）：只关心「有没有方块」
+function bwCopyOn(dst, src)
+  for r = 1, TOT do
+    local row, s = dst[r], src and src[r]
+    for c = 1, COLS do
+      local v = s and s[c]
+      row[c] = (v ~= nil and v ~= 0) and 1 or 0
     end
   end
-
-  -- 左列：HOLD + 状态
-  local holdX = boardCXd - halfW - 95
-  local holdY = boardCYd + halfH - 45
-  view.holdBg = rect(root, holdX, holdY, 140, 64, C_PANEL)
-  view.holdLabel = label(root, holdX, holdY + 38, 140, 22, "HOLD", 12, C_DIM, "Middle")
-  view.miniHold = {}
-  for i = 1, 4 do
-    local c = rect(root, holdX, holdY, 18, 18, C_PANEL)
-    c:SetVisible(false)
-    view.miniHold[i] = c
-  end
-
-  view.hudLines = {}
-  local rows = { "得分", "消行", "等级", "速度", "用时" }
-  for i, name in ipairs(rows) do
-    view.hudLines[i] = label(root, holdX, holdY - 40 - (i - 1) * 26, 140, 26, name .. " 0", 13, C_INK, "Middle")
-  end
-  view.clearText = label(root, holdX, holdY - 175, 140, 26, "", 13, "ffd23f", "Middle")
-
-  -- 右列：NEXT
-  local nextX = boardCXd + halfW + 95
-  local nextTop = boardCYd + halfH - 45
-  view.nextBg = rect(root, nextX, nextTop - 145, 140, 380, C_PANEL)
-  view.nextLabel = label(root, nextX, nextTop + 38, 140, 22, "NEXT", 12, C_DIM, "Middle")
-  view.miniNext = {}
-  for slot = 0, 4 do
-    for i = 1, 4 do
-      local c = rect(root, nextX, nextTop - 40 - slot * 72, 18, 18, C_PANEL)
-      c:SetVisible(false)
-      view.miniNext[slot * 4 + i] = c
-    end
-  end
-
-  -- 结束遮罩
-  view.overText = label(root, 0, 0, 420, 80, "", 26, C_INK, "Middle")
-  view.overText:SetVisible(false)
-
-  -- 触摸按钮（手机）
-  view.buttons = {}
-  if TOUCH then
-    local by = -ch / 2 / S + 46
-    local bw, bh = 82, 46
-    local xs = { -300, -205, -110, 0, 105, 210, 300 }
-    local defs = {
-      { "←", function() pressShift("L") end, function() releaseShift("L") end },
-      { "→", function() pressShift("R") end, function() releaseShift("R") end },
-      { "↓", function() held.soft = true end, function() held.soft = false end },
-      { "转", nil, nil, function() tryRotate(1) end },
-      { "落", nil, nil, function() hardDrop(false) end },
-      { "H", nil, nil, function() doHold() end },
-      { "R", nil, nil, function() reset(true) end },
-    }
-    for i, d in ipairs(defs) do
-      local b = button(root, xs[i], by, bw, bh, d[1], d[2], d[3], d[4])
-      if not b then break end
-      view.buttons[i] = b
-    end
-    if #view.buttons == 0 then print("WARN: 按钮模板不可用，跳过触摸按钮（键盘仍可用）") end
-  end
-
-
-
-  view.ready = true
+  return dst
 end
 
--- 迷你预览：按 7-bag 的实际形状居中摆放（和 engine.js drawMini 的观感一致）
-local function layoutMini(list, baseX, baseY, type)
-  for i = 1, #list do list[i]:SetVisible(false) end
-  if not type then return end
-  local cells = SHAPES[type][0].cells
-  local minR, maxR, minC, maxC = 99, -99, 99, -99
-  for _, p in ipairs(cells) do
-    if p[1] < minR then minR = p[1] end
-    if p[1] > maxR then maxR = p[1] end
-    if p[2] < minC then minC = p[2] end
-    if p[2] > maxC then maxC = p[2] end
-  end
-  local step = (CELL / S) * 0.72
-  for i, p in ipairs(cells) do
-    local ctrl = list[i]
-    if ctrl then
-      local dx = (p[2] - (minC + maxC) / 2) * step
-      local dy = ((minR + maxR) / 2 - p[1]) * step
-      anchorCenter(ctrl)
-      ctrl.sizeDeltaX = math.max(1, math.floor(step))
-      ctrl.sizeDeltaY = math.max(1, math.floor(step))
-      ctrl.anchoredPositionX = math.floor(ax(baseX + dx))
-      ctrl.anchoredPositionY = math.floor(ay(baseY + dy))
-      ctrl.imageColor = argb(COLOR_HEX[type])
-      ctrl:SetVisible(true)
+-- 最高列高度（行，engine.js stackHeight）；任意盘面都可用（真实盘面 / 0/1 scratch）
+function stackHeightOn(bd)
+  if bd == nil then return 0 end
+  for r = 1, TOT do
+    local row = bd[r]
+    if row ~= nil then
+      for c = 1, COLS do
+        local v = row[c]
+        if v ~= nil and v ~= 0 then return TOT - (r - 1) end
+      end
     end
   end
+  return 0
 end
 
-view.refresh = function()
-  if not view.ready then return end
-  local bufTop = BUF
-  for r = 0, 19 do
-    for c = 0, 9 do
-      local cellData = board and board[bufTop + r + 1] and board[bufTop + r + 1][c + 1]
-      local ctrl = view.cells[r * 10 + c + 1]
-      if cellData and cellData ~= 0 then
-        ctrl:SetVisible(true)
-        ctrl.imageColor = argb(COLOR_HEX[cellData.t] or "ffffff")
+-- 满行列号（1 基）
+function bwFullRows(bd)
+  local full = {}
+  for r = 1, TOT do
+    local row = bd[r]
+    local ok = (row ~= nil)
+    if ok then
+      for c = 1, COLS do
+        local v = row[c]
+        if v == nil or v == 0 then ok = false; break end
+      end
+    end
+    if ok then full[#full + 1] = r end
+  end
+  return full
+end
+
+-- 消掉满行并塌陷（engine.js collapseRows / bwPredictBoard 内的同一语义）
+function bwCollapse(bd, full)
+  local set = {}
+  for i = 1, #full do set[full[i]] = true end
+  local nxt, n = {}, 0
+  for i = 1, #full do                       -- 顶部补空行
+    n = n + 1
+    local row = {}
+    for c = 1, COLS do row[c] = 0 end
+    nxt[n] = row
+  end
+  for r = 1, TOT do
+    if not set[r] then n = n + 1; nxt[n] = bd[r] end
+  end
+  for r = 1, TOT do bd[r] = nxt[r] end
+  return #full
+end
+
+-- 抬 g 行把「有方块的行」顶出（engine.js bwLiftTopout）
+function bwLiftTopoutOn(bd, g)
+  local gg = math.max(0, math.min(TOT, math.floor(tonumber(g) or 0)))
+  for r = 1, gg do
+    local row = bd and bd[r]
+    if row ~= nil then
+      for c = 1, COLS do
+        local v = row[c]
+        if v ~= nil and v ~= 0 then return true end
+      end
+    end
+  end
+  return false
+end
+
+-- 标准生成位（engine.js bwSpawnSpotFrom）：rot=0 / x0 / y=BUF，被占则逐格向上 SPAWN_UP；
+-- 仍放不下 → topout（标记位置封顶在 BUF-SPAWN_UP，和原版一致：Clutch 不移动 ❌）
+function bwSpawnSpotOn(bd, t)
+  local x0 = (t == "O") and 4 or 3
+  if SHAPES[t] == nil then return { x0 = x0, y = BUF, topout = false } end   -- 原版：没有形状 → 不拦
+  for up = 0, SPAWN_UP do
+    local y = BUF - up
+    if boardFitsOn(bd, t, 0, x0, y) then return { x0 = x0, y = y, topout = false } end
+  end
+  return { x0 = x0, y = math.max(0, BUF - SPAWN_UP), topout = true }
+end
+
+-- 抬 g 行后的标准生成位（engine.js bwSpawnSpotFromLifted）：
+--   新盘面第 r 行 = 旧盘面第 r+g 行；最底部 g 行是新垃圾（按实心处理）
+function bwSpawnSpotLiftedOn(bd, t, g)
+  local x0 = (t == "O") and 4 or 3
+  local gg = math.max(0, math.floor(tonumber(g) or 0))
+  local st = SHAPES[t] and SHAPES[t][0]
+  if st == nil then return { x0 = x0, y = math.max(0, BUF - SPAWN_UP), topout = true } end
+  local cells = st.cells
+  for up = 0, SPAWN_UP do
+    local y = BUF - up
+    local ok = true
+    for i = 1, #cells do
+      local p = cells[i]
+      local c, r = x0 + p[2], y + p[1]
+      if c < 0 or c >= COLS or r < 0 then ok = false; break end
+      local src = r + gg
+      if src >= TOT then ok = false; break end
+      local v = bd[src + 1] and bd[src + 1][c + 1]
+      if v ~= nil and v ~= 0 then ok = false; break end
+    end
+    if ok then return { x0 = x0, y = y, topout = false } end
+  end
+  return { x0 = x0, y = math.max(0, BUF - SPAWN_UP), topout = true }
+end
+
+-- ③ 场地顶出模拟（engine.js bwFieldRisk）：硬降 → 原地锁定 → 消行塌陷 →
+--   仅 0 消行时抬 G 行 → 下一块标准生成检查。返回 true = 会顶出。
+function fieldRiskOn(bd0, piece, nextType, g)
+  if bd0 == nil or piece == nil or nextType == nil then return false end         -- 原版返回 null
+  if SHAPES[piece.type] == nil or SHAPES[nextType] == nil then return false end
+  local f = bwCopyOn(BW_SCR[1], bd0)
+  local y = piece.y
+  while boardFitsOn(f, piece.type, piece.rot, piece.x, y + 1) do y = y + 1 end     -- 找最低可落行
+  for _, p in ipairs(occupied(piece.type, piece.rot, piece.x, y)) do             -- 原地锁定
+    local c, r = p[1], p[2]
+    if r >= 0 and r < TOT and c >= 0 and c < COLS then f[r + 1][c + 1] = 1 end
+  end
+  if #bwFullRows(f) > 0 then return false end       -- 消行 → 不吃垃圾、Clutch 保证出块
+  local gg = math.max(0, math.floor(tonumber(g) or 0))
+  if gg > 0 and bwLiftTopoutOn(f, gg) then return true end
+  local spot
+  if gg > 0 then spot = bwSpawnSpotLiftedOn(f, nextType, gg)
+  else spot = bwSpawnSpotOn(f, nextType) end
+  return spot.topout and true or false
+end
+
+-- ① 预测「下一块真正会生成的位置」+ 每格坐标（engine.js bwPredictSpawnSpot）
+--   当前块存在：模拟硬降 → 锁定 → 消行塌陷；
+--     消行 ≥1 → 不抬垃圾（Clutch 保证出块），在塌陷后的盘面上算标准生成位；
+--     0 消行 → 加上「下一块出场前真正会吃到的 G 行」（含抬升顶出判定）。
+--   当前块为 nil（出块窗口）：当前盘面 +（有待受 G 先抬升）再算生成位。
+function bwPredictSpawnOn(bd, piece, nextType, g)
+  if bd == nil or nextType == nil or SHAPES[nextType] == nil then return nil end
+  local G = math.max(0, math.floor(tonumber(g) or 0))
+  local spawnWindow = (piece == nil) or (SHAPES[piece.type] == nil)
+  local spot, cleared, liftedG, liftTopout = nil, 0, 0, false
+  if not spawnWindow then
+    local f = bwCopyOn(BW_SCR[3], bd)
+    local y = piece.y
+    while boardFitsOn(f, piece.type, piece.rot, piece.x, y + 1) do y = y + 1 end
+    for _, p in ipairs(occupied(piece.type, piece.rot, piece.x, y)) do
+      local c, r = p[1], p[2]
+      if r >= 0 and r < TOT and c >= 0 and c < COLS then f[r + 1][c + 1] = 1 end
+    end
+    local full = bwFullRows(f)
+    cleared = #full
+    if cleared > 0 then
+      bwCollapse(f, full)
+      spot = bwSpawnSpotOn(f, nextType)
+    else
+      liftedG = G
+      if G > 0 and bwLiftTopoutOn(f, G) then
+        liftTopout = true
+        spot = { x0 = (nextType == "O") and 4 or 3, y = math.max(0, BUF - SPAWN_UP), topout = true }
+      elseif G > 0 then
+        spot = bwSpawnSpotLiftedOn(f, nextType, G)
       else
-        ctrl:SetVisible(false)
+        spot = bwSpawnSpotOn(f, nextType)
+      end
+    end
+  else
+    if G > 0 and bwLiftTopoutOn(bd, G) then
+      liftTopout, liftedG = true, G
+      spot = { x0 = (nextType == "O") and 4 or 3, y = 0, topout = true }
+    elseif G > 0 then
+      liftedG = G
+      spot = bwSpawnSpotLiftedOn(bd, nextType, G)
+    else
+      spot = bwSpawnSpotOn(bd, nextType)
+    end
+  end
+  local cells = SHAPES[nextType][0].cells
+  local out = {}
+  for i = 1, #cells do out[i] = { c = spot.x0 + cells[i][2], r = spot.y + cells[i][1] } end
+  return {
+    x0 = spot.x0, y = spot.y, topout = spot.topout and true or false,
+    cells = out, cleared = cleared, liftedG = liftedG, liftTopout = liftTopout,
+    spawnWindow = spawnWindow, G = G,
+  }
+end
+
+-- ② HOLD 顶出（engine.js bwHoldTopout）：换牌不锁定、不吃垃圾、不抬升
+--   → 直接在当前盘面查「换出来的块」能否标准生成；Clutch 时一定能生成，不预警。
+function bwHoldTopoutOn(bd, holdPiece, q, canHoldNow, clutchNext)
+  if bd == nil or not canHoldNow or clutchNext then return false end
+  local t = holdPiece or (q and q[1])
+  if t == nil or SHAPES[t] == nil then return false end
+  return bwSpawnSpotOn(bd, t).topout and true or false
+end
+
+-- 垃圾行抬升预览的 G（engine.js gpPendingLinesLeft）：
+--   spawn() 里先结算 backfirePending 再结算 playerGarbagePending，两者都在下一块出场前生效，
+--   比攻击条最下方的 playerAtk[0] 更早。
+function gpPendingLines()
+  if not (versusMode() or soloBackfireMode() or soloNukeMode()) then return 0 end
+  local pend = math.max(0, math.floor(backfirePending or 0))
+             + math.max(0, math.floor(playerGarbagePending or 0))
+  if pend > 0 then return pend end
+  if #playerAtk > 0 then return math.max(0, math.floor(playerAtk[1] or 0)) end
+  return 0
+end
+
+-- BOT 侧同口径（engine.js gpPendingLinesBot）
+function gpPendingLinesBot()
+  if not versusMode() or not Bot.on then return 0 end
+  local p = math.max(0, math.floor(Bot.pending or 0))
+  if p > 0 then return p end
+  if Bot.atkQueue ~= nil and #Bot.atkQueue > 0 then
+    return math.max(0, math.floor(Bot.atkQueue[1] or 0))
+  end
+  return 0
+end
+
+-- 预览模型（engine.js gpPreviewModel）：只读盘面 + 这一波行数，
+-- 返回每列抬升后的顶部 y（单位「行」：0 = 场地可见顶，负数 = 高于场地顶）
+function gpPreviewModelOn(bd, lines)
+  local G = math.max(0, math.floor(tonumber(lines) or 0))
+  if bd == nil or G <= 0 then return nil end
+  local heights, ys, maxH, clamped = {}, {}, 0, false
+  for c = 0, COLS - 1 do
+    local top = TOT                                  -- 该列最高已锁方块行（0 基）
+    for r = 0, TOT - 1 do
+      local row = bd[r + 1]
+      local v = row and row[c + 1]
+      if v ~= nil and v ~= 0 then top = r; break end
+    end
+    local h = TOT - top                              -- 列高（格）
+    heights[c] = h
+    if h > maxH then maxH = h end
+    local y = BW_VIS_ROWS - h - G                    -- 抬升后顶部（行，可为负）
+    ys[c] = y
+    if y < 0 then clamped = true end
+  end
+  return { G = G, heights = heights, ys = ys, maxH = maxH, clamped = clamped }
+end
+
+-- ① 的判定阈值（engine.js bwDangerLevel）：maxH + G ≥ 17 → 生成位画 ❌
+function bwDangerOn(bd, g)
+  local G = math.max(0, math.floor(tonumber(g) or 0))
+  local maxH = stackHeightOn(bd)
+  return (maxH + G) >= BW_DANGER_ROWS, maxH, G
+end
+
+-- engine.js bwSpawnGarbageLeft：0 消行锁定后「下一块出场前真正会抬起」的行数
+function playerSpawnGarbage()
+  if not (versusMode() or soloBackfireMode() or soloNukeMode()) then return 0 end
+  local g = math.max(0, math.floor(backfirePending or 0))
+          + math.max(0, math.floor(playerGarbagePending or 0))
+  if #playerAtk > 0 then g = g + math.max(0, math.floor(playerAtk[1] or 0)) end
+  return g
+end
+
+-- 玩家侧三个对外入口（预览线变红 / 场地红框 / HOLD 红框 / 生成位 ❌）
+function fieldRiskTopout()
+  local r = fieldRiskOn(board, cur, queue[1], playerSpawnGarbage())
+  if BW_DIAG and BF_RISK_LAST ~= r then
+    BF_RISK_LAST = r
+    print(string.format("BW risk=%s h=%d G=%d next=%s", tostring(r),
+      stackHeightOn(board), playerSpawnGarbage(), tostring(queue[1])))
+  end
+  return r
+end
+function holdTopout() return bwHoldTopoutOn(board, holdType, queue, canHold, clutchPending) end
+function playerDanger() return bwDangerOn(board, gpPendingLines()) end
+function playerSpawnPred() return bwPredictSpawnOn(board, cur, queue[1], playerSpawnGarbage()) end
+
+-- BOT 侧（engine.js bwSpawnGarbageBot / bwPredictSpawnSpot("bot") / bwUpdateSide("bot")）
+function botSpawnGarbage()
+  if not versusMode() or not Bot.on then return 0 end
+  local g = math.max(0, math.floor(Bot.pending or 0))
+  if Bot.atkQueue ~= nil and #Bot.atkQueue > 0 then
+    g = g + math.max(0, math.floor(Bot.atkQueue[1] or 0))
+  end
+  return g
+end
+function botPendingLines() return gpPendingLinesBot() end
+function botFieldRisk() return fieldRiskOn(Bot.board, Bot.cur, Bot.queue[1], botSpawnGarbage()) end
+function botDanger() return bwDangerOn(Bot.board, gpPendingLinesBot()) end
+function botSpawnPred() return bwPredictSpawnOn(Bot.board, Bot.cur, Bot.queue[1], botSpawnGarbage()) end
+
+-- 7.9 的测试钩子（BF）：规则层的 BF 表在装配切分点之后、不会进真机脚本，
+-- 所以这里定义一次，game.lua 和 _real_view.lua 各挂一次，避免两处漂移。
+function bfWarnHooks(t)
+  t.setBackfire = function(v) backfirePending = math.max(0, math.floor(v or 0)) end
+  t.setPendingRaw = function(v) playerGarbagePending = math.max(0, math.floor(v or 0)) end
+  t.setAtkRaw = function(list)
+    playerAtk = {}
+    for i = 1, #(list or {}) do playerAtk[i] = math.max(0, math.floor(list[i] or 0)) end
+  end
+  t.setHold = function(v) holdType = v; canHold = true end
+  t.setHoldRaw = function(v) holdType = v end
+  t.setCanHold = function(v) canHold = v and true or false end
+  t.setClutch = function(v) clutchPending = v and true or false end
+  t.setCurRaw = function(ty, rot, x, y)
+    cur = { type = ty, rot = rot, x = x, y = y, uid = 0 }
+    curState = SHAPES[ty] and SHAPES[ty][rot] or nil
+  end
+  t.clearCur = function() cur = nil end
+  t.setMode = function(m) tune.mode = m end
+  t.setQueue = function(list)
+    queue = {}
+    for i = 1, #(list or {}) do queue[i] = list[i] end
+    local keep = queueEnd or {}
+    for i = 1, #queue do keep[i] = true end
+    for i = #queue + 1, #keep do keep[i] = nil end
+  end
+  -- rows = 40 个字符串（每行 10 个字符，# = 有方块；1 = 矩阵第 0 行）
+  t.loadBoard = function(rows)
+    board = makeBoard()
+    for r = 1, TOT do
+      local line = rows and rows[r] or ".........."
+      for c = 1, COLS do
+        if line:sub(c, c) == "#" then board[r][c] = { t = "I", id = 999 } end
       end
     end
   end
-  if cur then
-    local gy = ghostY()
-    for _, p in ipairs(occupied(cur.type, cur.rot, cur.x, gy)) do
-      local c, r = p[1], p[2] - bufTop
-      if r >= 0 and r < 20 and c >= 0 and c < 10 then
-        local ctrl = view.cells[r * 10 + c + 1]
-        if not ctrl.visible then
-          ctrl:SetVisible(true)
-          ctrl.imageColor = 0x332EE6F6
-        end
+  -- 只读模型（预览 / 危险阈值 / 生成位预测）
+  t.gpLines = function() return gpPendingLines() end
+  t.gpModel = function() return gpPreviewModelOn(board, gpPendingLines()) end
+  t.gpModelOn = function(bd, g) return gpPreviewModelOn(bd, g) end
+  t.danger = function() return bwDangerOn(board, gpPendingLines()) end
+  t.pred = function() return bwPredictSpawnOn(board, cur, queue[1], playerSpawnGarbage()) end
+  t.predOn = function(bd, p, nt, g) return bwPredictSpawnOn(bd, p, nt, g) end
+  t.riskOn = function(bd, p, nt, g) return fieldRiskOn(bd, p, nt, g) end
+  t.holdOn = function(bd, h, q, ch, cl) return bwHoldTopoutOn(bd, h, q, ch, cl) end
+  t.fieldRisk = function() return fieldRiskTopout() end
+  t.holdRisk = function() return holdTopout() end
+  t.playerG = function() return playerSpawnGarbage() end
+  -- BOT 侧
+  t.botRisk = function() return botFieldRisk() end
+  t.botPending = function() return botPendingLines() end
+  t.botLines = function() return gpPendingLinesBot() end
+  t.botDanger = function() return bwDangerOn(Bot.board, gpPendingLinesBot()) end
+  t.botPred = function() return bwPredictSpawnOn(Bot.board, Bot.cur, Bot.queue[1], botSpawnGarbage()) end
+  t.botG = function() return botSpawnGarbage() end
+  -- 局面装载（差分测试用）：st = { board=, cur=, queue=, hold=, canHold=, pending=, atk= }
+  t.botLoad = function(st)
+    if st == nil then
+      Bot.on = false; Bot.board = nil; Bot.cur = nil
+      return
+    end
+    Bot.on = true
+    Bot.board = makeBoard()
+    for r = 1, TOT do
+      local line = st.board and st.board[r] or ".........."
+      for c = 1, COLS do
+        if line:sub(c, c) == "#" then Bot.board[r][c] = { t = "I", id = 999 } end
       end
     end
-    for _, p in ipairs(occupied(cur.type, cur.rot, cur.x, cur.y)) do
-      local c, r = p[1], p[2] - bufTop
-      if r >= 0 and r < 20 and c >= 0 and c < 10 then
-        local ctrl = view.cells[r * 10 + c + 1]
-        ctrl:SetVisible(true)
-        ctrl.imageColor = argb(COLOR_HEX[cur.type])
-      end
+    if st.cur then
+      Bot.cur = { type = st.cur.type, rot = st.cur.rot, x = st.cur.x, y = st.cur.y, uid = 1 }
+    else
+      Bot.cur = nil
     end
-  end
-  layoutMini(view.miniHold, -235, 250, holdType)
-  for slot = 0, 4 do
-    local t = queue[slot + 1]
-    local sub = {}
-    for i = 1, 4 do sub[i] = view.miniNext[slot * 4 + i] end
-    layoutMini(sub, 235, 250 - slot * 72, t)
-  end
-  if view.hudLines then
-    local secs = math.floor(playMs / 1000)
-    local tstr = string.format("%d:%02d", math.floor(secs / 60), secs % 60)
-    local texts = {
-      string.format("得分 %d", score),
-      string.format("消行 %d", lines),
-      string.format("等级 %d", level),
-      (function() local g = 16.6667 / speedMs(); if g >= 20 then return "速度 20G" elseif g >= 1 then return string.format("速度 %.2fG", g) else return string.format("速度 %.0fms/格", speedMs()) end end)(),
-      string.format("用时 %s", tstr),
-    }
-    for i, t in ipairs(texts) do
-      if view.hudLines[i] then view.hudLines[i].text = t end
-    end
-  end
-  if view.clearText then view.clearText.text = lastClearText end
-end
-
-view.setOver = function(isOver)
-  if not view.ready then return end
-  if view.overText then
-    view.overText:SetVisible(isOver)
-    view.overText.text = isOver and ("GAME OVER  " .. score .. " 分 / " .. lines .. " 行") or ""
+    Bot.queue = {}
+    for i = 1, #(st.queue or {}) do Bot.queue[i] = st.queue[i] end
+    Bot.holdType = st.hold
+    Bot.canHold = st.canHold ~= false
+    Bot.pending = math.max(0, math.floor(st.pending or 0))
+    Bot.atkQueue = {}
+    for i = 1, #(st.atk or {}) do Bot.atkQueue[i] = math.max(0, math.floor(st.atk[i] or 0)) end
+    Bot.over = false
+    Bot.clearing = nil
   end
 end
 
--- ============================================================ 10. input
-local KEY_DOWN = {
-  CraftspersonKey38 = "left",
-  MoveLeftKey = "left",
-  CraftspersonKey39 = "right",
-  MoveRightKey = "right",
-  CraftspersonKey36 = "cw",
-  CharacterSkill3Key = "cw",
-  CraftspersonKey12 = "ccw",
-  DropKey = "ccw",
-  CraftspersonKey13 = "flip",
-  CraftspersonKey37 = "soft",
-  MoveBackwardKey = "soft",
-  JumpKey = "hard",
-  InteractKey = "hold",
-  CraftspersonKey18 = "pause",
-  CraftspersonKey22 = "restart",
-  CraftspersonKey43 = "testRows",
-}
-local HOLD_ACTIONS = { left = true, right = true, soft = true }
-
-local function doAction(act)
-  if act == "left" then pressShift("L")
-  elseif act == "right" then pressShift("R")
-  elseif act == "cw" then tryRotate(1)
-  elseif act == "ccw" then tryRotate(-1)
-  elseif act == "flip" then tryRotate180()
-  elseif act == "hard" then hardDrop(false)
-  elseif act == "hold" then doHold()
-  elseif act == "pause" then paused = not paused
-  elseif act == "restart" then reset(true)
-  elseif act == "testRows" and DEBUG_KEYS then
-    -- 联机自测：铺满底部两行（留第 9 列），并把当前块换成 O 放到第 8/9 列 → 硬降即双消
-    for c = 0, 8 do
-      board[TOT - 1][c + 1] = { t = "J", id = 900 }
-      board[TOT][c + 1] = { t = "J", id = 900 }
-    end
-    if cur then cur.type, cur.rot, cur.x, cur.y = "I", 1, 7, 36; curState = SHAPES["I"][1] end
-    print("DEBUG rows seeded")
-  end
-  refreshView()
-end
-local function endAction(act)
-  if act == "left" then releaseShift("L")
-  elseif act == "right" then releaseShift("R")
-  elseif act == "soft" then held.soft = false end
-end
-
-local function bindInput(root)
-  for name, act in pairs(KEY_DOWN) do
-    local aliases = { name, "Keyboard" .. name, "Controller" .. name }
-    for _, ev in ipairs(aliases) do
-      root:AddKeyEventListener(ev, function() doAction(act) end)
-      if HOLD_ACTIONS[act] then
-        root:AddKeyEventListener(ev .. "Up", function() endAction(act) end)
-      end
-    end
-  end
-end
-
--- ============================================================ 11. lifecycle
-function OnStart()
-  print("BlockFall OnStart")
-  local roots = game.GetClientUIRoots()
-  if not roots or #roots == 0 then printerr("no ui root"); return end
-  -- 优先用「没有子控件的容器」当作画布（真机上官方容器通常为空），
-  -- 避免挂到导入的示例容器上（它的子树在真机不渲染）。
-  -- 选「子控件最少」的那个根（新加的客户端模板实例通常是空的），
-  -- 避免选中导入的服务端容器（它有 11 个示例子控件、真机不渲染）。
-  local root = roots[1]
-  local best = math.huge
-  for _, r in ipairs(roots) do
-    local n = #r:GetChildren()
-    if n < best then best = n; root = r end
-  end
-  root:SetActive(true)
-  root:SetVisible(true)
-  print(string.format("ROOTS=%d picked=%s(kind=%s, children=%d)", #roots, tostring(root.name), tostring(root.kind), #root:GetChildren()))
-  print(string.format("ROOT name=%s kind=%s Id=%s children=%d", tostring(root.name), tostring(root.kind), tostring(root.Id), #root:GetChildren()))
-  local sample = root:GetChildren()
-  if sample then
-    for i = 1, #sample do sample[i]:SetVisible(false) end
-  end
-  board = makeBoard()
-  ensureQueue()
-  buildView(root)
-  bindInput(root)
-  if script and script.RegisterServerSignalHandler then
-    -- 千星回调签名：fn(signalName, params[])；params 是信号参数数组
-    script:RegisterServerSignalHandler("BF_Hit", function(name, params)
-      local rows = params and params[1]
-      local token = params and params[2]
-      if token ~= myToken then
-        local n = math.max(0, math.floor(tonumber(rows) or 0))
-        pendingGarbage = pendingGarbage + n
-        print(string.format("HIT +%d pending=%d", n, pendingGarbage))
-      end
-    end)
-  end
-  reset(true)
-  print(string.format("VIEW cells=%d hud=%s hold=%s next=%s btn=%s children=%d",
-    #view.cells,
-    tostring(view.hudLines and #view.hudLines),
-    tostring(view.holdBg ~= nil),
-    tostring(view.nextBg ~= nil),
-    tostring(view.buttons and #view.buttons),
-    #root:GetChildren()))
-  local cw, ch = game.GetUICanvasSize()
-  print(string.format("READY canvas=%dx%d scale=%.3f cell=%d touch=%s", cw, ch, S, CELL, tostring(TOUCH)))
-end
-
-function OnUpdate(dt)
-  update(dt)
-end
-
--- 千星要求脚本显式开启 OnUpdate（默认 updateEnabled=false）
-if script and script.EnableUpdate then script:EnableUpdate(true) end
+-- ============================================================ 9. view
+-- 旧视图层（原 game.lua 第 9~11 节，约 440 行）已删除：
+--   · 真机版视图 / 输入 / 菜单在 _real_view.lua，由 tools/build.py 装配在这个标记之后；
+--   · 删掉后主 chunk 的顶层 local 才有余量（Lua 单函数 200 个上限）。
+-- 这一行本身是装配脚本的切分标记，不要改名。
 
 -- ============================================================ 12. 测试接口
 _G.BF = {
@@ -1325,15 +2616,67 @@ _G.BF = {
   hardDrop = hardDrop,
   hold = doHold,
   spawn = spawn,
+  -- 纯函数（回归用）：攻击表 / Combo 附加攻击表 / 直接改等级
+  attack = attackLines,
+  comboAttack = comboAttack,
+  setLevel = function(v) level = v end,
+  raiseGarbage = function(n)
+    playerGarbagePending = playerGarbagePending + math.max(1, math.floor(n or 1))
+    spawn(nil, false, 0)
+  end,
+  queueAttack = queueAttack,
+  bot = function() return Bot end,
+  -- 测试用：清空对手棋盘 / 填一行 / 直接摆块并落锁（用来验证 T-Spin 计分与攻击）
+  botResetBoard = function(keepStreak) Bot.board = makeBoard(); Bot.lines, Bot.level = 0, 1
+    if not keepStreak then Bot.b2b, Bot.combo, Bot.b2bChain = false, -1, 0 end end,
+  botFill = function(r, cols)
+    local row = Bot.board[r + 1]   -- r 是 0 基绝对行号（BUF 已包含在内）
+    for c = 0, COLS - 1 do
+      if cols == nil or cols[c] then row[c + 1] = { t = "G", id = 900 } end
+    end
+  end,
+  botFitsPub = function(t, rot, x, y) return boardFitsOn(Bot.board, t, rot, x, y) end,
+  botForceSpawn = function() botSpawn(nil); return Bot.pieces, Bot.gravityAcc, Bot.lockAcc end,
+  botForceLock = function(t, rot, x, y, act, kick)
+    Bot.cur = { type = t, rot = rot, x = x, y = y, uid = 1 }
+    Bot.lastAction, Bot.lastKick = act or "rotate", kick or 0
+    local atkBefore = #playerAtk
+    botLock()
+    return Bot.lines, (#playerAtk > atkBefore) and playerAtk[#playerAtk] or 0, Bot.spinLast
+  end,
+  -- 混战规则（500ms 待生效）测试用
+  atkClear = function()
+    for i = #playerAtk, 1, -1 do playerAtk[i] = nil end
+    playerAtkStaged = {}
+    Bot.atkQueue, Bot.staged, Bot.pending = {}, {}, 0
+  end,
+  forcePlayerAttack = function(rows)
+    Bot.staged = Bot.staged or {}
+    return resolveAttack(playerAtk, playerAtkStaged, Bot.atkQueue, Bot.staged, math.floor(rows))
+  end,
+  stagedRows = function(which)
+    local q = (which == "bot") and (Bot.staged or {}) or playerAtkStaged
+    local t = 0
+    for i = 1, #q do t = t + q[i].rows end
+    return t
+  end,
+  atkQueue = function() return { table.unpack(playerAtk) } end,
+  pendingRows = function() return playerGarbagePending end,
+  backfirePending = function() return backfirePending end,
+  gtWaves = function() return gtWaves end,
+  undo = function() return undoAction() end,
+  redo = function() return redoAction() end,
+  undoDepth = function() return #undoStack, #redoStack end,
   state = function()
     return {
       score = score, lines = lines, level = level, combo = combo, b2b = b2b,
       pieces = pieces, over = over, running = running, paused = paused,
       hold = holdType, canHold = canHold,
       cur = cur and { type = cur.type, rot = cur.rot, x = cur.x, y = cur.y } or nil,
-      queue = { unpack(queue) },
+      queue = { table.unpack(queue) },
       board = board,
       clearing = clearing,
+      ms = playMs,
       lockAcc = lockAcc, lockResets = lockResets, gravityAcc = gravityAcc,
       spawnWait = spawnWait,
     }
@@ -1377,3 +2720,5 @@ _G.BF = {
   shapes = SHAPES,
   occupied = occupied,
 }
+
+bfWarnHooks(_G.BF)

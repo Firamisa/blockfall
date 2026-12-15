@@ -1073,9 +1073,15 @@ try {
   if (!pOL.atkBefore || !pOL.atkBefore.staged.length || pOL.atkBefore.staged[0].rows !== 4 || pOL.atkBefore.atk.length) {
     throw new Error("FAIL 攻击没有先进「待生效」队列: " + JSON.stringify(pOL.atkBefore));
   }
-  const atkRows = (pOL.atkAfter.atk || []).reduce((a, b) => a + b, 0);
-  if (pOL.atkAfter.staged.length || atkRows !== 4) {
-    throw new Error("FAIL 500ms 后攻击没有只进一次攻击条（期望 4）: " + JSON.stringify(pOL.atkAfter));
+  /* 只认探针注入的那一波 4 行攻击：混战里的服务器 BOT 也可能在这 500ms 内打出 1 行
+     新攻击并停在自己的待生效队列里，不能把“staged 必须为空”当成断言条件。
+     用 atkBefore 里的 id 追这一波：它必须离开 pending，且攻击条中 4 行波只新增 1 次。 */
+  const marked4 = (pOL.atkBefore.staged || []).filter(function (w) { return w.rows === 4; })[0];
+  const fourBefore = (pOL.atkBefore.atk || []).filter(function (v) { return v === 4; }).length;
+  const fourAfter = (pOL.atkAfter.atk || []).filter(function (v) { return v === 4; }).length;
+  const stillPending = !!(marked4 && (pOL.atkAfter.staged || []).some(function (w) { return w.id === marked4.id; }));
+  if (!marked4 || stillPending || fourAfter !== fourBefore + 1) {
+    throw new Error("FAIL 500ms 后 4 行攻击没有只进一次攻击条: " + JSON.stringify(pOL.atkAfter));
   }
   if (pOL.ended.phase !== "ended" || !pOL.ended.started || pOL.ended.running ||
     !pOL.ended.menu || pOL.ended.screen !== "melee" || pOL.ended.phaseText !== "本局结束" ||
@@ -1115,7 +1121,6 @@ if (onlineFail) {
   console.error(onlineFail);
   process.exit(1);
 }
-
 
 
 
