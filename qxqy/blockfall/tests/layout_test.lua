@@ -23,7 +23,7 @@ local function newControl(prefab)
     active = true,
     visible = true,
     px = 0, py = 0, w = 0, h = 0,          -- 由 Set* 方法记录（设备像素，相对画布中心）
-    fontSize = nil, text = nil,
+    fontSize = nil, text = nil, keyFns = {}, cursorFns = {},
   }
   function c:SetPivot() end
   function c:SetAnchorMin() end
@@ -37,9 +37,9 @@ local function newControl(prefab)
   function c:SetAsLastSibling() end
   function c:SetLocalRotation(x, y, z) self.rotZ = z or 0 end
   function c:GetLocalRotation() return 0, 0, self.rotZ or 0 end
-  function c:AddKeyEventListener() end
+  function c:AddKeyEventListener(ev, fn) self.keyFns[ev] = fn end
   function c:RemoveKeyEventListener() end
-  function c:RemoveAllKeyEventListeners() end
+  function c:RemoveAllKeyEventListeners() self.keyFns = {} end
   function c:GetChild() return nil end
   function c:GetChildren() return {} end
   function c:AddCursorEventListener() end
@@ -70,6 +70,7 @@ local names = {
   "KeyboardCraftspersonKey24Down", "KeyboardCraftspersonKey36Down",
   "KeyboardCraftspersonKey37Down", "KeyboardCraftspersonKey38Down",
   "KeyboardCraftspersonKey39Down", "KeyboardCraftspersonKey41Down",
+  "KeyboardEquipmentKeyDown", "KeyboardEquipmentKeyUp",
   "KeyboardCharacterSkill1KeyDown", "KeyboardCharacterSkill2KeyDown",
   "KeyboardCharacterSkill3KeyDown",
 }
@@ -88,6 +89,8 @@ do
     "None",
   }
   for i = 1, 43 do names[#names + 1] = "CraftspersonKey" .. i end
+  -- 千星 7.3（2026-12-16）新增的快捷键：C-装备。暂存键改用它。
+  names[#names + 1] = "EquipmentKey"
   for _, n in ipairs(names) do KB[n] = #KB + 1 end
 end
 
@@ -338,6 +341,13 @@ end
 
 BF.preset(1)
 BF.startGame()
+check("暂存候选：只换候选列表；V 不再绑定任何动作，重开仍走预设的 R（CharacterSkill3Key）",
+  BF.keyBound("KeyboardEquipmentKeyDown") == false
+  and BF.keyBound("KeyboardCraftspersonKey22Down") == false
+  and BF.keyBound("KeyboardCharacterSkill3KeyDown") == true,
+  string.format("EquipDown=%s VDown=%s RestartR=%s", tostring(BF.keyBound("KeyboardEquipmentKeyDown")),
+    tostring(BF.keyBound("KeyboardCraftspersonKey22Down")),
+    tostring(BF.keyBound("KeyboardCharacterSkill3KeyDown"))))
 for i = 1, 30 do OnUpdate(1 / 60) end          -- 倒计时进行中（0.5s → 显示 3）
 local tCd = findText("3")
 check("倒计时：大数字「3」可见", tCd ~= nil and tCd.visible == true)
@@ -569,6 +579,20 @@ end
 do
   local km, presets = BF.keymapData()
   check("键位表：11 个动作", km ~= nil and #km == 11, km and #km)
+  check("暂存候选：默认仍是 CraftspersonKey21（L），只把候选里的 V 原位换成 C（EquipmentKey）",
+    km[8].act == "hold" and km[8].binds[1] == "CraftspersonKey21"
+    and km[8].cands[1] == "CraftspersonKey21" and km[8].cands[2] == "EquipmentKey"
+    and #km[8].cands == 5)
+  local noV = true
+  for _, c in ipairs(km[8].cands or {}) do if c == "CraftspersonKey22" then noV = false end end
+  check("暂存候选：V 已从暂存候选移除", noV)
+  local p1, p2, p3 = presets[1].map[8], presets[2].map[8], presets[3].map[8]
+  check("暂存预设：未改三套预设（左手 L+冲刺键；右手 D；作者 D）",
+    #p1 == 2 and p1[1] == "CraftspersonKey21" and p1[2] == "SprintKey"
+    and #p2 == 1 and p2[1] == "MoveRightKey"
+    and #p3 == 1 and p3[1] == "MoveRightKey",
+    string.format("p1=%s/%s p2=%s p3=%s", tostring(p1[1]), tostring(p1[2]),
+      tostring(p2[1]), tostring(p3[1])))
   check("键位表：撤销=Z、重做=Y",
     km[10].binds[1] == "CraftspersonKey12" and km[11].binds[1] == "CraftspersonKey13",
     tostring(km[10].binds[1]) .. "/" .. tostring(km[11].binds[1]))
@@ -612,6 +636,8 @@ end
 -- 用户要求：设置页里的可视化要显示在「玩家真正操作触屏的位置」上。
 do
   local bad = {}
+  local L = BF.touchLayouts()
+  local DW = BF.layoutInfo().designW
   for li = 1, 4 do
     BF.touchPreset(li)
     BF.touchPage()
@@ -631,12 +657,12 @@ do
       if g.bw ~= run.bw or g.bh ~= run.bh or g.gap ~= run.gap then
         bad[#bad + 1] = string.format("%s 格子尺寸/间距不一致", who)
       end
-      -- 2) 贴角：左边距 56、右边距 56、底部 64
+      -- 2) 贴角：左边距 56、右边距 56、底部 28（按钮放大后 bottom margin 28）
       if g.leftX ~= 56 then bad[#bad + 1] = who .. " 左块没有贴左边" end
-      if g.rightX + g.blockW ~= 1920 - 56 then bad[#bad + 1] = who .. " 右块没有贴右边" end
-      if g.topY + g.blockH ~= 1080 - 64 then bad[#bad + 1] = who .. " 底边距不是 64" end
+      if g.rightX + g.blockW ~= DW - 56 then bad[#bad + 1] = who .. " 右块没有贴右边" end
+      if g.topY + g.blockH ~= 1080 - 28 then bad[#bad + 1] = who .. " 底边距不是 28" end
       -- 3) 整块在画布内
-      if g.leftX < 0 or g.rightX + g.blockW > 1920 or g.topY < 70 then
+      if g.leftX < 0 or g.rightX + g.blockW > DW or g.topY < 70 then
         bad[#bad + 1] = who .. " 越出画布"
       end
       -- 4) 格子数自洽
@@ -648,13 +674,18 @@ do
       if g.bw ~= g.bh then
         bad[#bad + 1] = string.format("%s 按钮不是正方形（%.0f×%.0f）", who, g.bw, g.bh)
       end
-      -- 6) 触屏模式下对手面板缩到 cell 26（BOT_Y=96 起、高 520 → 底边 616），两块别压上去
-      if g.topY < 620 then
+      -- 7) 按钮放大：网格 ≥190、十字键 ≥140（手机端反馈原 150/120 太小）
+      local minBtn = L[li].cross and 140 or 190
+      if g.bw < minBtn then
+        bad[#bad + 1] = string.format("%s 按钮仍太小（%.0f < %.0f）", who, g.bw, minBtn)
+      end
+  -- 6) 触屏模式下对手面板 cell18/22，统一20.5行（BOT_Y=94；cell18 时底边≈463，数据/胜场到≈523），两块别压上去
+      if g.topY < 600 then
         bad[#bad + 1] = string.format("%s 顶部 %.0f 会压到对手面板", who, g.topY)
       end
     end
   end
-  check("触屏布局页：预览位置=运行时按钮位置（贴角 56/56/64、正方形、不压对手面板）",
+  check("触屏布局页：预览位置=运行时按钮位置（贴角 56/56/28、正方形、按钮放大、不压对手面板）",
     #bad == 0, table.concat(bad, "; "))
 
   -- 预览控件本身也要落在运行时格子上（用真实控件坐标核对一次，防止「几何对了但没摆」）
@@ -687,8 +718,27 @@ do
   end
   check("触屏布局页：预览格子确实摆在运行时格位上", #cells > 0 and misplaced == 0,
     string.format("cells=%d misplaced=%d", #cells, misplaced))
-  BF.touchPreset(1)
-  BF.nav("settings")
+BF.touchPreset(1)
+BF.nav("settings")
+end
+
+-- ---------- 7h. 触屏按钮文字必须真的可见（2026-12-16 手机反馈「没有显示出对应文字」） ----------
+do
+  BF.touchSet(1)
+  local labels = BF.touchLabels()
+  local n, bad = 0, {}
+  for act, it in pairs(labels) do
+    n = n + 1
+    if type(it.text) ~= "string" or it.text == "" then bad[#bad + 1] = act .. " 无文字" end
+    if (it.alpha or 0) < 255 then
+      bad[#bad + 1] = string.format("%s 透明度 %s（应 255 不透明）", act, tostring(it.alpha))
+    end
+    if (it.fontSize or 0) < 20 then
+      bad[#bad + 1] = string.format("%s 字号 %s（应 ≥20）", act, tostring(it.fontSize))
+    end
+  end
+  check("触屏按钮：8 个标签文字都有、alpha=255、字号≥20", n == 8 and #bad == 0,
+    table.concat(bad, "; ") .. " / n=" .. n)
 end
 
 -- ---------- 7g2. 触屏布局页：页面上的文字/按钮不能压在预览块上 ----------
@@ -852,6 +902,89 @@ check("游戏内：设置→键位→返回→返回 回到游戏（不是主菜
 local s3, s4 = navCycle("menu")
 check("主菜单：设置页能打开", s3 == "settings", s3)
 check("主菜单：设置→键位→返回→返回 回到主菜单", s4 == "menu", s4)
+
+-- ---------- 9. 宽屏手机（19.5:9 等）：逻辑设计宽随画布扩展，用满宽度且不拉伸方块/字号 ----------
+do
+  _G.CANVAS_W, _G.CANVAS_H = 1560, 720
+  _G.BF_TOUCH_FORCE = true
+  controls = {}
+  local okA, errA = pcall(dofile, "qxqy/blockfall/blockfall-real.lua")
+  local okB, errB = pcall(OnStart)
+  check("宽屏手机 1560×720：重载 + OnStart 成功", okA and okB, tostring(errA) .. " / " .. tostring(errB))
+  if okA and okB then
+    local li = BF.layoutInfo()
+    check("宽屏手机：逻辑宽扩到 2340（=1560/(720/1080)），高 1080，画布仍 1560×720",
+      math.abs(li.designW - 2340) < 0.6 and math.abs(li.scale - 720 / 1080) < 0.001
+      and math.abs(li.canvasW - 1560) < 1 and math.abs(li.canvasH - 720) < 1,
+      string.format("designW=%.1f scale=%.3f canvas=%.0fx%.0f", li.designW, li.scale, li.canvasW, li.canvasH))
+    check("宽屏手机：主棋盘在逻辑宽正中（不是只占中间 1920 内容）",
+      math.abs((li.boardX + li.boardW / 2) - li.designW / 2) < 1,
+      string.format("boardC=%.1f designC=%.1f", li.boardX + li.boardW / 2, li.designW / 2))
+    check("宽屏手机：对手面板贴右侧且不越出画布",
+      li.botX >= li.boardX + li.boardW and li.botX + li.botW <= li.designW + 0.5,
+      string.format("botX=%.1f botRight=%.1f designW=%.1f", li.botX, li.botX + li.botW, li.designW))
+    local g = BF.touchGeo()
+    check("宽屏手机：触屏按钮贴新屏幕左右下角（不贴旧的 1920 内容角）且尺寸已放大",
+      g.leftX == 56 and math.abs(g.rightX + g.blockW - (li.designW - 56)) < 0.6
+      and math.abs(g.topY + g.blockH - (1080 - 28)) < 0.6
+      and g.bw >= (BF.touchLayouts()[1].cross and 168 or 200),
+      string.format("left=%.0f right=%.0f top=%.0f bw=%.0f", g.leftX, g.rightX + g.blockW, g.topY, g.bw))
+    local botTextBottom = 94 + (li.touchBotCell or 22) * 20.5 + 60
+    check("宽屏手机：触屏按钮块顶不压对手面板文字（对手面板缩到 cell " .. tostring(li.touchBotCell) .. "）",
+      g.topY >= botTextBottom - 0.5,
+      string.format("topY=%.0f botTextBottom=%.0f", g.topY, botTextBottom))
+    local labs = BF.touchLabels()
+    local nLab, badLab = 0, 0
+    for _, it in pairs(labs) do
+      nLab = nLab + 1
+      if it.text == nil or it.text == "" or (it.alpha or 0) < 255 then badLab = badLab + 1 end
+    end
+    check("宽屏手机：触屏按钮标签仍都有文字且不透明", nLab == 8 and badLab == 0,
+      string.format("n=%d bad=%d", nLab, badLab))
+    -- 逐屏扫可见文字（装饰图不查）：菜单 / 对局+触屏按钮 / 设置 / 触屏布局
+    local function countTextOutside()
+      local n = 0
+      local cw2, ch2 = _G.CANVAS_W, _G.CANVAS_H
+      for _, c in ipairs(controls) do
+        if c.prefabIndex == PREFAB_TXT and c.active and c.visible and c.w > 0 and c.h > 0 then
+          local l = cw2 / 2 + c.px - c.w / 2
+          local r = cw2 / 2 + c.px + c.w / 2
+          local t = ch2 / 2 - c.py - c.h / 2
+          local b = ch2 / 2 - c.py + c.h / 2
+          if l < -2 or r > cw2 + 2 or t < -2 or b > ch2 + 2 then n = n + 1 end
+        end
+      end
+      return n
+    end
+    BF.nav("menu")
+    local outMenu = countTextOutside()
+    BF.startGame()
+    BF.touchSet(1)
+    local outPlay = countTextOutside()
+    BF.nav("settings")
+    local outSet = countTextOutside()
+    BF.touchPage()
+    local outTouch = countTextOutside()
+    check("宽屏手机：菜单/对局/设置/触屏布局的可见文字都没有越出画布",
+      outMenu == 0 and outPlay == 0 and outSet == 0 and outTouch == 0,
+      string.format("menu=%d play=%d settings=%d touch=%d", outMenu, outPlay, outSet, outTouch))
+    -- 手机 1v1 大厅：准备/返回菜单按钮、标题、正文都要放大（原来手机只有 ~93×31px 按钮）
+    BF.nav("menu")
+    BF.selectMode(9)
+    BF.startGame()
+    local oi = BF.overlayInfo()
+    check("宽屏手机 1v1 大厅：准备/返回菜单按钮放大，触屏热区同步放大",
+      oi.btnVisible == true and (oi.btnW or 0) >= 140 and (oi.btnH or 0) >= 45
+      and (oi.btnHotW or 0) >= 140 and (oi.btnHotH or 0) >= 45,
+      string.format("btn=%sx%s hot=%sx%s", tostring(oi.btnW), tostring(oi.btnH),
+        tostring(oi.btnHotW), tostring(oi.btnHotH)))
+    check("宽屏手机 1v1 大厅：标题/正文/按钮文字都比旧版（16~18px）大",
+      (oi.titleFont or 0) >= 30 and (oi.bodyFont or 0) >= 18
+      and (oi.btnFont or 0) >= 20 and (oi.subFont or 0) >= 18,
+      string.format("title=%s body=%s btnFont=%s subFont=%s", tostring(oi.titleFont),
+        tostring(oi.bodyFont), tostring(oi.btnFont), tostring(oi.subFont)))
+  end
+end
 
 print(string.format("\n%d 项失败（控件 %d 个）", fails, #controls))
 if fails > 0 then os.exit(1) end

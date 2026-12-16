@@ -32,7 +32,8 @@ K.BOARD_X = K.COL_X + K.SIDE_W + K.STAGE_GAP
 K.RIGHT_X = K.BOARD_X + K.BOARD_W + K.STAGE_GAP
 K.CONTENT_TOP = K.TOPBAR_H + K.PAD_T
 K.CONTENT_BOTTOM = K.DESIGN_H - K.PAD_B
-K.BOARD_Y = K.CONTENT_TOP + (K.AVAIL_H - K.BOARD_H) / 2
+-- 上移 10px：在场地最下方腾出一行「你 · 胜场 N」（联机大厅 / 联机对局时显示，见 view.myWins）
+K.BOARD_Y = K.CONTENT_TOP + (K.AVAIL_H - K.BOARD_H) / 2 - 10
 K.ROW0_Y = K.BOARD_Y + K.CELL * 0.5
 K.HOLD_W = K.SIDE_W
 K.HOLD_CANVAS_W, K.HOLD_CANVAS_H = K.CELL * 4.5, K.CELL * 2
@@ -57,7 +58,106 @@ K.NEXT_CY = K.NEXT_Y + K.PANEL_PAD_TOP
 K.NEXT_SLOTS = 5
 K.SCALE = 1
 K.HALF_W, K.HALF_H = K.DESIGN_W / 2, K.DESIGN_H / 2
+
+-- 手机横屏（比 16:9 更宽）的宽度适配：
+--   * 仍按高度等比缩放（方块保持正方形、字号不拉伸）；
+--   * 但把横向多出来的屏幕宽度扩成逻辑设计宽度 K.DESIGN_W（其余坐标按居中公式重算），
+--     不再是 1920×1080 画布在中间、两边留一大条空边。
+-- 这样 1920×843 的手机上逻辑宽 ≈2461，棋盘/侧栏居中，右下对手面板贴右边，
+-- 触屏按钮能真正贴到屏幕左右下角。16:9 及更窄的画布行为与旧版一致。
+function V.applyCanvasLayout(cw, ch)
+  cw, ch = cw or 1920, ch or 1080
+  if cw <= 1 then cw = 1920 end
+  if ch <= 1 then ch = 1080 end
+  local sc = math.min(cw / 1920, ch / 1080)
+  if sc <= 0 then sc = 1 end
+  K.SCALE = sc
+  K.DESIGN_H = 1080
+  K.DESIGN_W = math.max(1920, cw / sc)
+  K.HALF_W, K.HALF_H = K.DESIGN_W / 2, K.DESIGN_H / 2
+  K.AVAIL_W = K.DESIGN_W - 2 * K.PAD_X
+  K.AVAIL_H = (K.DESIGN_H - K.TOPBAR_H) - K.PAD_T - K.PAD_B
+  K.CELL = math.min(math.floor((K.AVAIL_W - 2 * K.SIDE_PAD - 2 * K.STAGE_GAP) / 18),
+    math.floor((K.AVAIL_H - 8) / 20.5))
+  if K.CELL % 2 == 1 then K.CELL = K.CELL - 1 end
+  if K.CELL < 8 then K.CELL = 8 end
+  K.SIDE_W = K.CELL * 4 + K.SIDE_PAD
+  K.BOARD_W, K.BOARD_H = K.CELL * 10, K.CELL * 20.5
+  K.STAGE_W = K.SIDE_W * 2 + K.STAGE_GAP * 2 + K.BOARD_W
+  K.COL_X = K.PAD_X + (K.AVAIL_W - K.STAGE_W) / 2
+  K.BOARD_X = K.COL_X + K.SIDE_W + K.STAGE_GAP
+  K.RIGHT_X = K.BOARD_X + K.BOARD_W + K.STAGE_GAP
+  K.CONTENT_TOP = K.TOPBAR_H + K.PAD_T
+  K.CONTENT_BOTTOM = K.DESIGN_H - K.PAD_B
+  K.BOARD_Y = K.CONTENT_TOP + (K.AVAIL_H - K.BOARD_H) / 2 - 10
+  K.ROW0_Y = K.BOARD_Y + K.CELL * 0.5
+  K.HOLD_W = K.SIDE_W
+  K.HOLD_CANVAS_W, K.HOLD_CANVAS_H = K.CELL * 4.5, K.CELL * 2
+  K.SLOT_GAP = K.CELL * 0.5
+  K.SLOT_PITCH = K.CELL * 2 + K.SLOT_GAP
+  K.HOLD_H = K.PANEL_PAD_TOP + K.HOLD_CANVAS_H + 10
+  K.HOLD_X, K.HOLD_Y = K.COL_X, K.CONTENT_TOP
+  K.HOLD_CX = K.COL_X + (K.HOLD_W - K.HOLD_CANVAS_W) / 2
+  K.HOLD_CY = K.HOLD_Y + K.PANEL_PAD_TOP
+  K.CLEAR_X, K.CLEAR_Y = K.COL_X, K.CONTENT_TOP + K.HOLD_H + 10
+  K.CLEAR_W = K.SIDE_W
+  K.HUD_W, K.HUD_X = K.SIDE_W, K.COL_X
+  K.HUD_Y = K.CONTENT_BOTTOM - K.HUD_H
+  K.NEXT_W = K.SIDE_W
+  K.NEXT_CANVAS_W, K.NEXT_CANVAS_H = K.CELL * 4.5, 5 * K.SLOT_PITCH
+  K.NEXT_H = K.PANEL_PAD_TOP + K.NEXT_CANVAS_H + 10
+  K.NEXT_X, K.NEXT_Y = K.RIGHT_X, K.CONTENT_TOP
+  K.NEXT_CX = K.RIGHT_X + (K.NEXT_W - K.NEXT_CANVAS_W) / 2
+  K.NEXT_CY = K.NEXT_Y + K.PANEL_PAD_TOP
+  K.TOPHINT_RIGHT = K.DESIGN_W - 16
+  -- 固定 1920 宽居中排的那些设置/触控布局页元素，整体平移到新的屏幕中心
+  K.UI_OX = (K.DESIGN_W - 1920) / 2
+  -- 宽屏手机（19.5:9 等）横向多出来的空间：把触屏按钮再放大一档，对手面板缩到 18 格给按钮让位
+  local wide = K.DESIGN_W >= 2200
+  if V.TOUCH_BTN ~= nil then
+    if wide then
+      V.TOUCH_BTN = { w = 200, h = 200, gap = 14, crossW = 168, crossH = 168, crossGap = 12 }
+    else
+      V.TOUCH_BTN = { w = 190, h = 190, gap = 14, crossW = 140, crossH = 140, crossGap = 12 }
+    end
+  end
+  K.TOUCH_BOT_CELL = wide and 18 or 22
+end
+K.STAGE_SHIFT = 0
+-- 主舞台会随平移改变的横向坐标（其余 X 如顶栏提示/UI_OX 不动）。
+K.STAGE_X_KEYS = { "COL_X", "BOARD_X", "RIGHT_X", "HOLD_X", "HOLD_CX", "CLEAR_X",
+  "HUD_X", "NEXT_X", "NEXT_CX", "ATK_X" }
+function V.applyStageShift(shift)
+  shift = shift or 0
+  local old = K.STAGE_SHIFT or 0
+  if math.abs(shift - old) < 0.001 then return end
+  local dx = shift - old
+  K.STAGE_SHIFT = shift
+  for i = 1, #K.STAGE_X_KEYS do
+    local key = K.STAGE_X_KEYS[i]
+    K[key] = K[key] + dx
+  end
+  -- 攻击条右缘离棋盘的距离由 OWN_ATK_OFFSET 决定（默认 26 = 原版外侧余量；
+  -- 1v1 完整档改成“攻击条宽 + 5”，左右各留 5px，既不压 HOLD 也不碰棋盘）。
+  K.ATK_X = K.BOARD_X - (K.OWN_ATK_OFFSET or K.ATK_OFFSET or 26)
+  local base = view.stageBase or {}
+  for i = 1, #base do
+    local r = base[i]
+    if r.c ~= nil then V.place(r.c, r.x + shift, r.y, r.w, r.h) end
+  end
+  if V.syncOwnAtkX ~= nil then V.syncOwnAtkX() end
+  -- 左栏（HOLD / 消行信息 / HUD）另有 -26 的攻击条让位；按原始登记坐标重摆
+  V.shiftLeft(K.LEFT_DX or 0)
+  view.lastHold, view.lastNext = nil, nil
+  -- 重开提示的键帽没有登记 stageBase，跟两段文字一起按当前棋盘重新排布（1v1/混战平移后不再留在旧位置）。
+  if V.layoutRestartHint ~= nil then V.layoutRestartHint() end
+  if view.ready and view.refresh ~= nil then view.refresh() end
+  if view.ovCtl ~= nil then V.ovKey = nil end
+  -- 遮罩控件位置按当前 K.BOARD_* 计算；K 变了必须让 layoutOverlayForMode 重跑（它自己按 ovBig 缓存）
+  if V.ui ~= nil then V.ui.ovBig = nil end
+end
 K.SKIN = "outline"
+K.TEST_NET_KEYS = false   -- 仅联机自测用（模拟器 E2E 会生成一份把它置 true 的临时脚本）：CraftspersonKey43=铺两行可消行 / 42=铺顶两行测顶出；正式发布保持 false
 K.GHOST_ALPHA = 20      -- engine.js ghostBlock 的 8% 填充（0.08 × 255 ≈ 20）
 K.GHOST_LINE_ALPHA = 128 -- engine.js ghostBlock 的 50% 描边
 K.GHOST_EDGE_POOL = 16  -- 幽灵最多 4 格 × 每格 4 条内描边
@@ -103,8 +203,9 @@ V.TOUCH_LAYOUTS = {
 
 -- 触屏按钮上的文字（不写死键名，写动作）
 V.TOUCH_LABEL = {
-  left = "◀", right = "▶", soft = "▼ 软降", hard = "⤓ 硬降",
-  cw = "↻ 顺旋", ccw = "↺ 逆旋", flip = "180°", hold = "暂存",
+  -- 只用真机能渲染的中文/ASCII（◀▶↻↺⤓ 在游戏字体里是方块，手机截图实测）
+  left = "左移", right = "右移", soft = "软降", hard = "硬降",
+  cw = "顺旋", ccw = "逆旋", flip = "180°", hold = "暂存",
 }
 
 K.root = nil
@@ -161,6 +262,18 @@ end
 function V.OFFX(px) return px - K.HALF_W * K.SCALE end
 function V.OFFY(py) return K.HALF_H * K.SCALE - py end
 
+-- 主舞台整体平移（联机混战：把自己的场地靠左，右侧留给 2~7 块对手面板）。
+-- buildView 在「棋盘」到「预警」之间建的主舞台控件在这里登记一次初始矩形；
+-- 之后切进/切出混战只需把这些控件和 K 里的舞台 X 坐标一起平移，不改其它页面。
+function V.trackStageCtl(c, x, y, w, h)
+  if c == nil or view == nil or not view.trackStage then return end
+  view.stageSeen = view.stageSeen or {}
+  if view.stageSeen[c] then return end
+  view.stageSeen[c] = true
+  view.stageBase = view.stageBase or {}
+  view.stageBase[#view.stageBase + 1] = { c = c, x = x, y = y, w = w, h = h }
+end
+
 function V.RECT(x, y, w, h, hex, a, visible)
   local ok, c = pcall(game.InstantiateClientUIControl, PF.img, K.root)
   if not ok or c == nil then return nil end
@@ -177,6 +290,7 @@ function V.RECT(x, y, w, h, hex, a, visible)
     c:SetActive(true)
     c:SetVisible(visible ~= false)
   end)
+  V.trackStageCtl(c, x, y, w, h)
   return c
 end
 
@@ -198,6 +312,7 @@ function V.ICON(x, y, w, h, assetId, hex, a, visible)
     c:SetActive(true)
     c:SetVisible(visible ~= false)
   end)
+  V.trackStageCtl(c, x, y, w, h)
   return c
 end
 
@@ -259,6 +374,7 @@ function V.TEXT(x, y, w, h, str, size, hex, align, a)
     c:SetActive(true)
     c:SetVisible(true)
   end)
+  V.trackStageCtl(c, x, y, w, h)
   return c
 end
 
@@ -344,6 +460,7 @@ end
 -- 重新摆放某个控件（设计坐标）
 function V.place(ctl, x, y, w, h)
   if ctl == nil then return end
+  V.trackStageCtl(ctl, x, y, w, h)
   local l, t, r, b = V.snapRect(x, y, w, h)
   local hh = b - t
   -- 文本框高度必须 ≥ fontSize*1.45+4（否则整行不渲染）；改过字号的控件要按当前字号重算
@@ -356,6 +473,27 @@ function V.place(ctl, x, y, w, h)
     ctl:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
     ctl:SetSizeDelta(r - l, hh)
   end)
+end
+
+-- 把自己的攻击条底板与当前 K.BOARD_X / OWN_ATK_OFFSET 对齐，并让下一帧 syncAtkBar 重摆波次。
+-- 1v1 完整档用它给攻击条右移 5px：HOLD 右缘 → 5px → 攻击条(16) → 5px → 棋盘左缘。
+function V.syncOwnAtkX()
+  K.ATK_X = K.BOARD_X - (K.OWN_ATK_OFFSET or K.ATK_OFFSET or 26)
+  if view.atkBg ~= nil then
+    V.place(view.atkBg, K.ATK_X, K.BOARD_Y, K.ATK_W, K.BOARD_H)
+  end
+  view.atkSig = nil
+end
+
+-- 所有场地统一 20.5 行（20 个完整可见行 + 顶部半行缓冲）；对手完整/紧凑档共用这一口径。
+-- 第0行顶边从场地顶下方半格开始，格行底边与20.5行背景齐平。
+function V.botVisRows()
+  return 20.5
+end
+
+function V.botRow0Y()
+  local bc = K.BOT_CELL_CUR or K.BOT_CELL
+  return K.BOT_Y + bc * 0.5
 end
 
 -- 「设计像素直出」：不吸附画布像素，按设计坐标 × SCALE 直接给位置/尺寸。
@@ -401,6 +539,78 @@ function V.kh(list, x, y, w, h, codeName, act)
     V.ui.dynHint[#V.ui.dynHint + 1] = { c = c, act = act }
   end
   return c
+end
+
+-- 重开待确认提示（「再按一次 [键帽] 重开本局（2 秒内）」）：每次场景平移后按当前棋盘重新居中布局。
+-- 键帽控件不经过 V.TEXT 登记 stageBase，必须和两段文字一起显式重摆，否则 1v1 时会留在旧的居中位置。
+function V.layoutRestartHint()
+  local hc = view.hintCtl
+  if hc == nil then return end
+  local w1, w2, w3, gap = 88, 58, 180, 8
+  local total = w1 + gap + w2 + gap + w3
+  local x = K.BOARD_X + (K.BOARD_W - total) / 2
+  local y = K.BOARD_Y + K.BOARD_H * 0.06
+  if hc[1] ~= nil then V.place(hc[1], x, y, w1, 44) end
+  if hc[2] ~= nil then V.place(hc[2], x + w1 + gap, y, w2, 44) end
+  if hc[3] ~= nil then V.place(hc[3], x + w1 + gap + w2 + gap, y, w3, 44) end
+end
+
+-- 重开提示显示时提到最前，避免被方块 / 顶栏按键提示遮住。
+function V.raiseRestartHint()
+  local hc = view.hintCtl or {}
+  for i = 1, #hc do
+    if hc[i] ~= nil then pcall(function() hc[i]:SetAsLastSibling() end) end
+  end
+end
+
+-- 把一组控件插到主棋盘首个格子图层之前：仍在页面/顶栏/棋盘底色之上，但方块（含超屏两行）会盖住它。
+-- 注意不能直接 SetAsFirstSibling：那会被页面背景和顶栏底色挡住。
+function V.moveControlsBeforeBlocks(list)
+  local anchor = view.cells and view.cells[1]
+  if anchor == nil or list == nil then return end
+  for i = 1, #list do
+    local c = list[i]
+    if c ~= nil then
+      pcall(function()
+        local ai = anchor:GetSiblingIndex()
+        local ci = c:GetSiblingIndex()
+        if ai ~= nil and ci ~= nil then
+          -- SetSiblingIndex 先把 c 从原位置移除再插入：c 原本在 anchor 后面时 anchor 索引不变；
+          -- 原本在前面时 anchor 索引随移除 -1。两种情况都应插到 anchor 当前索引（即它前面）。
+          local target = (ci < ai) and (ai - 1) or ai
+          c:SetSiblingIndex(math.max(0, target))
+        end
+      end)
+    end
+  end
+end
+
+-- 顶栏 8 组按键提示：始终在方块图层之后（不可被方块顶到前面）。建完 keyHints 后调用一次。
+function V.buryTopHints()
+  local th = V.ui and V.ui.topHint or nil
+  if th == nil then return end
+  local list = {}
+  for i = 1, #th do
+    local g = th[i]
+    if g ~= nil then
+      if g.cap ~= nil then list[#list + 1] = g.cap end
+      if g.label ~= nil then list[#list + 1] = g.label end
+    end
+  end
+  V.moveControlsBeforeBlocks(list)
+end
+
+-- 顶栏 3 个按钮（含各自热区）：对局进行中放到方块图层之后；结束/离开对局恢复置顶。
+function V.setHudButtonsBehind(behind)
+  local hc = V.ui and V.ui.hudCtl or nil
+  if hc == nil then return end
+  if behind then
+    V.moveControlsBeforeBlocks(hc)
+  else
+    for i = 1, #hc do
+      if hc[i] ~= nil then pcall(function() hc[i]:SetAsLastSibling() end) end
+    end
+  end
 end
 
 function V.syncTopHints()
@@ -485,10 +695,10 @@ function V.buildView(r)
   local cw, ch = game.GetUICanvasSize()
   if not cw or cw <= 1 then cw = 1600 end
   if not ch or ch <= 1 then ch = 900 end
-  K.SCALE = math.min(cw / K.DESIGN_W, ch / K.DESIGN_H)
-  if K.SCALE <= 0 then K.SCALE = 1 end
-  print(string.format("VIEW build canvas=%.0fx%.0f scale=%.3f cell=%.1f board=%.0fx%.0f@(%.0f,%.0f)",
-    cw, ch, K.SCALE, K.CELL * K.SCALE, K.BOARD_W * K.SCALE, K.BOARD_H * K.SCALE, K.BOARD_X * K.SCALE, K.BOARD_Y * K.SCALE))
+  V.applyCanvasLayout(cw, ch)
+  print(string.format("VIEW build canvas=%.0fx%.0f designW=%.0f scale=%.3f cell=%.1f board=%.0fx%.0f@(%.0f,%.0f)",
+    cw, ch, K.DESIGN_W, K.SCALE, K.CELL * K.SCALE, K.BOARD_W * K.SCALE, K.BOARD_H * K.SCALE,
+    K.BOARD_X * K.SCALE, K.BOARD_Y * K.SCALE))
 
   -- 模板可用性自检：真机 4 个模板（图片 / 文本框 / 按键提示 / 光标检测区域）缺任何一个，
   -- 对应控件全部返回 nil → 界面静默变空白。日志里先看到哪一行是 MISSING 就能定位。
@@ -531,6 +741,11 @@ function V.buildView(r)
   V.TEXT(16, 12, 200, 28, "方块狂潮", 19, "2ee6f6", "Left")
   V.TEXT(150, 16, 140, 20, "BLOCKFALL", 11, "8f9ac4", "Left")
 
+  -- 从这里开始到 buildKeyHints 之前都是主舞台控件：登记它们的初始矩形，
+  -- 联机混战时才能整体左移给右侧的对手面板网格让位（切回单人/1v1 时原样复位）。
+  view.stageBase, view.stageSeen = {}, {}
+  view.trackStage = true
+
   -- 棋盘
   V.RECT(K.BOARD_X - 1, K.BOARD_Y - 1, K.BOARD_W + 2, K.BOARD_H + 2, "242c4d")
   V.RECT(K.BOARD_X, K.BOARD_Y, K.BOARD_W, K.BOARD_H, "080b18")   -- 原版 #board 底色
@@ -547,6 +762,9 @@ function V.buildView(r)
     V.RECT(K.BOARD_X, K.BOARD_Y + (i - 1) * bandH, K.BOARD_W, bandH, "2ee6f6", alphas[i])
   end
   V.RECT(K.BOARD_X, K.BOARD_Y + K.CELL * 2.5 - 1, K.BOARD_W, 1, "2ee6f6", 56)
+  -- 联机时在「你的场地下方」显示胜场数（平时隐藏；底部留白 = 上移的 10px + 原边距）
+  view.myWins = V.TEXT(K.BOARD_X, K.BOARD_Y + K.BOARD_H + 1, K.BOARD_W, 26, "", 16, "ffd23f", "Middle")
+  pcall(function() view.myWins:SetVisible(false) end)
 
   -- 棋盘格
   for rr = 0, 19 do
@@ -624,7 +842,7 @@ function V.buildView(r)
   -- HOLD 卡
   Lr(K.HOLD_X - 1, K.HOLD_Y - 1, K.HOLD_W + 2, K.HOLD_H + 2, "242c4d")   -- 卡片 1px 描边
   Lr(K.HOLD_X, K.HOLD_Y, K.HOLD_W, K.HOLD_H, "12172e")
-  Lt(K.HOLD_X + 10, K.HOLD_Y + 10, K.HOLD_W - 20, 15, "HOLD", 11, "8f9ac4", "Left")
+  view.holdLabel = Lt(K.HOLD_X + 10, K.HOLD_Y + 10, K.HOLD_W - 20, 15, "HOLD", 11, "8f9ac4", "Left")
   for i = 1, 16 do
     local rr, cc = math.floor((i - 1) / 4), (i - 1) % 4
     view.miniHold[i] = Lr(K.HOLD_CX + cc * K.CELL, K.HOLD_CY + rr * K.CELL, K.CELL, K.CELL, "12172e", nil, false)
@@ -674,7 +892,7 @@ function V.buildView(r)
   -- NEXT 卡
   V.RECT(K.NEXT_X - 1, K.NEXT_Y - 1, K.NEXT_W + 2, K.NEXT_H + 2, "242c4d")
   V.RECT(K.NEXT_X, K.NEXT_Y, K.NEXT_W, K.NEXT_H, "12172e")
-  V.TEXT(K.NEXT_X + 10, K.NEXT_Y + 10, K.NEXT_W - 20, 15, "NEXT", 11, "8f9ac4", "Left")
+  view.nextLabel = V.TEXT(K.NEXT_X + 10, K.NEXT_Y + 10, K.NEXT_W - 20, 15, "NEXT", 11, "8f9ac4", "Left")
   for slot = 1, 5 do
     local sy = K.NEXT_CY + (slot - 1) * K.SLOT_PITCH
     for i = 1, 16 do
@@ -696,18 +914,38 @@ function V.buildView(r)
   -- 对手场地（人机对战）：放在右栏之外的空区，10×20 小棋盘 + 标题 / 数据行。
   -- 不参与玩家侧布局，所以不会影响单人模式的任何坐标。
   K.BOT_CELL = 40
-  K.BOT_W, K.BOT_H = K.BOT_CELL * 10, K.BOT_CELL * 20
-  K.BOT_X = 1480
+  K.BOT_W, K.BOT_H = K.BOT_CELL * 10, K.BOT_CELL * 20.5
+  K.BOT_X = K.DESIGN_W - 440   -- 1920 设计宽时 =1480；宽屏手机贴右边缘（离开中间主舞台）
   K.BOT_Y = 96
+  -- 触屏紧凑档 / 1v1 六列完整档（电脑端）共用同一批对手控件；下面记两份基准。
+  K.BOT_X_HOME, K.BOT_Y_HOME = K.BOT_X, K.BOT_Y
+  K.BOT_W_HOME, K.BOT_H_HOME = K.BOT_W, K.BOT_H
+  K.BOT_FULL_UI = false
+  K.DUEL_GAP_HB = 26          -- 原版 1v1：HOLD 与棋盘之间留给攻击条的间距
   V.ui.botCtl = {}
   local BC = V.ui.botCtl
-  BC[#BC + 1] = V.RECT(K.BOT_X - 6, K.BOT_Y - 38, K.BOT_W + 12, K.BOT_H + 38 + 44, "242c4d")
-  BC[#BC + 1] = V.RECT(K.BOT_X - 5, K.BOT_Y - 37, K.BOT_W + 10, K.BOT_H + 38 + 42, "12172e")
-  BC[#BC + 1] = V.RECT(K.BOT_X, K.BOT_Y, K.BOT_W, K.BOT_H, "080b18")
+  view.botBgOuter = V.RECT(K.BOT_X - 6, K.BOT_Y - 38, K.BOT_W + 12, K.BOT_H + 38 + 66, "242c4d")
+  view.botBgInner = V.RECT(K.BOT_X - 5, K.BOT_Y - 37, K.BOT_W + 10, K.BOT_H + 38 + 64, "12172e")
+  BC[#BC + 1] = view.botBgOuter
+  BC[#BC + 1] = view.botBgInner
+  view.botBoardBg = V.RECT(K.BOT_X, K.BOT_Y, K.BOT_W, K.BOT_H, "080b18")
+  BC[#BC + 1] = view.botBoardBg
+  -- 电脑端 1v1 完整布局：对手的 HOLD / NEXT 两块整尺寸卡片底板（仿玩家 HOLD/NEXT 卡）。
+  view.botFullBgCtl = {}
+  view.botHoldCardOuter = V.RECT(0, 0, 10, 10, "242c4d", 255, false)
+  view.botHoldCardInner = V.RECT(0, 0, 10, 10, "12172e", 255, false)
+  view.botNextCardOuter = V.RECT(0, 0, 10, 10, "242c4d", 255, false)
+  view.botNextCardInner = V.RECT(0, 0, 10, 10, "12172e", 255, false)
+  view.botFullBgCtl = { view.botHoldCardOuter, view.botHoldCardInner,
+    view.botNextCardOuter, view.botNextCardInner }
+  -- 对手数据卡（原版 BOT 侧 NEXT 下方还有一张 BOT 信息卡；千星没有导入/AI 选择，只显示名字/数据/胜场）
+  view.botMetaBg = V.RECT(0, 0, 10, 10, "12172e", 255, false)
   view.botLabel = V.TEXT(K.BOT_X, K.BOT_Y - 32, K.BOT_W, 26, "对手", 16, "8f9ac4", "Left")
   view.botInfo = V.TEXT(K.BOT_X, K.BOT_Y + K.BOT_H + 10, K.BOT_W, 24, "", 16, "2ee6f6", "Left")
+  view.botWins = V.TEXT(K.BOT_X, K.BOT_Y + K.BOT_H + 36, K.BOT_W, 24, "", 16, "ffd23f", "Left")
   BC[#BC + 1] = view.botLabel
   BC[#BC + 1] = view.botInfo
+  BC[#BC + 1] = view.botWins
   view.botCells, view.botKey = {}, {}
   for r = 0, 19 do
     for c = 0, 9 do
@@ -717,6 +955,48 @@ function V.buildView(r)
       BC[#BC + 1] = ctl
     end
   end
+  -- 对手顶部超屏两行（矩阵 BUF-2 / BUF-1）：与玩家侧一样画在盘面上方。
+  -- 它们不进 botCtl（那个列表由 showBotPanel 统一 SetVisible），由 syncBotOverflow 按色块显隐。
+  view.botOverCells, view.botOverCtl, view.botOverKey = {}, {}, {}
+  for k = 1, 20 do
+    local ctl = V.RECT(0, 0, 10, 10, "080b18", nil, false)
+    view.botOverCells[k] = ctl
+    view.botOverCtl[#view.botOverCtl + 1] = ctl
+  end
+  -- 对手 mini HOLD / NEXT（电脑端完整布局显示；触屏紧凑布局隐藏）
+  K.BOT_MINI_CELL, K.BOT_MINI_W, K.BOT_MINI_H = 14, 56, 28
+  K.BOT_MINI_LABEL_W = 72
+  K.BOT_MINI_PITCH = 34
+  view.botMiniCtl = {}
+  view.botHoldCells, view.botNextCells = {}, {}
+  view.botHoldLabel = V.TEXT(K.BOT_X, K.BOT_Y, K.BOT_MINI_LABEL_W, 20, "HOLD", 11, "8f9ac4", "Left")
+  view.botNextLabel = V.TEXT(K.BOT_X, K.BOT_Y, K.BOT_MINI_LABEL_W, 20, "NEXT", 11, "8f9ac4", "Left")
+  view.botMiniCtl[#view.botMiniCtl + 1] = view.botHoldLabel
+  view.botMiniCtl[#view.botMiniCtl + 1] = view.botNextLabel
+  for i = 1, 8 do
+    local ctl = V.RECT(0, 0, K.BOT_MINI_CELL, K.BOT_MINI_CELL, "12172e", nil, false)
+    view.botHoldCells[i] = ctl
+    view.botMiniCtl[#view.botMiniCtl + 1] = ctl
+  end
+  for slot = 1, 5 do
+    for i = 1, 8 do
+      local ctl = V.RECT(0, 0, K.BOT_MINI_CELL, K.BOT_MINI_CELL, "12172e", nil, false)
+      view.botNextCells[(slot - 1) * 8 + i] = ctl
+      view.botMiniCtl[#view.botMiniCtl + 1] = ctl
+    end
+  end
+  -- 对手场地中央字幕（准备状态 / 上局排名）；只在联机大厅显示，由 V.syncNetCenter 控制
+  view.botCenterBg = V.RECT(K.BOT_X + K.BOT_W * 0.08, K.BOT_Y + K.BOT_H / 2 - 80,
+    K.BOT_W * 0.84, 160, "080b18", 190, false)
+  view.botCenter = V.TEXT(K.BOT_X, K.BOT_Y + K.BOT_H / 2 - 38, K.BOT_W, 80, "", 48, "e8ecff", "Middle")
+  view.botReady = V.TEXT(K.BOT_X, K.BOT_Y + K.BOT_H / 2 - 30, K.BOT_W, 60, "", 36, "2ee6f6", "Middle")
+  pcall(function()
+    view.botCenter:SetVisible(false)
+    view.botReady:SetVisible(false)
+  end)
+  view.botCenterOn = false
+  view.botCenterRankOn = false
+  view.botReadyOn = false
   V.showBotPanel(false)
 
   -- 对手攻击条（engine.js botAtkBar）：贴在对手场地左侧，口同玩家条
@@ -732,7 +1012,10 @@ function V.buildView(r)
   -- 攻击条（人机对战 / 反噬 / 核弹）：贴在场地左边缘外侧，从场地底边往上按「每行 = 1 格」堆，
   -- 奇数波 #ff5c7a / 偶数波 #ff965a、顶部留 1px 分隔（engine.js drawAtkBar 同口径）。
   K.ATK_W = 16
-  K.ATK_X = K.BOARD_X - 26
+  K.ATK_OFFSET = K.ATK_W + 10          -- 单人/混战原口径：左外 10px（底板 x=BOARD_X-26）
+  K.DUEL_ATK_INSET = 5                 -- 1v1 完整档：HOLD→5→攻击条→5→棋盘
+  K.OWN_ATK_OFFSET = K.ATK_OFFSET
+  K.ATK_X = K.BOARD_X - K.ATK_OFFSET
   -- 攻击条底板：整条场地高度、5% 白（engine.js drawAtkBar 的 fillStyle rgba(255,255,255,.05)）
   view.atkBg = V.RECT(K.ATK_X, K.BOARD_Y, K.ATK_W, K.BOARD_H, "ffffff", 13, false)
   view.atkWave = {}
@@ -771,8 +1054,10 @@ function V.buildView(r)
   -- 对手面板的垃圾预览线（engine.js 对右场地同样调用 drawGarbagePreview）：
   -- 面板格子小，横向 3 段、竖向最多 4 段就够
   view.botGpSeg = {}
-  K.BOT_GP_HSEG = math.max(1, math.floor(K.BOT_CELL / 8 + 0.001))   -- 40px → 5 段
-  K.BOT_GP_VBUDGET = 96                                             -- 面板小，≈12 行 4/4
+  -- 对手棋盘在电脑端完整档是 cell48（每列 6 短划），紧凑档才是 18/22/26/40；
+  -- 池子按完整档的用量分配：6*10 水平 + 128 竖向（20 行*48px ≈ 120 段）。
+  K.BOT_GP_HSEG = math.max(1, math.floor(K.CELL / 8 + 0.001))
+  K.BOT_GP_VBUDGET = 128
   for i = 1, COLS * K.BOT_GP_HSEG + K.BOT_GP_VBUDGET do
     view.botGpSeg[i] = V.RECT(K.BOT_X, K.BOT_Y, 4, 2, K.GP_COLOR, 235, false)
   end
@@ -814,10 +1099,16 @@ function V.buildView(r)
     view.actionTipT = 0.6
   end
 
+  view.trackStage = false
   V.buildKeyHints(r)
+  -- 顶栏按键提示始终在方块之下：直接在方块图层之前，不被超屏方块盖反。
+  V.buryTopHints()
   -- 预警 / 预览控件提到最上层：原版这些东西画在「盖住顶栏」的场地画布上，
   -- 千星里靠 z 序等价 —— 顶栏按键提示是后建的，不抬的话会把场地上方的 ❌ 盖住。
   V.raiseWarn()
+  -- 联机混战的 7 块对手面板池（默认全部隐藏；进入 3~8 人混战时按人数显示）
+  V.buildMeleePanels()
+  view.topButtonsBehind = false
 
   view.ready = true
   print(string.format("VIEW ready cells=%d edge=%d hold=%d next=%d",
@@ -1199,7 +1490,8 @@ function V.shiftLeft(dx)
   K.LEFT_DX = dx or 0
   for i = 1, #view.leftItems do
     local it = view.leftItems[i]
-    V.place(it.c, it.x + K.LEFT_DX, it.y, it.w, it.h)
+    -- 混战时主舞台先整体平移 K.STAGE_SHIFT，左栏再叠加攻击条让位的 LEFT_DX
+    V.place(it.c, it.x + (K.STAGE_SHIFT or 0) + K.LEFT_DX, it.y, it.w, it.h)
   end
   -- HOLD 迷你格是逐帧重摆的，要让它跟着偏移
   if view.lastHold ~= nil then view.lastHold = nil end   -- 强制下一帧重画
@@ -1212,7 +1504,29 @@ function V.showBotPanel(on)
     local c = list[i]
     if c ~= nil then pcall(function() c:SetVisible(on and true or false) end) end
   end
+  -- 玩家名+胜场数仍显示在各自场地下方（只放名字+胜场；准备/排名在场地中间）
+  if view.botWins ~= nil then
+    pcall(function()
+      view.botWins:SetVisible(on and (netMelee or (V.net ~= nil and V.net.lobby) or V.botKind ~= nil) and true or false)
+    end)
+  end
   V.ui.botShown = on and true or false
+  -- 整尺寸对手 HOLD/NEXT 卡片与数据卡只在电脑端 1v1 完整档显示；
+  -- 紧凑档 / 触屏一律隐藏（HOLD 与 NEXT 同时消失，不给棋盘添乱）。
+  local full = (V.ui.touchDevice ~= true and K.BOT_FULL_UI == true)
+  local fullCtl = view.botFullBgCtl or {}
+  for i = 1, #fullCtl do
+    local c = fullCtl[i]
+    if c ~= nil then pcall(function() c:SetVisible(on and full or false) end) end
+  end
+  if view.botMetaBg ~= nil then
+    pcall(function() view.botMetaBg:SetVisible(on and full or false) end)
+  end
+  if V.showBotMini ~= nil then V.showBotMini(V.ui.botShown) end
+  -- 超屏两行不挂 botCtl：每次开关面板都先隐藏并清 key，下一次 syncBotOverflow 按实际色块重画。
+  local over = view.botOverCtl or {}
+  for i = 1, #over do pcall(function() over[i]:SetVisible(false) end) end
+  view.botOverKey = {}
   if view.botAtkKey ~= nil then view.botAtkKey.sig = nil end   -- 重开/重进时强制重画
 end
 
@@ -1414,8 +1728,8 @@ function V.syncGarbagePreview()
   V.hideSegs(view.gpSeg, n)
   -- 对手：面板只有 20 行、没有半格缓冲
   local bc = K.BOT_CELL_CUR or K.BOT_CELL
-  local bxx = K.BOT_X + K.BOT_W - bc * 10
-  local bn = V.gpSteps(view.botGpSeg, bxx, K.BOT_Y, bc, 20, bm,
+  local bxx = K.BOT_BOARD_X_CUR or (K.BOT_X + K.BOT_W - bc * 10)
+  local bn = V.gpSteps(view.botGpSeg, bxx, K.BOT_Y, bc, V.botVisRows(), bm,
     bred and K.GP_WARN or K.GP_COLOR, K.BOT_GP_VBUDGET)
   V.hideSegs(view.botGpSeg, bn)
 end
@@ -1483,8 +1797,8 @@ function V.syncBlockWarn()
 
   -- 对手场地：红框 + ❌（格子尺寸在触屏布局下会变小，统一用 BOT_CELL_CUR）
   local bc = K.BOT_CELL_CUR or K.BOT_CELL
-  local bx = K.BOT_X + K.BOT_W - bc * 10
-  V.placeGlow(view.botWarn, bx, K.BOT_Y, bc * 10, bc * 20)
+  local bx = K.BOT_BOARD_X_CUR or (K.BOT_X + K.BOT_W - bc * 10)
+  V.placeGlow(view.botWarn, bx, K.BOT_Y, bc * 10, bc * V.botVisRows())
   V.showGlow(view.botWarn, showBot and botRisk)
   local bused = 0
   for i = 1, 4 do
@@ -1492,7 +1806,8 @@ function V.syncBlockWarn()
     if q ~= nil then
       local x = bx + q.c * bc
       -- 同样允许画到对手面板上方（原版右场地的 ❌ 也画在画布溢出区）
-      local y = math.max(0, K.BOT_Y + (q.r - BUF) * bc)
+      -- 完整档格子从 ROW0_Y 开始（盘面顶到第0行之间还有半格）；旧 20 行紧凑档从 K.BOT_Y 开始。
+      local y = math.max(0, V.botRow0Y() + (q.r - BUF) * bc)
       bused = V.placeCross(view.botCross, bused, bc, x, y)
     end
   end
@@ -1505,14 +1820,15 @@ end
 -- 攻击条：每波 = 行数 × 格高，从场地底边往上堆；只在这些模式显示
 function V.syncAtkBar()
   if view.atkWave == nil then return end
-  local show = Bot.on or soloBackfireMode() or soloNukeMode()
+  local show = Bot.on or soloBackfireMode() or soloNukeMode() or netMelee
+    or (V.net ~= nil and V.net.lobby == true)
   local waves, alphas = {}, {}
   if show then
     for i = 1, #playerAtk do waves[#waves + 1] = playerAtk[i]; alphas[#alphas + 1] = 217 end
     local tail = (playerGarbagePending or 0) + (backfirePending or 0)
     if tail > 0 then waves[#waves + 1] = tail; alphas[#alphas + 1] = 217 end
     -- 混战规则（PPS 控速）：500ms 待生效的攻击画在最后、半透明（engine.js drawAtkBar alphas）
-    if ppsAtkStagedMode() then
+    if ppsAtkStagedMode() or netMelee then
       for i = 1, #playerAtkStaged do
         waves[#waves + 1] = playerAtkStaged[i].rows
         alphas[#alphas + 1] = 110
@@ -1547,28 +1863,76 @@ function V.syncAtkBar()
   end
 end
 
--- 每帧把对手棋盘画到小面板上（只改变化的格子）
-function V.syncBotPanel()
-  if not Bot.on or view.botCells == nil or V.ui.botShown ~= true then return end
+-- 对手顶部超屏两行（矩阵 BUF-2 / BUF-1）：与玩家侧一样，允许画到场地顶上方。
+-- 行 BUF-2 画在 row0 - 2c（完整一格），行 BUF-1 画在 row0 - c（跨过场地顶边的那一格）。
+function V.syncBotOverflow(P)
+  if view.botOverCells == nil then return end
+  local upHex, midHex = {}, {}
+  if P ~= nil and P.board ~= nil then
+    local rowUp = P.board[BUF - 1]   -- 矩阵行 BUF-2
+    local rowMid = P.board[BUF]      -- 矩阵行 BUF-1（场地顶上的半格缓冲 + 第0行上方半格）
+    for cc = 0, 9 do
+      local cu = rowUp and rowUp[cc + 1]
+      if cu ~= nil and cu ~= 0 then upHex[cc + 1] = COLOR_HEX[cu.t] or COLOR_HEX.G end
+      local cm = rowMid and rowMid[cc + 1]
+      if cm ~= nil and cm ~= 0 then midHex[cc + 1] = COLOR_HEX[cm.t] or COLOR_HEX.G end
+    end
+    if P.cur ~= nil then
+      local hx = COLOR_HEX[P.cur.type] or COLOR_HEX.G
+      for _, p in ipairs(occupied(P.cur.type, P.cur.rot, P.cur.x, P.cur.y)) do
+        local cc, r = p[1], p[2]
+        if cc >= 0 and cc < 10 then
+          if r == BUF - 2 then upHex[cc + 1] = hx
+          elseif r == BUF - 1 then midHex[cc + 1] = hx end
+        end
+      end
+    end
+  end
+  local dead = (P ~= nil and P.alive == false)
+  local alpha = dead and 105 or 255
+  local function upd(idx, hex)
+    local k = (hex or "-") .. (dead and "~" or "")
+    if view.botOverKey[idx] ~= k then
+      view.botOverKey[idx] = k
+      local ctl = view.botOverCells[idx]
+      if ctl ~= nil then
+        if hex == nil then
+          pcall(function() ctl:SetVisible(false) end)
+        else
+          pcall(function() ctl.imageColor = V.col(hex, alpha); ctl:SetVisible(true) end)
+        end
+      end
+    end
+  end
+  for cc = 0, 9 do
+    upd(cc + 1, upHex[cc + 1])
+    upd(10 + cc + 1, midHex[cc + 1])
+  end
+end
+
+-- 每帧把对手棋盘画到小面板上（只改变化的格子）。P 可以是 BOT 场地 Bot，
+-- 也可以是联机 1v1 里由对手快照拼出来的 V.net.panel（同一块面板复用一套绘制）。
+function V.syncPanelFrom(P)
+  if P == nil or view.botCells == nil or V.ui.botShown ~= true then return end
   local curSet = {}
-  if Bot.cur then
-    for _, p in ipairs(occupied(Bot.cur.type, Bot.cur.rot, Bot.cur.x, Bot.cur.y)) do
+  if P.cur then
+    for _, p in ipairs(occupied(P.cur.type, P.cur.rot, P.cur.x, P.cur.y)) do
       if p[2] >= BUF and p[2] < TOT and p[1] >= 0 and p[1] < 10 then
         curSet[(p[2] - BUF) * 10 + p[1] + 1] = true
       end
     end
   end
   local clearSet = {}
-  if Bot.clearing then
-    local ph = math.floor((Bot.clearAcc or 0) / 55) % 3
+  if P.clearing then
+    local ph = math.floor((P.clearAcc or 0) / 55) % 3
     local fh = (ph == 0) and "FFFFFF" or ((ph == 1) and "D6F2FF" or "7FA6C8")
-    for _, r in ipairs(Bot.clearing) do
+    for _, r in ipairs(P.clearing) do
       local rr = r - BUF
       if rr >= 0 and rr < 20 then clearSet[rr] = fh end
     end
   end
   for r = 0, 19 do
-    local row = Bot.board[r + BUF + 1]
+    local row = P.board and P.board[r + BUF + 1]
     local flash = clearSet[r]
     for c = 0, 9 do
       local i = r * 10 + c + 1
@@ -1578,7 +1942,7 @@ function V.syncBotPanel()
       else
         local cell = row and row[c + 1]
         if cell ~= 0 and cell ~= nil then hex = COLOR_HEX[cell.t] or COLOR_HEX.G end
-        if curSet[i] then hex = COLOR_HEX[Bot.cur.type] end
+        if curSet[i] then hex = COLOR_HEX[P.cur.type] end
       end
       local k = hex or "-"
       if view.botKey[i] ~= k then
@@ -1597,20 +1961,23 @@ function V.syncBotPanel()
       end
     end
   end
-  -- 对手的攻击条：Bot.atkQueue（玩家打过去的，还没吃）+ Bot.pending（已吃下待抬）
+  V.syncBotOverflow(P)
+  -- 对手的攻击条：atkQueue（打过去的，还没吃）+ pending（已吃下待抬）
   if view.botAtkWave ~= nil then
+    local aq = P.atkQueue or {}
     local waves = {}
-    for i = 1, #Bot.atkQueue do waves[#waves + 1] = Bot.atkQueue[i] end
-    if (Bot.pending or 0) > 0 then waves[#waves + 1] = Bot.pending end
+    for i = 1, #aq do waves[#waves + 1] = aq[i] end
+    if (P.pending or 0) > 0 then waves[#waves + 1] = P.pending end
     local stagedFrom
-    if ppsAtkStagedMode() and Bot.staged ~= nil then
+    if (ppsAtkStagedMode() or netMelee) and P.staged ~= nil then
       stagedFrom = #waves + 1
-      for i = 1, #Bot.staged do waves[#waves + 1] = Bot.staged[i].rows end
+      for i = 1, #P.staged do waves[#waves + 1] = P.staged[i].rows end
     end
-    local sig = table.concat(waves, ",")
+    -- 透明度取决于 stagedFrom：同样的行数从 staged 变成 active 时也要重画，否则透明度不更新
+    local sig = table.concat(waves, ",") .. "#" .. tostring(stagedFrom or 0)
     if view.botAtkKey.sig ~= sig then
       view.botAtkKey.sig = sig
-      local bottom = K.BOT_Y + (K.BOT_CELL_CUR or K.BOT_CELL) * 20
+      local bottom = K.BOT_Y + (K.BOT_CELL_CUR or K.BOT_CELL) * V.botVisRows()
       local cum = 0
       for i = 1, #view.botAtkWave do
         local ctl = view.botAtkWave[i]
@@ -1620,7 +1987,8 @@ function V.syncBotPanel()
             local bc = K.BOT_CELL_CUR or K.BOT_CELL
             local yTop = bottom - (cum + rows) * bc
             local yBot = bottom - cum * bc
-            V.place(ctl, K.BOT_ATK_X, yTop + 1, K.BOT_ATK_W, math.max(2, yBot - yTop - 1))
+            V.place(ctl, K.BOT_ATK_X_CUR or K.BOT_ATK_X, yTop + 1,
+              K.BOT_ATK_W_CUR or K.BOT_ATK_W, math.max(2, yBot - yTop - 1))
             pcall(function()
               ctl.imageColor = V.col((i % 2 == 1) and "ff5c7a" or "ff965a",
                 (stagedFrom ~= nil and i >= stagedFrom) and 110 or 217)
@@ -1634,12 +2002,20 @@ function V.syncBotPanel()
       end
     end
   end
-  -- 对手不计分（原版 BOT 统计里就没有 score：要算对得连软降/硬降的分数一起算）
-  local info = string.format("落块 %d · 消行 %d", Bot.pieces, Bot.lines)
+  -- 对手不计分（原版 BOT 统计里就没有 score：要算对得连软降/硬降的分数一起算）；
+  -- 联机对手的快照带 score 字段，就顺带显示出来。
+  local info = string.format("落块 %d · 消行 %d", P.pieces or 0, P.lines or 0)
+  if P.score ~= nil then info = info .. string.format(" · 得分 %d", P.score) end
   if view.botInfoText ~= info then
     view.botInfoText = info
     V.setText(view.botInfo, info, "2ee6f6")
   end
+  if V.drawBotMini ~= nil then V.drawBotMini(P) end
+end
+
+function V.syncBotPanel()
+  if not Bot.on then return end
+  V.syncPanelFrom(Bot)
 end
 
 view.refresh = function()
@@ -1913,7 +2289,9 @@ view.refresh = function()
   -- 否则 1G 以上用 G、19 级起由 20G 封顶统一显示 20G，不到 1G 才写 ms/格。
   local speedText
   do
-    if endlessRules() then
+    if V.net ~= nil and V.net.lobby then
+      speedText = "1000ms/格"        -- 大厅预览：实际对局是混战 1G（不是 0G）
+    elseif endlessRules() then
       speedText = "0G"
     else
       local ms = speedMs()
@@ -1942,7 +2320,12 @@ view.refresh = function()
   elseif tune.mode == "nuke" then modeText = "核弹练习"
   elseif tune.mode == "backfire" then
     modeText = garbageTrainMode() and ("垃圾训练 波" .. tostring(gtWaves or 0)) or "反噬练习"
-  elseif tune.mode == "versus" then modeText = "人机对战"
+  elseif tune.mode == "versus" then
+    if netMelee or (V.net ~= nil and V.net.lobby) then
+      modeText = V.netIsMelee() and "联机混战" or "联机 1v1"
+    else
+      modeText = "人机对战"
+    end
   else modeText = "马拉松" end
   local lvDisp = (tune.mode == "master") and ("M" .. tostring(math.max(10, level - 10))) or tostring(level)
   local vals = {
@@ -1965,7 +2348,16 @@ end
 view.setOver = function(isOver)
   view.over = isOver and true or false
   if isOver then
+    -- 联机 1v1：自己顶出 → 发 BF_Atk(0, "O|token") 通知对手，本局判负（由 V.netOnSelfOut 处理）
+    if netMelee and V.net.inMatch then
+      V.netOnSelfOut()
+      return
+    end
     V.ui.wins = (V.ui.wins or 0) + 1
+    -- 人机对战：对手（BOT）胜场 = 玩家这一局被顶出的次数；自己的胜场 = 完成局数 - BOT 胜场。
+    if V.botKind ~= nil and vsResult == "lose" then
+      view.botLosses = (view.botLosses or 0) + 1
+    end
     V.settleRecord()           -- 只记录胜场，不结束关卡（结算要玩家手动点按钮）
   else
     -- 新一局（reset 会调 setOver(false)）→ 允许再记录 / 再结算一次
@@ -1975,6 +2367,21 @@ end
 
 view.tick = function(dt)
   if not view.ready then return end
+  -- 顶栏菜单/设置/暂停三按钮：对局进行中（含倒计时/暂停）在方块图层之后，方块超屏时盖住它们；
+  -- 对局结束或离开对局后恢复置顶（仍保留各自的热区顺序）。
+  local topBehind = (V.ui ~= nil and V.ui.screen == "playing" and not over)
+  if view.topButtonsBehind ~= topBehind then
+    view.topButtonsBehind = topBehind
+    V.setHudButtonsBehind(topBehind)
+  end
+  -- 多人对战（含大厅/准备/对局）隐藏顶栏「暂停」文字+底色+热区；返回单人/BOT/菜单后恢复。
+  local multiUi = (V.net.lobby or netMelee or V.net.inMatch) and true or false
+  if view.pauseButtonHidden ~= multiUi then
+    view.pauseButtonHidden = multiUi
+    V.setTopPauseVisible(not multiUi)
+  end
+  -- 联机 1v1：准备握手计时 / 快照发送 / 受击来源闪烁（不改规则层）
+  if V.netTick ~= nil then V.netTick(dt) end
   -- 事件音（侦测状态变化，不改规则层）
   if view.sfxPieces ~= pieces then
     if view.sfxPieces ~= nil and pieces > view.sfxPieces then V.sfx("lock") end
@@ -2079,6 +2486,10 @@ view.tick = function(dt)
       local c = hc[i]
       if c ~= nil then pcall(function() c:SetVisible(showHint) end) end
     end
+    if showHint then
+      V.layoutRestartHint()
+      V.raiseRestartHint()
+    end
   end
   -- 菜单上的临时提示（例如 BOT 还没装配）
   if V.ui.tip ~= nil and V.ui.tip > 0 then
@@ -2098,7 +2509,10 @@ view.tick = function(dt)
     if V.ui.tipExport <= 0 and V.ui.exportTx ~= nil then V.setText(V.ui.exportTx, "") end
   end
   -- 对手场地
-  if Bot.on then V.syncBotPanel() end
+  if Bot.on then V.syncBotPanel()
+  elseif netMelee or (V.net ~= nil and V.net.lobby) then V.syncNetPanel() end
+  if V.syncNetWins ~= nil then V.syncNetWins() end
+  if V.syncNetCenter ~= nil then V.syncNetCenter() end
   V.syncAtkBar()
   V.syncGarbagePreview()
   V.syncBlockWarn()
@@ -2151,7 +2565,7 @@ function V.buildOverlay()
   -- 文字放同一个框里居中，不要再加 y 偏移（之前 +5 导致文字没居中）
   O.sBtnA = V.RECT(sx, by, bw, bh, "1b2245")
   O.sBtnTx = V.TEXT(sx, by, bw, bh, "结算并结束", 15, "e8ecff", "Middle")
-  O.sBtnHot = V.hot(sx, by, bw, bh, function() V.settleNow() end)
+  O.sBtnHot = V.hot(sx, by, bw, bh, function() V.overlaySecondary() end)
   O.all = { O.bg, O.title, O.text, O.pressPre, O.pressKey, O.pressPost,
             O.btnA, O.btnTx, O.btnHot,
             O.sBtnA, O.sBtnTx, O.sBtnHot }
@@ -2162,11 +2576,28 @@ end
 
 function V.overlayAction()
   if over then
+    if netMelee or V.net.inMatch then
+      -- 联机对局结束：不能本地「再来一局」（会和对手不同步）→ 回联机大厅（场地 + 场中准备按钮）
+      V.netReturnToLobby()
+      return
+    end
     V.startGame()
   elseif paused then
     paused = false
     V.clearHeld()
+  elseif V.net.lobby then
+    -- 联机大厅：场地中间的「准备 / 取消准备」按钮
+    V.netStartReady()
   end
+end
+
+-- 遮罩次按钮：联机大厅里是「返回菜单」，其余仍是「结算并结束」
+function V.overlaySecondary()
+  if V.net.lobby then
+    V.netLeaveLobby()
+    return
+  end
+  V.settleNow()
 end
 
 -- 暂停 / 继续：清空按住状态，避免恢复后「自己往左走」「软降卡住」（engine.js:clearInputState）
@@ -2184,9 +2615,51 @@ end
 
 function V.togglePause()
   if countdownActive or not running or over then return end
+  if netMelee then
+    -- 联机 1v1 不能本地暂停：对手不会停，暂停等于单方面冻结自己的场地
+    print("NET 联机对局中不能暂停")
+    return
+  end
   paused = not paused
   if paused then V.clearHeld() end
   print("PAUSE " .. tostring(paused))
+end
+
+-- 手机端联机大厅：场地中间的「准备 / 返回菜单」按钮和标题/正文都要放大（原来在手机上只有 ~93×31px）
+function V.layoutOverlayForMode(mode)
+  local O = V.ui.ovCtl
+  if O == nil then return end
+  local big = (mode == "lobby" and V.ui.touchDevice == true)
+  if V.ui.ovBig == big then return end
+  V.ui.ovBig = big
+  local BX, BY, BW, BH = K.BOARD_X, K.BOARD_Y, K.BOARD_W, K.BOARD_H
+  if O.bg ~= nil then V.place(O.bg, BX, BY, BW, BH) end
+  local bw, bh, gap, by, fMain, fSub, fTxt
+  if big then
+    bw, bh, gap, by = 220, 72, 20, BY + BH * 0.58
+    fMain, fSub, fTxt = 32, 28, 26
+  else
+    bw, bh, gap, by = 140, 46, 22, BY + BH * 0.63
+    fMain, fSub, fTxt = 18, 15, 13
+  end
+  local bx = BX + (BW - (bw * 2 + gap)) / 2
+  local sx = bx + bw + gap
+  V.place(O.btnA, bx, by, bw, bh)
+  if O.btnTx ~= nil then
+    pcall(function() O.btnTx.fontSize = V.fs(fMain) end)
+    V.place(O.btnTx, bx, by, bw, bh)
+  end
+  V.place(O.btnHot, bx, by, bw, bh)
+  V.place(O.sBtnA, sx, by, bw, bh)
+  if O.sBtnTx ~= nil then
+    pcall(function() O.sBtnTx.fontSize = V.fs(fSub) end)
+    V.place(O.sBtnTx, sx, by, bw, bh)
+  end
+  V.place(O.sBtnHot, sx, by, bw, bh)
+  if O.text ~= nil then
+    pcall(function() O.text.fontSize = V.fs(fTxt) end)
+    V.place(O.text, BX + 8, BY + BH * 0.34 + 52, BW - 16, 150)
+  end
 end
 
 -- 每帧同步遮罩状态；内容只在 key 变化时重写（避免每帧写文本）
@@ -2196,16 +2669,30 @@ function V.syncOverlay()
   local mode = nil
   if over then mode = "over"
   elseif paused then mode = "pause"
-  elseif countdownActive then mode = "countdown" end
+  elseif countdownActive then mode = "countdown"
+  elseif V.net.lobby then mode = "lobby" end
   local key = tostring(mode)
   if mode == "countdown" then
     key = key .. ":" .. tostring(countdownN) .. ":" .. tostring(countdownLabel)
   elseif mode == "over" then
+    local opp = (netMelee and V.net.opponent ~= nil) and V.net.peers[V.net.opponent] or nil
     key = table.concat({ key, tostring(V.gameSeq), tostring(score), tostring(lines),
-      tostring(level), tostring(pieces), tostring(tspins) }, ":")
+      tostring(level), tostring(pieces), tostring(tspins), tostring(netMelee),
+      tostring(V.net.ended), tostring(V.net.result), tostring(V.net.place),
+      tostring(opp and opp.pieces or -1), tostring(opp and opp.lines or -1),
+      tostring(opp and opp.score or -1) }, ":")
+  elseif mode == "lobby" then
+    key = table.concat({ key, tostring(V.net.readySent), tostring(V.net.tooMany),
+      tostring(V.net.startAt ~= nil), tostring(V.ui.wins or 0),
+      tostring(V.net.mode), tostring(#(V.net.order or {})),
+      tostring(V.net.panel and V.net.panel.wins or 0),
+      tostring(V.net.last and V.net.last.result or ""),
+      tostring(V.net.last and V.net.last.place or ""),
+      tostring(V.netReadyPeers()) }, ":")
   end
   if key == V.ovKey then return end
   V.ovKey = key
+  V.layoutOverlayForMode(mode)
 
   local function vis(c, v) if c ~= nil then pcall(function() c:SetVisible(v) end) end end
   local on = (mode ~= nil)
@@ -2243,6 +2730,52 @@ function V.syncOverlay()
       pcall(function() O.pressKey.keyboardKeyCode = Enum.KeyboardKeyCode[code] end)
     end
     V.setText(O.btnTx, "继续")
+    V.setText(O.sBtnTx, "结算并结束")
+    return
+  end
+  if mode == "lobby" then
+    -- 联机大厅：场地已显示，遮罩只在场地中间给「准备 / 取消准备」和「返回菜单」
+    local myReady = V.net.readySent and true or false
+    local readyN = V.netReadyPeers() or 0
+    local peerReady = readyN > 0
+    local melee = V.netIsMelee()
+    local title, tcol, tfs, th = melee and "联机混战" or "联机 1v1", "e8ecff", 26, 60
+    if V.net.last ~= nil then
+      tfs, th = 48, 84
+      if V.net.last.win then title = "胜利"; tcol = "ffd23f"
+      else title = "第" .. tostring(math.floor(tonumber(V.net.last.place) or 2)) .. "名" end
+    end
+    if V.ui.ovBig then tfs, th = 48, 84 end   -- 手机端大厅标题也放大（原来 26 号 → 手机只有 17px）
+    if O.title ~= nil then pcall(function() O.title.fontSize = V.fs(tfs) end) end
+    V.place(O.title, BX, BY + BH * 0.28, BW, th)
+    V.setText(O.title, title, tcol)
+    local txt
+    if melee then
+      local want = V.netWantPeers()
+      local total = want ~= nil and (want + 1) or math.max(3, #(V.net.order or {}) + 1)
+      if V.net.tooMany then txt = "准备人数超过本局人数 · 请多余玩家取消准备"
+      elseif V.net.startAt ~= nil then txt = "全员已准备 · 即将开始…"
+      elseif myReady then
+        txt = string.format("已准备 · 等待其他玩家（%d/%d 人已准备）…", readyN + 1, total)
+      elseif peerReady then
+        txt = string.format("已有 %d 名玩家准备 · 点下方「准备」，全员准备后开局", readyN)
+      else
+        txt = "点下方「准备」；3~8 名玩家全部准备后倒计时开局"
+      end
+    else
+      if V.net.tooMany then txt = "超过 2 名玩家已准备 · 1v1 仅支持两人"
+      elseif V.net.startAt ~= nil then txt = "双方已准备 · 即将开始…"
+      elseif myReady then txt = "已准备 · 等待对手准备…"
+      elseif peerReady then txt = "对手已准备 · 点下方「准备」开局"
+      else txt = "点下方「准备」；双方都准备后倒计时开局" end
+    end
+    if V.ui.ovBig and not myReady and not peerReady and not V.net.tooMany and V.net.startAt == nil then
+      txt = "点下方「准备」\n双方都准备后倒计时开局"   -- 手机大字号时手动换行，避免「开局」两字单独掉到第二行
+    end
+    -- 自己的名字+胜场在场地下方字幕；场地中间只留操作提示 / 上局排名大标题
+    V.setText(O.text, txt, "8f9ac4")
+    V.setText(O.btnTx, V.net.readySent and "取消准备" or "准备")
+    V.setText(O.sBtnTx, "返回菜单")
     return
   end
   -- 结算（只有马拉松 / 大师计入本会话最高分，engine.js:1964-1973 同口径）
@@ -2261,6 +2794,22 @@ function V.syncOverlay()
     score, lines, lvTxt, tspins, pieces, V.fmtTime(playMs), pps)
   if record then body = body .. "\n★ 本会话新纪录" end
   if not ranked then body = body .. "\n（本模式不计入记录）" end
+  if netMelee and V.net.inMatch then
+    -- 联机 1v1 结算：胜负 + 双方快照数据；按钮回大厅重新准备（不能本地直接再开一局）
+    local win = (V.net.result == "win")
+    local opp = V.net.peers[V.net.opponent] or {}
+    V.setText(O.title, win and "你赢了" or "你被顶出", win and "2ee6f6" or "e8ecff")
+    body = string.format("联机 1v1 · 第 %d 名\n你：得分 %d · 消行 %d · 落块 %d\n对手：得分 %d · 消行 %d · 落块 %d\n%s",
+      V.net.place or (win and 1 or 2), score, lines, pieces,
+      math.floor(tonumber(opp.score) or 0), math.floor(tonumber(opp.lines) or 0),
+      math.floor(tonumber(opp.pieces) or 0),
+      win and "对手被顶出" or "你的场地被顶出")
+    body = body .. "\n（本局成绩不会保存）"
+    V.setText(O.text, body, "8f9ac4")
+    V.setText(O.btnTx, "返回联机大厅")
+    V.setText(O.sBtnTx, "结算并结束")
+    return
+  end
   if vsResult ~= nil then
     -- 人机对战：胜负 + 双方数据（engine.js finishVersus）
     V.setText(O.title, (vsResult == "win") and "你赢了" or "你输了", "e8ecff")
@@ -2272,6 +2821,7 @@ function V.syncOverlay()
   body = body .. "\n（本局成绩不会保存）"
   V.setText(O.text, body, "8f9ac4")
   V.setText(O.btnTx, "再来一局")
+  V.setText(O.sBtnTx, "结算并结束")
 end
 
 -- ============================================================ 10. input
@@ -2289,7 +2839,6 @@ K.BINDS = {
   { down = "KeyboardJumpKeyDown", act = "hard" },
   { down = "KeyboardInteractKeyDown", act = "hold" },
   { down = "KeyboardCraftspersonKey18Down", act = "pause" },
-  { down = "KeyboardCraftspersonKey22Down", act = "restart" },
 }
 
 -- ============================================================ 13. 主菜单 & 设置
@@ -2303,7 +2852,23 @@ V.MODES = {
   { id = "garbage", name = "垃圾训练", desc = "固定波次垃圾 · 无高度上限" },
   { id = "bot_quad", name = "人机对战（困难）", desc = "DeepSeek-Quad · 稳定四消" },
   { id = "bot_hydrogen", name = "人机对战（地狱）", desc = "Hydrogen-TSpin · 强挖垃圾" },
+  { id = "online", name = "联机对战（1v1）", desc = "与另一名玩家实时对战 · 先顶出对手获胜" },
+  { id = "melee_online", name = "联机混战（3~8 人）", desc = "3~8 人实时乱斗 · 最后存活者获胜" },
 }
+-- 联机 1v1 / 3~8 人混战状态机（协议 / 逻辑见文件末尾「16. 联机」一节）
+-- mode="duel"：单挑（唯一对手）；mode="melee"：3~8 人混战（N-1 面板 + 随机目标 + 淘汰名次）。
+V.net = {
+  clock = 0, peers = {}, readySent = false, startAt = nil, lastReadyAt = nil,
+  inMatch = false, ended = false, result = nil, opponent = nil, selfOut = false,
+  snapSeq = 0, lastSnapAt = nil, panel = nil, srcFlash = 0, tooMany = false,
+  lobby = false, viewPeer = nil,   -- lobby=已进入场地准备（未开局）；viewPeer=大厅面板显示的对手 token
+  last = nil,                      -- 上一局结果摘要（对局结束自动回大厅时显示；进新局/离开大厅清空）
+  mode = "duel", order = {}, place = nil, lastTarget = nil, meleeActive = false,
+}
+function V.netIsMelee() return V.net ~= nil and V.net.mode == "melee" end
+function V.netIsOnlineDef(def)
+  return def ~= nil and (def.id == "online" or def.id == "melee_online")
+end
 V.FRAME_MS = 1000 / 60
 V.ROWS = {
   { key = "das", label = "DAS 首次重复", minf = 0, maxf = 18 },
@@ -2455,6 +3020,47 @@ V.KEYMAP = {
     cands = { "CraftspersonKey13" } },
 }
 
+-- ============================================================ 暂存键：C（装备）
+-- 千星奇域 7.3（2026-12-16）起，键鼠快捷键选项新增「B-背包」「C-装备」「M-地图」。
+-- 以前 C 被系统「装备」占用，Lua 只能给暂存绑其他键；更新后改用 C（装备）对应的枚举。
+-- 真机已确认实际枚举名：Enum.KeyboardKeyCode.EquipmentKey；直接使用，不再遍历候选/扫描枚举。
+function V.findEquipHoldKey()
+  local kc = Enum ~= nil and Enum.KeyboardKeyCode or nil
+  if kc ~= nil and kc.EquipmentKey ~= nil then return "EquipmentKey" end
+  return nil
+end
+
+-- 只把暂存可选按键列表里的 V（CraftspersonKey22）原位换成 C（装备）。
+-- 不改默认暂存绑定、不改三套预设的暂存键（L+冲刺键 / D / D），也不动其他动作。
+-- 找不到新枚举（旧模拟器）时整段不改，候选列表保留原样。
+function V.applyEquipHoldKey()
+  local ck = V.findEquipHoldKey()
+  if ck == nil then
+    V.HOLD_C_KEY = nil
+    print("KEY 暂存：当前枚举无 C（装备）键（旧版/旧模拟器）→ 候选列表保留原样")
+    return false
+  end
+  V.HOLD_C_KEY = ck
+  local hk = V.KEYMAP[8]
+  if hk ~= nil and hk.act == "hold" then
+    local cands = {}
+    local replaced = false
+    for _, c in ipairs(hk.cands or {}) do
+      if c == "CraftspersonKey22" then
+        if not replaced then
+          cands[#cands + 1] = ck
+          replaced = true
+        end
+      else
+        cands[#cands + 1] = c
+      end
+    end
+    hk.cands = cands
+  end
+  print("KEY 暂存候选：V → C（装备）枚举 " .. tostring(ck) .. "（默认与三套预设均未改）")
+  return true
+end
+
 function V.hot(x, y, w, h, fn)
   local ok, c = pcall(game.InstantiateClientUIControl, K.CURSOR_PREFAB, K.root)
   if not ok or c == nil then return nil end
@@ -2477,8 +3083,9 @@ end
 -- 一个按钮 = 图标 + 文字 + 按/抬监听；按下调 V.doAction(act)、抬起调 V.endAction(act)，
 -- 与键盘**完全同一条路径**（所以 DAS/ARR、锁定重置、预输入、防误硬降都自动一致）。
 -- 触屏按钮**必须是正方形**（用户 2026-12-14 要求）：w = h、crossW = crossH。
--- 网格 2×2 用 150、十字键 3×3 用 120（3×3 块更大，再大就会顶到右下角的对手面板）。
-V.TOUCH_BTN = { w = 150, h = 150, gap = 12, crossW = 120, crossH = 120, crossGap = 8 }
+-- 2026-12-16 手机反馈「按钮太小」：网格 150→190、十字键 120→140，文字 18→28。
+-- 触屏时对手面板缩到 cell 22（底边 536、数据/胜场到 596），按钮块顶 608/658 不压字。
+V.TOUCH_BTN = { w = 190, h = 190, gap = 14, crossW = 140, crossH = 140, crossGap = 12 }
 V.ui = V.ui or {}
 
 function V.buildTouch()
@@ -2488,7 +3095,7 @@ function V.buildTouch()
   local acts = { "left", "right", "soft", "hard", "cw", "ccw", "flip", "hold" }
   for _, act in ipairs(acts) do
     local bg = V.RECT(0, 0, B.w, B.h, "1b2245", 200, false)
-    local tx = V.TEXT(0, 0, B.w, B.h, V.TOUCH_LABEL[act] or act, 18, "e8ecff", "Middle", 0)
+    local tx = V.TEXT(0, 0, B.w, B.h, V.TOUCH_LABEL[act] or act, 28, "e8ecff", "Middle")
     local hit = nil
     local ok, c = pcall(game.InstantiateClientUIControl, K.CURSOR_PREFAB, K.root)
     if ok and c ~= nil then
@@ -2550,7 +3157,7 @@ function V.touchGeo(map)
   local rows = map and map.rows or 2
   local blockW = cols * bw + (cols - 1) * gap
   local blockH = rows * bh + (rows - 1) * gap
-  local marginX, marginBottom = 56, 64
+  local marginX, marginBottom = 56, 28
   local topY = K.DESIGN_H - marginBottom - blockH
   return {
     bw = bw, bh = bh, gap = gap, cols = cols, rows = rows,
@@ -2606,26 +3213,753 @@ end
 function V.showTouch(on)
   V.ui.touchOn = on and true or false
   V.layoutTouch(V.ui.touchLayout)
-  -- 触屏时右下角要放按钮：对手面板缩到 cell 26（原 40），整体右对齐
-  if V.layoutBotPanel ~= nil then V.layoutBotPanel(on and 26 or K.BOT_CELL) end
+  -- 触屏时右下角要放按钮：对手面板缩到 K.TOUCH_BOT_CELL（宽屏 18 / 普通 22），整体右对齐。
+  -- 电脑端不走这里（电脑的 1v1 完整/紧凑档由 V.showDuelLayout 管理），否则切屏会把六列布局冲掉。
+  if V.ui.touchDevice and V.layoutBotPanel ~= nil then
+    V.layoutBotPanel(on and (K.TOUCH_BOT_CELL or 22) or K.BOT_CELL)
+  end
 end
 
--- 对手面板按格子尺寸重摆（触屏模式缩小，给右下角的按钮让位）
+-- 对手 mini HOLD / NEXT：只在电脑端完整布局显示，触屏紧凑布局隐藏
+function V.showBotMini(on)
+  local list = view.botMiniCtl
+  if list == nil then return end
+  local show = (on and K.BOT_MINI_ON) and true or false
+  for i = 1, #list do
+    local c = list[i]
+    if c ~= nil then pcall(function() c:SetVisible(show) end) end
+  end
+end
+
+function V.drawBotMini(P)
+  if not K.BOT_MINI_ON or view.botHoldCells == nil then return end
+  local q = P.queue or {}
+  local parts = {}
+  for i = 1, 5 do parts[i] = tostring(q[i] or "-") end
+  local key = tostring(P.holdType or "-") .. "|" .. table.concat(parts, ",")
+  if view.botMiniKey == key then return end
+  view.botMiniKey = key
+  for i = 1, #view.botHoldCells do
+    pcall(function() view.botHoldCells[i]:SetVisible(false) end)
+  end
+  for i = 1, #view.botNextCells do
+    pcall(function() view.botNextCells[i]:SetVisible(false) end)
+  end
+  -- 电脑端 1v1 完整档：和玩家 HOLD / NEXT 卡片同尺寸（小格 = 棋盘格 48），
+  -- 触屏紧凑档仍用旧的小 HOLD/NEXT（K.BOT_MINI_*；实际在触屏下整组隐藏）。
+  local full = (K.BOT_FULL_UI == true)
+  local c, boxW, boxH, y0, holdX, nextX, pitch
+  if full then
+    c = K.CELL
+    boxW, boxH = K.HOLD_CANVAS_W, K.CELL * 2
+    y0 = K.CONTENT_TOP + K.PANEL_PAD_TOP
+    holdX = K.BOT_FULL_HOLD_X + (K.SIDE_W - boxW) / 2
+    nextX = K.BOT_FULL_NEXT_X + (K.SIDE_W - K.NEXT_CANVAS_W) / 2
+    boxW = K.HOLD_CANVAS_W
+    pitch = K.SLOT_PITCH
+  else
+    c = K.BOT_MINI_CELL
+    boxW, boxH = K.BOT_MINI_W, K.BOT_MINI_H
+    y0 = K.BOT_Y + 30
+    holdX = K.BOT_MINI_HOLD_X or K.BOT_X
+    nextX = K.BOT_MINI_NEXT_X or (K.BOT_X + 340)
+    pitch = K.BOT_MINI_PITCH
+  end
+  local function draw(list, base, ptype, x, y, bw, bh)
+    if ptype == nil then return end
+    local st = SHAPES[ptype] and SHAPES[ptype][0]
+    if st == nil then return end
+    local minr, maxr, minc, maxc = 99, -99, 99, -99
+    for _, p in ipairs(st.cells) do
+      if p[1] < minr then minr = p[1] end
+      if p[1] > maxr then maxr = p[1] end
+      if p[2] < minc then minc = p[2] end
+      if p[2] > maxc then maxc = p[2] end
+    end
+    local pw, ph = (maxc - minc + 1) * c, (maxr - minr + 1) * c
+    local ox, oy = x + (bw - pw) / 2, y + (bh - ph) / 2
+    local hex = COLOR_HEX[ptype] or COLOR_HEX.G
+    for _, p in ipairs(st.cells) do
+      local idx = base + (p[1] - minr) * 4 + (p[2] - minc) + 1
+      local ctl = list[idx]
+      if ctl ~= nil then
+        V.place(ctl, ox + (p[2] - minc) * c, oy + (p[1] - minr) * c, c, c)
+        pcall(function() ctl.imageColor = V.col(hex); ctl:SetVisible(true) end)
+      end
+    end
+  end
+  draw(view.botHoldCells, 0, P.holdType, holdX, y0, boxW, boxH)
+  for slot = 1, 5 do
+    draw(view.botNextCells, (slot - 1) * 8, q[slot],
+      nextX, y0 + (slot - 1) * pitch, boxW, boxH)
+  end
+end
+
+-- ============================================================ 15c. 电脑端 1v1 单挑完整布局
+-- 对照网页版原版 1v1（人机 / 联机共用）：
+--   [自己的 HOLD][自己的棋盘][自己的 NEXT][对手 HOLD][对手棋盘][对手 NEXT]
+--   · 棋盘、HOLD、NEXT 全是与单人同尺寸的整卡（cell=K.CELL），不再把对手 HOLD/NEXT 塞进小框；
+--   · 六列总宽 4*SIDE_W + 2*BOARD_W + 3*STAGE_GAP + 2*26 = 1896（1920 设计宽时左右各留 12）；
+--   · 空间不足（或触屏按钮占位）时整组隐藏对手 HOLD 与 NEXT，只保留自己的场地与对手棋盘/攻击条；
+--     绝不出现只显示其中一个的中间态。
+function V.duelGridSpec(designW)
+  designW = designW or K.DESIGN_W
+  local need = 4 * K.SIDE_W + 2 * K.BOARD_W + 3 * K.STAGE_GAP + 2 * K.DUEL_GAP_HB
+  local margin = 12
+  local full = (designW >= need + margin * 2 - 0.001)
+  return { tier = full and "full" or "compact", need = need, width = full and need or 0,
+    origin = full and ((designW - need) / 2) or 0, margin = margin, designW = designW }
+end
+
+-- 紧凑档（触屏 18/22；或电脑端宽度不够时的降级）：只有对手棋盘 + 攻击条，HOLD/NEXT 同时隐藏。
+-- K.BOT_X / K.BOT_W 用的是初始 400 宽面板基准（触屏时贴设计宽右侧）。
 function V.layoutBotPanel(cell)
   if view.botCells == nil then return end
+  K.BOT_FULL_UI = false
+  K.BOT_MINI_ON = false
+  -- 统一 20.5 行后紧凑面板比旧的 20 行高半格（cell18 时多9px）；整块上移2px给底部文字留出与触屏按钮的安全间距。
+  K.BOT_Y = (K.BOT_Y_HOME or 96) - 2
+  K.BOT_W = K.BOT_W_HOME or 400
   cell = cell or K.BOT_CELL
-  K.BOT_CELL_CUR = cell
-  local right = K.BOT_X + K.BOT_W
-  local x = right - cell * 10
+  local boardCell = cell
+  K.BOT_H = boardCell * 20.5
+  local boardX = K.BOT_X + K.BOT_W - boardCell * 10
+  local atkX, atkW = boardX - 20, 14
+  K.BOT_CELL_CUR = boardCell
+  K.BOT_BOARD_X_CUR = boardX
+  K.BOT_ATK_X_CUR = atkX
+  K.BOT_ATK_W_CUR = atkW
+  local row0 = K.BOT_Y + boardCell * 0.5
   for r = 0, 19 do
     for c = 0, 9 do
       local ctl = view.botCells[r * 10 + c + 1]
-      if ctl ~= nil then V.place(ctl, x + c * cell, K.BOT_Y + r * cell, cell, cell) end
+      if ctl ~= nil then V.place(ctl, boardX + c * boardCell, row0 + r * boardCell, boardCell, boardCell) end
     end
   end
-  if view.botAtkBg ~= nil then V.place(view.botAtkBg, x - 20, K.BOT_Y, 14, cell * 20) end
-  if view.botLabel ~= nil then V.place(view.botLabel, x, K.BOT_Y - 32, cell * 10, 26) end
-  if view.botInfo ~= nil then V.place(view.botInfo, x, K.BOT_Y + cell * 20 + 10, cell * 10, 24) end
+  for k = 1, 20 do
+    local ctl = view.botOverCells and view.botOverCells[k]
+    if ctl ~= nil then
+      local rr = (k <= 10) and -2 or -1
+      V.place(ctl, boardX + ((k - 1) % 10) * boardCell, row0 + rr * boardCell, boardCell, boardCell)
+      pcall(function() ctl:SetVisible(false) end)
+    end
+  end
+  view.botOverKey = {}
+  if view.botBgOuter ~= nil then
+    V.place(view.botBgOuter, K.BOT_X - 6, K.BOT_Y - 38, K.BOT_W + 12, boardCell * 20.5 + 38 + 66)
+  end
+  if view.botBgInner ~= nil then
+    V.place(view.botBgInner, K.BOT_X - 5, K.BOT_Y - 37, K.BOT_W + 10, boardCell * 20.5 + 38 + 64)
+  end
+  if view.botBoardBg ~= nil then
+    V.place(view.botBoardBg, K.BOT_X, K.BOT_Y, K.BOT_W, K.BOT_H)
+  end
+  if view.botAtkBg ~= nil then V.place(view.botAtkBg, atkX, K.BOT_Y, atkW, boardCell * 20.5) end
+  if view.botLabel ~= nil then V.place(view.botLabel, K.BOT_X, K.BOT_Y - 32, K.BOT_W, 26) end
+  if view.botInfo ~= nil then V.place(view.botInfo, K.BOT_X, K.BOT_Y + boardCell * 20.5 + 10, K.BOT_W, 24) end
+  if view.botWins ~= nil then V.place(view.botWins, K.BOT_X, K.BOT_Y + boardCell * 20.5 + 36, K.BOT_W, 24) end
+  local bc = view.botFullBgCtl or {}
+  for i = 1, #bc do
+    local ctl = bc[i]
+    if ctl ~= nil then pcall(function() ctl:SetVisible(false) end) end
+  end
+  if view.botMetaBg ~= nil then pcall(function() view.botMetaBg:SetVisible(false) end) end
+  view.botMiniKey = nil
+  if view.botAtkKey ~= nil then view.botAtkKey.sig = nil end
+  V.showBotMini(false)
+  -- botCenterBg / botCenter / botReady 的位置由 V.syncNetCenter 按当前 board 摆
+end
+
+function V.layoutDuelFull(spec)
+  if view.botCells == nil then return end
+  spec = spec or V.duelGridSpec(K.DESIGN_W)
+  local gapHB = K.DUEL_GAP_HB
+  local baseBoard = K.BOARD_X - (K.STAGE_SHIFT or 0)
+  local baseCol = K.COL_X - (K.STAGE_SHIFT or 0)
+  local ownBoardX = spec.origin + K.SIDE_W + gapHB
+  local shift = ownBoardX - baseBoard
+  local leftDx = baseBoard - baseCol - K.SIDE_W - gapHB
+  K.LEFT_DX = leftDx
+  V.shiftLeft(leftDx)
+  -- 1v1 完整档：自己的攻击条也要避开 HOLD 的右边框；右缘距棋盘 5px
+  K.OWN_ATK_OFFSET = (K.ATK_W or 16) + (K.DUEL_ATK_INSET or 5)
+  V.applyStageShift(shift)
+  V.syncOwnAtkX()
+  -- K.BOARD_X 现在已是 ownBoardX；K.NEXT_X 自己 NEXT 左缘
+  -- 顺序：自己的 NEXT → 对手 HOLD → 对手棋盘（前留攻击条）→ 对手 NEXT
+  local bHoldX = K.NEXT_X + K.NEXT_W + K.STAGE_GAP
+  local bx = bHoldX + K.SIDE_W + gapHB
+  local bNextX = bx + K.BOARD_W + K.STAGE_GAP
+  local by, cell = K.BOARD_Y, K.CELL
+  local bw, bh = K.BOARD_W, K.BOARD_H
+  local atkW = K.ATK_W or 16
+  K.BOT_FULL_UI = true
+  K.BOT_Y = by
+  K.BOT_CELL_CUR = cell
+  K.BOT_BOARD_X_CUR = bx
+  K.BOT_ATK_X_CUR = bx - atkW - (K.DUEL_ATK_INSET or 5)
+  K.BOT_ATK_W_CUR = atkW
+  K.BOT_MINI_ON = true
+  K.BOT_FULL_HOLD_X, K.BOT_FULL_NEXT_X = bHoldX, bNextX
+  K.BOT_MINI_HOLD_X, K.BOT_MINI_NEXT_X = bHoldX, bNextX
+  local row0 = by + cell * 0.5
+  for r = 0, 19 do
+    for c = 0, 9 do
+      local ctl = view.botCells[r * 10 + c + 1]
+      if ctl ~= nil then V.place(ctl, bx + c * cell, row0 + r * cell, cell, cell) end
+    end
+  end
+  for k = 1, 20 do
+    local ctl = view.botOverCells and view.botOverCells[k]
+    if ctl ~= nil then
+      local rr = (k <= 10) and -2 or -1
+      V.place(ctl, bx + ((k - 1) % 10) * cell, row0 + rr * cell, cell, cell)
+    end
+  end
+  -- 对手棋盘外框：outer 略大 2px（受击黄框也改它），inner/boardBg 与棋盘同大
+  if view.botBgOuter ~= nil then V.place(view.botBgOuter, bx - 2, by - 2, bw + 4, bh + 4) end
+  if view.botBgInner ~= nil then V.place(view.botBgInner, bx, by, bw, bh) end
+  if view.botBoardBg ~= nil then V.place(view.botBoardBg, bx, by, bw, bh) end
+  if view.botAtkBg ~= nil then V.place(view.botAtkBg, K.BOT_ATK_X_CUR, by, atkW, bh) end
+  local top = K.CONTENT_TOP
+  local hOuterX, hOuterW, hOuterH = bHoldX - 1, K.SIDE_W + 2, K.HOLD_H + 2
+  if view.botHoldCardOuter ~= nil then V.place(view.botHoldCardOuter, hOuterX, top - 1, hOuterW, hOuterH) end
+  if view.botHoldCardInner ~= nil then V.place(view.botHoldCardInner, bHoldX, top, K.SIDE_W, K.HOLD_H) end
+  if view.botHoldLabel ~= nil then V.place(view.botHoldLabel, bHoldX + 10, top + 10, K.SIDE_W - 20, 15) end
+  if view.botNextCardOuter ~= nil then V.place(view.botNextCardOuter, bNextX - 1, top - 1, K.SIDE_W + 2, K.NEXT_H + 2) end
+  if view.botNextCardInner ~= nil then V.place(view.botNextCardInner, bNextX, top, K.SIDE_W, K.NEXT_H) end
+  if view.botNextLabel ~= nil then V.place(view.botNextLabel, bNextX + 10, top + 10, K.SIDE_W - 20, 15) end
+  -- 对手信息卡放在对手 NEXT 卡下方（对应原版 BOT 侧 NEXT 下方的 AI 卡）：名字 / 数据两行。
+  -- 玩家名+胜场数按用户口径统一放在各自场地下方（与自己的 view.myWins 同高）。
+  local my = top + K.NEXT_H + 8
+  if view.botMetaBg ~= nil then V.place(view.botMetaBg, bNextX - 1, my, K.SIDE_W + 2, 88) end
+  local tx = bNextX + 10
+  local tw = K.SIDE_W - 20
+  if view.botLabel ~= nil then V.place(view.botLabel, tx, my + 10, tw, 28) end
+  if view.botInfo ~= nil then V.place(view.botInfo, tx, my + 44, tw, 28) end
+  if view.botWins ~= nil then V.place(view.botWins, bx, by + bh + 1, bw, 26) end
+  view.botMiniKey = nil
+  if view.botAtkKey ~= nil then view.botAtkKey.sig = nil end
+  view.duelGeom = { tier = "full", origin = spec.origin, need = spec.need,
+    ownHoldX = spec.origin, ownBoardX = K.BOARD_X, ownNextX = K.NEXT_X,
+    botHoldX = bHoldX, botBoardX = bx, botNextX = bNextX,
+    boardY = by, boardW = bw, boardH = bh, cell = cell, atkW = atkW,
+    botHoldW = K.SIDE_W, botHoldH = K.HOLD_H, botNextW = K.SIDE_W, botNextH = K.NEXT_H,
+    botLabelX = tx, botLabelY = my + 10, right = bNextX + K.SIDE_W }
+  V.showBotMini(V.ui.botShown)
+end
+
+function V.hideDuelFullVisual()
+  local bc = view.botFullBgCtl or {}
+  for i = 1, #bc do
+    local ctl = bc[i]
+    if ctl ~= nil then pcall(function() ctl:SetVisible(false) end) end
+  end
+  if view.botMetaBg ~= nil then pcall(function() view.botMetaBg:SetVisible(false) end) end
+end
+
+function V.hideDuelLayout()
+  K.OWN_ATK_OFFSET = K.ATK_OFFSET or 26
+  if view.duelActive then
+    if (K.STAGE_SHIFT or 0) ~= 0 then V.applyStageShift(0) end
+    K.LEFT_DX = 0
+    V.shiftLeft(0)
+    if V.syncOwnAtkX ~= nil then V.syncOwnAtkX() end
+  end
+  K.BOT_FULL_UI = false
+  K.BOT_MINI_ON = false
+  view.duelActive = false
+  view.duelGeom = nil
+  V.hideDuelFullVisual()
+  V.showBotMini(false)
+  if V.syncAtkBar ~= nil then V.syncAtkBar() end
+end
+
+-- 人机对战 / 联机 1v1（电脑端）：切到原版六列单挑布局；宽度不足或触屏自动整组隐藏对手 HOLD/NEXT。
+function V.showDuelLayout(forceCompact)
+  if view.meleeActive then V.hideMeleeLayout() end
+  local spec = V.duelGridSpec(K.DESIGN_W)
+  local touch = (V.ui.touchDevice == true)
+  if touch or spec.tier ~= "full" or forceCompact == true then
+    -- 紧凑档：自己的场地保持单人居中（触屏时）；对手只留棋盘 + 攻击条，HOLD/NEXT 都隐藏
+    K.OWN_ATK_OFFSET = K.ATK_OFFSET or 26
+    if view.duelActive then
+      if (K.STAGE_SHIFT or 0) ~= 0 then V.applyStageShift(0) end
+    end
+    if V.syncOwnAtkX ~= nil then V.syncOwnAtkX() end
+    K.LEFT_DX = -26
+    V.shiftLeft(-26)
+    K.BOT_FULL_UI = false
+    local cell = touch and (K.TOUCH_BOT_CELL or 22) or K.BOT_CELL
+    V.layoutBotPanel(cell)
+    view.duelActive = true
+    view.duelGeom = { tier = "compact", designW = K.DESIGN_W, need = spec.need,
+      ownHoldX = K.HOLD_X + (K.LEFT_DX or 0), ownBoardX = K.BOARD_X, ownNextX = K.NEXT_X,
+      botBoardX = K.BOT_BOARD_X_CUR, boardY = K.BOT_Y, boardW = K.BOT_CELL_CUR * 10,
+      boardH = K.BOT_CELL_CUR * 20.5, cell = K.BOT_CELL_CUR, atkW = K.BOT_ATK_W_CUR }
+    if V.syncAtkBar ~= nil then V.syncAtkBar() end
+    return
+  end
+  V.layoutDuelFull(spec)
+  view.duelActive = true
+  if V.ui.botShown then V.showBotPanel(true) end
+  if V.syncAtkBar ~= nil then V.syncAtkBar() end
+end
+
+-- ============================================================ 16. 联机混战（3~8 人）对手网格
+-- 原版 melee.js layoutBots 的同口径移植（电脑端）：
+--   * 自己的场地尺寸不变，整块主舞台靠左；其余 N-1 块场地排在右侧网格；
+--   * 对手面板最多 2 行；列数在可行方案里选能让棋盘最大的那个；
+--   * 优先完整档 HOLD | 攻击条 | 棋盘 | NEXT；完整档挤不下才整组隐藏 HOLD/NEXT（不会只藏一个），
+--     退化档仍保留攻击条 + 棋盘；棋盘至少 4px，完整档要求棋盘 ≥12px（2026-12-16 用户口径：
+--     显示不下时宁可同时隐藏 HOLD/NEXT，也要让棋盘清晰可见；8 人时 7 块完整面板会把棋盘压到 10px，
+--     因此自动落到紧凑档，棋盘放大到 19px）。
+-- 与网页版唯一的小差异：千星字号下限 16，名字行高取 28（网页是 16/10 号）。
+V.MELEE_MAX = 7
+K.MP_PAD, K.MP_GAP, K.MP_GRID_GAP, K.MP_NAME_H = 6, 4, 8, 28
+K.MP_ATK_W, K.MP_MIN_FULL, K.MP_MIN_BOARD = 10, 12, 4
+K.MP_VIS_ROWS = 20.5
+
+function V.meleeGridSpec(gridW, gridH, n)
+  n = math.max(1, math.min(V.MELEE_MAX, math.floor(tonumber(n) or 1)))
+  local highest = K.MP_PAD * 2 + K.MP_NAME_H + K.MP_GAP
+  local bestFull, bestBoard = nil, nil
+  for cols = 1, n do
+    local rows = math.ceil(n / cols)
+    if rows <= 2 then
+      local pw = (gridW - K.MP_GRID_GAP * (cols - 1)) / cols
+      local ph = (gridH - K.MP_GRID_GAP * (rows - 1)) / rows
+      if pw >= 60 and ph >= 90 then
+        -- 完整档：内边距 12 + 三条 4px 间隔 + 攻击条 10 + HOLD/NEXT 各 4.5 格 + 棋盘 10 格
+        local cellF = math.min((pw - (K.MP_PAD * 2 + K.MP_GAP * 3 + K.MP_ATK_W)) / 19,
+          (ph - highest) / K.MP_VIS_ROWS)
+        -- 紧凑档：内边距 12 + 一条 4px 间隔 + 攻击条 10 + 棋盘 10 格
+        local cellB = math.min((pw - (K.MP_PAD * 2 + K.MP_GAP + K.MP_ATK_W)) / 10,
+          (ph - highest) / K.MP_VIS_ROWS)
+        if cellF >= K.MP_MIN_FULL and (bestFull == nil or cellF > bestFull.cellRaw + 0.001) then
+          bestFull = { cols = cols, rows = rows, cellRaw = cellF, tier = "full", pw = pw, ph = ph }
+        end
+        if cellB >= K.MP_MIN_BOARD and (bestBoard == nil or cellB > bestBoard.cellRaw + 0.001) then
+          bestBoard = { cols = cols, rows = rows, cellRaw = cellB, tier = "board", pw = pw, ph = ph }
+        end
+      end
+    end
+  end
+  local best = bestFull or bestBoard
+  if best == nil then
+    local rows = math.min(2, n)
+    local cols = math.ceil(n / rows)
+    best = { cols = cols, rows = rows, cellRaw = K.MP_MIN_BOARD, tier = "board",
+      pw = (gridW - K.MP_GRID_GAP * (cols - 1)) / cols,
+      ph = (gridH - K.MP_GRID_GAP * (rows - 1)) / rows }
+  end
+  best.n = n
+  best.cell = math.max(K.MP_MIN_BOARD, math.floor(best.cellRaw + 1e-6))
+  return best
+end
+
+function V.buildMeleePanels()
+  view.meleePanels, view.meleeCtl = {}, {}
+  -- 混战本轮只适配电脑端；触屏设备不建这 6 块额外面板池，避免手机白白多 1000+ 个隐藏控件
+  if V.ui ~= nil and V.ui.touchDevice then return end
+  for i = 1, V.MELEE_MAX do
+    local mp = { idx = i, cells = {}, key = {}, atkWave = {}, holdCells = {}, nextCells = {},
+      all = {}, active = false }
+    local function add(c)
+      if c ~= nil then
+        mp.all[#mp.all + 1] = c
+        view.meleeCtl[#view.meleeCtl + 1] = c
+      end
+      return c
+    end
+    mp.bgOuter = add(V.RECT(0, 0, 10, 10, "242c4d", 255, false))
+    mp.bgInner = add(V.RECT(0, 0, 10, 10, "12172e", 255, false))
+    mp.boardBg = add(V.RECT(0, 0, 10, 10, "080b18", 255, false))
+    for k = 1, 200 do mp.cells[k] = add(V.RECT(0, 0, 10, 10, "080b18", nil, false)) end
+    mp.overCells = {}
+    for k = 1, 20 do mp.overCells[k] = add(V.RECT(0, 0, 10, 10, "0c1024", nil, false)) end
+    mp.atkBg = add(V.RECT(0, 0, 10, 10, "ffffff", 13, false))
+    for k = 1, 24 do mp.atkWave[k] = add(V.RECT(0, 0, 10, 10, "ff5c7a", 217, false)) end
+    for k = 1, 8 do mp.holdCells[k] = add(V.RECT(0, 0, 10, 10, "12172e", nil, false)) end
+    for k = 1, 40 do mp.nextCells[k] = add(V.RECT(0, 0, 10, 10, "12172e", nil, false)) end
+    mp.centerBg = add(V.RECT(0, 0, 10, 10, "050810", 190, false))
+    mp.center = add(V.TEXT(0, 0, 10, 10, "", 24, "e8ecff", "Middle", 0))
+    mp.name = add(V.TEXT(0, 0, 10, 10, "", 16, "8f9ac4", "Middle", 0))
+    for k = 1, #mp.all do pcall(function() mp.all[k]:SetVisible(false) end) end
+    view.meleePanels[i] = mp
+  end
+  -- 自己出局后在自己的场地中央叠加「第 N 名」（原版 #meleeYouRank；不随对手面板隐藏）
+  view.meRankBg = V.RECT(0, 0, 10, 10, "050810", 190, false)
+  view.meRank = V.TEXT(0, 0, 10, 10, "", 48, "ffd23f", "Middle", 255)
+  pcall(function() view.meRankBg:SetVisible(false); view.meRank:SetVisible(false) end)
+  view.meleeCtl[#view.meleeCtl + 1] = view.meRankBg
+  view.meleeCtl[#view.meleeCtl + 1] = view.meRank
+end
+
+function V.meleeStageShift()
+  local baseCol = K.COL_X - (K.STAGE_SHIFT or 0)
+  return K.PAD_X - (baseCol + (K.LEFT_DX or 0))
+end
+
+function V.hideMeleeLayout()
+  local list = view.meleeCtl or {}
+  for i = 1, #list do
+    local c = list[i]
+    if c ~= nil then pcall(function() c:SetVisible(false) end) end
+  end
+  view.meleeActive, view.meleeCount = false, 0
+  view.meRankKey = nil
+  V.applyStageShift(0)
+end
+
+function V.showMeleeLayout(n)
+  n = math.floor(tonumber(n) or 0)
+  if n <= 0 then V.hideMeleeLayout(); return end
+  n = math.min(V.MELEE_MAX, n)
+  -- 从电脑端 1v1 六列布局切过来时，先把主舞台复位并把左栏让位恢复成 -26；
+  -- 混战仍然是「自己的场地尺寸不变、整块靠左」，只在自己舞台上做平移。
+  if view.duelActive then V.hideDuelLayout() end
+  K.LEFT_DX = -26
+  V.shiftLeft(-26)
+  local list = view.meleeCtl or {}
+  for i = 1, #list do
+    local c = list[i]
+    if c ~= nil then pcall(function() c:SetVisible(false) end) end
+  end
+  V.applyStageShift(V.meleeStageShift())
+  local gridX = K.NEXT_X + K.NEXT_W + K.STAGE_GAP
+  local gridW = K.DESIGN_W - K.PAD_X - gridX
+  local gridY, gridH = K.CONTENT_TOP, K.AVAIL_H
+  local spec = V.meleeGridSpec(gridW, gridH, n)
+  local c = spec.cell
+  local rows = K.MP_VIS_ROWS
+  local full = spec.tier == "full"
+  local holdW = math.floor(c * 4.5 + 0.5)
+  local bodyW
+  if full then
+    bodyW = holdW * 2 + K.MP_GAP * 3 + K.MP_ATK_W + c * 10
+  else
+    bodyW = K.MP_ATK_W + K.MP_GAP + c * 10
+  end
+  local gridGap = K.MP_GRID_GAP
+  for i = 1, V.MELEE_MAX do
+    local mp = view.meleePanels[i]
+    if i <= n then
+      local row, col = (i - 1) // spec.cols, (i - 1) % spec.cols
+      local sx = gridX + col * (spec.pw + gridGap)
+      local sy = gridY + row * (spec.ph + gridGap)
+      local pw, ph = spec.pw, spec.ph
+      local bodyX = sx + (pw - bodyW) / 2
+      local bodyY = sy + K.MP_PAD
+      local boardX, boardY = bodyX, bodyY
+      local atkX = bodyX
+      mp.holdX, mp.holdY, mp.holdW = nil, nil, nil
+      mp.nextX, mp.nextY, mp.nextW = nil, nil, nil
+      if full then
+        mp.holdX, mp.holdY, mp.holdW = bodyX, bodyY, holdW
+        atkX = bodyX + holdW + K.MP_GAP
+        boardX = atkX + K.MP_ATK_W + K.MP_GAP
+        mp.nextX = boardX + c * 10 + K.MP_GAP
+        mp.nextY, mp.nextW = bodyY, holdW
+      else
+        boardX = bodyX + K.MP_ATK_W + K.MP_GAP
+      end
+      mp.active, mp.full, mp.cell = true, full, c
+      mp.slotX, mp.slotY, mp.slotW, mp.slotH = sx, sy, pw, ph
+      mp.bodyX, mp.bodyY, mp.bodyW = bodyX, bodyY, bodyW
+      mp.boardX, mp.boardY, mp.atkX = boardX, boardY, atkX
+      mp.key, mp.overKey, mp.miniKey, mp.atkSig, mp.lastName, mp.centerState, mp.flash = {}, {}, nil, nil, nil, nil, nil
+      V.place(mp.bgOuter, sx, sy, pw, ph)
+      V.place(mp.bgInner, sx + 1, sy + 1, math.max(1, pw - 2), math.max(1, ph - 2))
+      V.place(mp.boardBg, boardX, boardY, c * 10, c * rows)
+      pcall(function()
+        mp.bgOuter:SetVisible(true); mp.bgInner:SetVisible(true); mp.boardBg:SetVisible(true)
+      end)
+      local row0 = boardY + c * 0.5
+      for k = 1, 200 do
+        local r, cc = (k - 1) // 10, (k - 1) % 10
+        V.place(mp.cells[k], boardX + cc * c, row0 + r * c, c, c)
+      end
+      for k = 1, 20 do
+        local rr = (k <= 10) and -2 or -1
+        V.place(mp.overCells[k], boardX + ((k - 1) % 10) * c, row0 + rr * c, c, c)
+      end
+      V.place(mp.atkBg, atkX, bodyY, K.MP_ATK_W, c * rows)
+      pcall(function() mp.atkBg:SetVisible(true) end)
+      for k = 1, 24 do pcall(function() mp.atkWave[k]:SetVisible(false) end) end
+      for k = 1, 8 do pcall(function() mp.holdCells[k]:SetVisible(false) end) end
+      for k = 1, 40 do pcall(function() mp.nextCells[k]:SetVisible(false) end) end
+      local nx, ny, nw, nh = sx + 2, bodyY + c * rows + K.MP_GAP, math.max(1, pw - 4), K.MP_NAME_H
+      V.place(mp.name, nx, ny, nw, nh)
+      mp.nameY = ny
+      local midX, midY = boardX, bodyY + c * rows / 2
+      mp.centerX, mp.centerY = boardX, midY - 40
+      mp.centerW, mp.centerH = c * 10, 80
+      local fpx = (c <= 14) and 16 or ((c <= 18) and 20 or 24)
+      pcall(function() mp.center.fontSize = V.fs(fpx) end)
+      V.place(mp.centerBg, mp.centerX, mp.centerY, mp.centerW, mp.centerH)
+      V.place(mp.center, mp.centerX, mp.centerY, mp.centerW, mp.centerH)
+      pcall(function()
+        mp.center:SetVisible(false); mp.centerBg:SetVisible(false); mp.name:SetVisible(true)
+      end)
+    else
+      mp.active = false
+    end
+  end
+  view.meleeActive, view.meleeCount, view.meleeSpec = true, n, spec
+  view.meleeGrid = { x = gridX, y = gridY, w = gridW, h = gridH }
+  view.meRankKey = nil
+  V.syncMeleePanels()
+end
+
+function V.syncMeleeLayout(n)
+  n = math.floor(tonumber(n) or 0)
+  if n <= 0 then
+    if view.meleeActive then V.hideMeleeLayout() end
+    return
+  end
+  if view.meleeActive and view.meleeCount == n then return end
+  V.showMeleeLayout(n)
+end
+
+function V.drawMeleeMini(mp, P)
+  local function hideAll()
+    for k = 1, #mp.holdCells do pcall(function() mp.holdCells[k]:SetVisible(false) end) end
+    for k = 1, #mp.nextCells do pcall(function() mp.nextCells[k]:SetVisible(false) end) end
+  end
+  if not mp.full or P == nil then hideAll(); mp.miniKey = "nil"; return end
+  local q = P.queue or {}
+  local key = tostring(P.holdType or "-") .. "|" .. table.concat(q, ",")
+  if mp.miniKey == key then return end
+  mp.miniKey = key
+  hideAll()
+  local cell = mp.cell
+  local function draw(list, base, ptype, bx, by, bw, bh)
+    if ptype == nil then return end
+    local st = SHAPES[ptype] and SHAPES[ptype][0]
+    if st == nil then return end
+    local minr, maxr, minc, maxc = 99, -99, 99, -99
+    for _, p in ipairs(st.cells) do
+      if p[1] < minr then minr = p[1] end
+      if p[1] > maxr then maxr = p[1] end
+      if p[2] < minc then minc = p[2] end
+      if p[2] > maxc then maxc = p[2] end
+    end
+    local pw, ph = (maxc - minc + 1) * cell, (maxr - minr + 1) * cell
+    local ox, oy = bx + (bw - pw) / 2, by + (bh - ph) / 2
+    local hex = COLOR_HEX[ptype] or COLOR_HEX.G
+    for _, p in ipairs(st.cells) do
+      local idx = base + (p[1] - minr) * 4 + (p[2] - minc) + 1
+      local ctl = list[idx]
+      if ctl ~= nil then
+        V.place(ctl, ox + (p[2] - minc) * cell, oy + (p[1] - minr) * cell, cell, cell)
+        pcall(function() ctl.imageColor = V.col(hex); ctl:SetVisible(true) end)
+      end
+    end
+  end
+  draw(mp.holdCells, 0, P.holdType, mp.holdX, mp.holdY, mp.holdW, cell * 2)
+  for slot = 1, 5 do
+    draw(mp.nextCells, (slot - 1) * 8, q[slot], mp.nextX, mp.nextY + (slot - 1) * cell * 2.5, mp.nextW, cell * 2)
+  end
+end
+
+function V.syncMeRank()
+  local show = false
+  local txt = ""
+  if view.meRankBg ~= nil and netMelee and V.net.inMatch and V.net.selfOut then
+    show = true
+    txt = "第" .. tostring(math.floor(tonumber(V.net.place) or 2)) .. "名"
+  end
+  local key = show and txt or "nil"
+  if view.meRankKey == key then return end
+  view.meRankKey = key
+  if view.meRankBg ~= nil then
+    V.place(view.meRankBg, K.BOARD_X + K.BOARD_W * 0.08, K.BOARD_Y + K.BOARD_H / 2 - 80,
+      K.BOARD_W * 0.84, 160)
+    pcall(function() view.meRankBg:SetVisible(show) end)
+  end
+  if view.meRank ~= nil then
+    V.place(view.meRank, K.BOARD_X, K.BOARD_Y + K.BOARD_H / 2 - 56, K.BOARD_W, 112)
+    if show then V.setText(view.meRank, txt, "ffd23f") else V.setText(view.meRank, "", "ffd23f") end
+    pcall(function() view.meRank:SetVisible(show) end)
+  end
+end
+
+function V.syncMeleePanel(mp, P, idx)
+  if mp == nil or not mp.active then return end
+  local N = V.net
+  local c = mp.cell
+  local dead = (P ~= nil and P.alive == false)
+  local curSet = {}
+  if P ~= nil and P.cur ~= nil then
+    for _, p in ipairs(occupied(P.cur.type, P.cur.rot, P.cur.x, P.cur.y)) do
+      if p[2] >= BUF and p[2] < TOT and p[1] >= 0 and p[1] < 10 then
+        curSet[(p[2] - BUF) * 10 + p[1] + 1] = true
+      end
+    end
+  end
+  for r = 0, 19 do
+    local row = P and P.board and P.board[r + BUF + 1] or nil
+    for cc = 0, 9 do
+      local i = r * 10 + cc + 1
+      local hex = nil
+      if P ~= nil then
+        local cell = row and row[cc + 1]
+        if cell ~= 0 and cell ~= nil then hex = COLOR_HEX[cell.t] or COLOR_HEX.G end
+        if curSet[i] then hex = COLOR_HEX[P.cur.type] end
+      end
+      local k = (hex or "-") .. (dead and "~" or "")
+      if mp.key[i] ~= k then
+        mp.key[i] = k
+        local ctl = mp.cells[i]
+        if ctl ~= nil then
+          if hex == nil then
+            pcall(function() ctl:SetVisible(false) end)
+          else
+            local a = dead and 105 or 255
+            pcall(function() ctl.imageColor = V.col(hex, a); ctl:SetVisible(true) end)
+          end
+        end
+      end
+    end
+  end
+  -- 混战对手面板顶部超屏两行（矩阵 BUF-2 / BUF-1）：能堆到场地上方时也画出来
+  do
+    local upHex, midHex = {}, {}
+    if P ~= nil and P.board ~= nil then
+      local rowUp, rowMid = P.board[BUF - 1], P.board[BUF]
+      for cc = 0, 9 do
+        local cu = rowUp and rowUp[cc + 1]
+        if cu ~= nil and cu ~= 0 then upHex[cc + 1] = COLOR_HEX[cu.t] or COLOR_HEX.G end
+        local cm = rowMid and rowMid[cc + 1]
+        if cm ~= nil and cm ~= 0 then midHex[cc + 1] = COLOR_HEX[cm.t] or COLOR_HEX.G end
+      end
+      if P.cur ~= nil then
+        local hx = COLOR_HEX[P.cur.type] or COLOR_HEX.G
+        for _, p in ipairs(occupied(P.cur.type, P.cur.rot, P.cur.x, P.cur.y)) do
+          local cc, r = p[1], p[2]
+          if cc >= 0 and cc < 10 then
+            if r == BUF - 2 then upHex[cc + 1] = hx
+            elseif r == BUF - 1 then midHex[cc + 1] = hx end
+          end
+        end
+      end
+    end
+    local alpha = dead and 105 or 255
+    local function upd(idx, hex)
+      local k = (hex or "-") .. (dead and "~" or "")
+      if mp.overKey[idx] ~= k then
+        mp.overKey[idx] = k
+        local ctl = mp.overCells and mp.overCells[idx]
+        if ctl ~= nil then
+          if hex == nil then
+            pcall(function() ctl:SetVisible(false) end)
+          else
+            pcall(function() ctl.imageColor = V.col(hex, alpha); ctl:SetVisible(true) end)
+          end
+        end
+      end
+    end
+    for cc = 0, 9 do
+      upd(cc + 1, upHex[cc + 1])
+      upd(10 + cc + 1, midHex[cc + 1])
+    end
+  end
+
+  -- 对手攻击条：已生效 + 待抬 + 500ms 待生效（半透明）
+  local waves, alphas, stagedFrom = {}, {}, nil
+  if P ~= nil then
+    for i = 1, #(P.atkQueue or {}) do waves[#waves + 1] = P.atkQueue[i]; alphas[#alphas + 1] = 217 end
+    if (P.pending or 0) > 0 then waves[#waves + 1] = P.pending; alphas[#alphas + 1] = 217 end
+    if P.staged ~= nil then
+      stagedFrom = #waves + 1
+      for i = 1, #P.staged do waves[#waves + 1] = P.staged[i].rows; alphas[#alphas + 1] = 110 end
+    end
+  end
+  local asig = table.concat(waves, ",") .. "#" .. tostring(stagedFrom or 0)
+  if mp.atkSig ~= asig then
+    mp.atkSig = asig
+    local bottom = mp.bodyY + c * K.MP_VIS_ROWS
+    local cum = 0
+    for i = 1, #mp.atkWave do
+      local ctl = mp.atkWave[i]
+      local rows = waves[i]
+      if ctl ~= nil then
+        if rows ~= nil and rows > 0 then
+          local yTop = bottom - (cum + rows) * c
+          V.place(ctl, mp.atkX, yTop + 1, K.MP_ATK_W, math.max(2, rows * c - 1))
+          pcall(function()
+            ctl.imageColor = V.col((i % 2 == 1) and "ff5c7a" or "ff965a", alphas[i] or 217)
+            ctl:SetVisible(true)
+          end)
+          cum = cum + rows
+        else
+          pcall(function() ctl:SetVisible(false) end)
+        end
+      end
+    end
+  end
+
+  V.drawMeleeMini(mp, P)
+
+  -- 名字行（场地下方）：等待玩家 / 对手序号 + 本关胜场
+  local name, ncol = "等待玩家…", "5a6488"
+  if P ~= nil then
+    local pname = (type(P.name) == "string" and P.name ~= "") and P.name or ("对手 " .. tostring(idx))
+    name = V.winLabel(pname, P.wins)
+    ncol = "8f9ac4"
+  end
+  if mp.lastName ~= name .. ncol then
+    mp.lastName = name .. ncol
+    V.setText(mp.name, name, ncol)
+    pcall(function() mp.name:SetVisible(true) end)
+  end
+
+  -- 面板中央：大厅显示准备状态/上局名次；对局中出局显示名次
+  local ctxt, ccol, cshow = nil, nil, false
+  if P ~= nil then
+    if N.lobby then
+      if P.ready then
+        ctxt, ccol, cshow = "已准备", "2ee6f6", true
+      elseif N.last ~= nil and P.place ~= nil then
+        ctxt, ccol, cshow = ((P.place == 1) and "胜利" or ("第" .. tostring(P.place) .. "名")),
+          ((P.place == 1) and "ffd23f" or "e8ecff"), true
+      else
+        ctxt, ccol, cshow = "未准备", "8f9ac4", true
+      end
+    elseif netMelee and N.inMatch and dead then
+      ctxt, ccol, cshow = "第" .. tostring(P.place or "") .. "名", "e8ecff", true
+    end
+  end
+  local cs = tostring(cshow) .. "|" .. tostring(ctxt or "") .. "|" .. tostring(ccol or "")
+  if mp.centerState ~= cs then
+    mp.centerState = cs
+    if cshow then V.setText(mp.center, ctxt, ccol) end
+    pcall(function()
+      mp.centerBg:SetVisible(cshow)
+      mp.center:SetVisible(cshow)
+    end)
+  end
+
+  local flash = (P ~= nil and P.hitAt ~= nil and (N.clock - P.hitAt) < 1.0) and P.alive ~= false
+  if mp.flash ~= flash then
+    mp.flash = flash
+    pcall(function() mp.bgOuter.imageColor = V.col(flash and "a89a2e" or "242c4d") end)
+    pcall(function() mp.bgInner.imageColor = V.col(flash and "6b6220" or "12172e") end)
+  end
+end
+
+function V.syncMeleePanels()
+  if not view.meleeActive then return end
+  local N = V.net
+  local n = view.meleeCount or 0
+  for i = 1, n do
+    local mp = view.meleePanels[i]
+    local tok = N.order and N.order[i] or nil
+    local P = (tok ~= nil) and N.peers[tok] or nil
+    V.syncMeleePanel(mp, P, i)
+  end
+  V.syncMeRank()
 end
 
 -- 按键提示 + 点击热区（点图标等同按该键）
@@ -2679,9 +4013,10 @@ function V.btnKey(list, x, y, w, h, codeName, label, fn, hex)
   -- ★ 触屏设备上不显示任何键盘键位：直接画成普通按钮
   if V.ui ~= nil and V.ui.touchDevice then
     list[#list + 1] = V.RECT(x, y, w, h, hex or "2a3358", 255, true)
-    list[#list + 1] = V.TEXT(x, y, w, h, label, 22, "e8ecff", "Middle")
+    local tx = V.TEXT(x, y, w, h, label, 22, "e8ecff", "Middle")
+    list[#list + 1] = tx
     list[#list + 1] = V.hot(x, y, w, h, fn)
-    return
+    return tx
   end
   list[#list + 1] = V.RECT(x, y, w, h, hex or "2a3358", 255, true)
   local chipW = 62
@@ -2690,8 +4025,10 @@ function V.btnKey(list, x, y, w, h, codeName, label, fn, hex)
   local contentW = chipW + 16 + labelW
   local sx = x + math.max(12, (w - contentW) / 2)
   V.kh(list, sx, y + (h - 46) / 2, chipW, 46, codeName)
-  list[#list + 1] = V.TEXT(sx + chipW + 16, y, labelW, h, label, 24, "e8ecff", "Left")
+  local tx = V.TEXT(sx + chipW + 16, y, labelW, h, label, 24, "e8ecff", "Left")
+  list[#list + 1] = tx
   list[#list + 1] = V.hot(x, y, w, h, fn)
+  return tx
 end
 
 -- 普通按钮：底板 + 文字 + 点击热区
@@ -2716,6 +4053,8 @@ end
 function V.enterSettings()
   local cur = V.ui.screen
   if cur == "playing" or cur == "menu" then V.ui.back = cur end
+  -- 联机时设置打开后比赛仍会继续（见 OnUpdate），先把按住的移动/软降状态清掉，防止卡键
+  if cur == "playing" and (netMelee or (V.net ~= nil and V.net.lobby)) then V.clearHeld() end
   V.showScreen("settings")
 end
 
@@ -2745,8 +4084,10 @@ function V.detectPlayers()
     local n = ok and V.pickInt(v) or nil
     if n ~= nil and n >= 1 then
       V.playerCount = math.floor(n)
-      netActive = (V.playerCount > 1)
-      print(string.format("PLAYERS %d（来自 %s）联机=%s", V.playerCount, names[i], tostring(netActive)))
+      -- 旧版「人数 > 1 就自动互打」已停用：多人在场也会各玩各的单人模式；
+      -- 联机必须显式选菜单里的「联机对战（1v1）」。这里的人数只用于 1v1 的人数上限提示。
+      netActive = false
+      print(string.format("PLAYERS %d（来自 %s）→ 仅作人数识别（联机走显式入口）", V.playerCount, names[i]))
       return V.playerCount
     end
   end
@@ -2755,7 +4096,48 @@ function V.detectPlayers()
   return 1
 end
 
+V.SETTINGS_SCREENS = { settings = true, keys = true, touchpage = true }
+
+-- 顶栏「菜单」按钮：
+--   · 联机准备大厅（未进行对局）→ 和场地中间「返回菜单」同一路径：取消准备并离开大厅；
+--   · 联机对局进行中 → 仍禁止返回菜单（比赛中离开会和对手不同步）；
+--   · 其他情况 → 正常打开主菜单。
+function V.topMenuClick()
+  local N = V.net
+  if N.lobby then
+    V.netLeaveLobby()
+    return true
+  end
+  if netMelee or N.inMatch then
+    print("NET 联机对局中不能打开 menu")
+    return false
+  end
+  V.showScreen("menu")
+  return true
+end
+
+-- 顶栏「暂停」按钮：多人对战（大厅/对局）整个隐藏，含文字与热区；离开多人后恢复。
+function V.setTopPauseVisible(visible)
+  local g = V.ui and V.ui.topBtns and V.ui.topBtns.pause
+  if g == nil then return end
+  for _, c in ipairs({ g.bg, g.tx, g.hot }) do
+    if c ~= nil then pcall(function() c:SetVisible(visible and true or false) end) end
+  end
+end
+
 function V.showScreen(name)
+  local allowSettings = (V.SETTINGS_SCREENS[name] == true)
+  -- 联机 1v1 对局中只禁止回主菜单；设置/键位/触摸布局属于「设置子树」，允许打开，
+  -- 且联机时比赛会在设置页背后继续跑（OnUpdate 里对这几个屏也调用 update）。
+  if netMelee and not V.net.ended and name == "menu" then
+    print("NET 联机对局中不能打开 " .. tostring(name))
+    return
+  end
+  -- 联机准备大厅（场地已显示、还没开局）：只能点「设置」子树或场地中间的「返回菜单」离开
+  if V.net.lobby and name ~= "playing" and not allowSettings then
+    print("NET 准备大厅中请用「返回菜单」")
+    return
+  end
   if V.ui.screen ~= name then V.ui.prev = V.ui.screen end
   V.ui.screen = name
   local function setVis(list, on)
@@ -2792,6 +4174,10 @@ function V.refreshMenu()
     if tx then pcall(function() tx.fontColor = V.col(on and "2ee6f6" or "8f9ac4") end) end
   end
   V.refreshVsOptions()
+  -- 选中的不是联机卡片时，如果之前点过准备 → 自动取消（别让对手那边莫名其妙开局）
+  local def = V.MODES[V.ui.sel or 1]
+  if def ~= nil and not V.netIsOnlineDef(def) and V.net.readySent then V.netCancelReady(false) end
+  V.refreshNetLine()
 end
 
 -- 人机对战调节行：只在选中 BOT 模式时显示；chip 高亮当前规则预设
@@ -2800,6 +4186,7 @@ function V.refreshVsOptions()
   if VS == nil then return end
   local def = V.MODES[V.ui.sel or 1]
   local isBot = def ~= nil and (def.id == "bot_quad" or def.id == "bot_hydrogen")
+  if V.netIsOnlineDef(def) then isBot = false end
   for i = 1, #VS do
     local c = VS[i]
     if c ~= nil then pcall(function() c:SetVisible(isBot) end) end
@@ -3042,16 +4429,106 @@ end
 -- 结算分两步（用户 2026-12-14 要求「先只记录胜场，退出/手动才结算」）：
 --   · 每局结束：只发「记录胜场」（参数1 = 0），**不结束关卡**；
 --   · 玩家按「结算并结束」：发「立刻结算」（参数1 = 1）→ 服务端遍历玩家设胜利 + 结算关卡。
--- 信号定义不用改，还是 BF_Settle 的 6 个整数，只是参数1 从「结果」变成「动作」。
+-- BF_Settle 现在 7 个整数：在 2026-12-16 追加第7个「玩家序号」，因为
+-- game.ServerSignal 在服务端节点图里 信号来源实体=关卡/世界（不是发送者玩家），
+-- 节点图必须靠玩家序号 → 根据玩家序号获取玩家GUID → 以GUID查询实体 才能拿到发送者本人。
 K.SETTLE_KIND_RECORD = 0   -- 只记录胜场（每局结束自动发）
 K.SETTLE_KIND_NOW = 1      -- 立刻结算（手动按钮）
 
--- 载荷：{动作, 分数, 消行, 等级, 用时秒, 胜场}（发送与测试共用，纯读）
+-- 本机玩家序号（1~N；0 = 服务端尚未写 BF_Seat）。
+-- 服务端在「关卡开始时」遍历玩家实体：以实体查询GUID → 根据玩家GUID获取玩家序号 → 把结果写入该玩家的 BF_Seat。
+-- 客户端用 PlayerSelf 读自己的 BF_Seat；读不到时：只有1人则按1（玩家序号=1），多人返回0（不能乱认人）。
+function V.playerSeat()
+  local CVE = Enum ~= nil and Enum.CustomVariableEntityType or nil
+  if game ~= nil and game.GetGlobalCustomVariableValue ~= nil and CVE ~= nil
+     and CVE.PlayerSelf ~= nil then
+    local names = { "BF_Seat", "BF_PlayerSeat" }
+    for i = 1, #names do
+      local ok, v = pcall(game.GetGlobalCustomVariableValue, CVE.PlayerSelf, names[i])
+      local n = ok and V.pickInt(v) or nil
+      if n ~= nil and n >= 1 then return math.floor(n) end
+    end
+  end
+  if (V.playerCount or 1) == 1 then return 1 end
+  return 0
+end
+
+-- 玩家昵称只由服务端节点图提供：服务端写玩家字符串变量 BF_Name（兼容 BF_PlayerName），客户端这里读取。
+-- 没写变量（或空串）返回 nil，UI 回退到「你 / 对手 N」占位。
+function V.playerName()
+  local CVE = Enum ~= nil and Enum.CustomVariableEntityType or nil
+  local diag = {}
+  local found = nil
+  if game ~= nil and game.GetGlobalCustomVariableValue ~= nil and CVE ~= nil
+     and CVE.PlayerSelf ~= nil then
+    local names = { "BF_Name", "BF_PlayerName" }
+    for i = 1, #names do
+      local ok, v = pcall(game.GetGlobalCustomVariableValue, CVE.PlayerSelf, names[i])
+      local typ = type(v)
+      local shown
+      if ok and typ == "string" then
+        shown = string.format("%q", (v:gsub("[\r\n]", " ")))
+      elseif ok and (typ == "number" or typ == "boolean") then
+        shown = tostring(v)
+      elseif ok and typ == "table" then
+        local parts = {}
+        for _, key in ipairs({ "v", "value", "Value", "str", "text", "name" }) do
+          local z = v[key]
+          if type(z) == "string" then parts[#parts + 1] = key .. "=" .. string.format("%q", z) end
+        end
+        if type(v[1]) == "string" then parts[#parts + 1] = "[1]=" .. string.format("%q", v[1]) end
+        shown = "table{" .. table.concat(parts, ",") .. "}"
+      elseif ok then
+        shown = tostring(v)
+      else
+        shown = "error:" .. tostring(v)
+      end
+      diag[#diag + 1] = string.format("%s ok=%s type=%s value=%s", names[i], tostring(ok), typ, tostring(shown))
+      if ok and typ == "string" and v ~= "" and v:match("%S") and found == nil then found = v end
+    end
+  elseif game == nil or game.GetGlobalCustomVariableValue == nil then
+    diag[#diag + 1] = "GetGlobalCustomVariableValue unavailable"
+  elseif CVE == nil or CVE.PlayerSelf == nil then
+    diag[#diag + 1] = "CustomVariableEntityType.PlayerSelf unavailable"
+  end
+  -- 排查日志：只在读取结果变化时打一条（不刷屏）；随输出日志一起看 BF_Name 实际返回的类型/值。
+  local sig = table.concat(diag, " | ") .. " => " .. (found and ("USE:" .. found) or "FALLBACK")
+  if view ~= nil and view.nameDiagSig ~= sig then
+    view.nameDiagSig = sig
+    print("NAME DIAG " .. sig .. " | botKind=" .. tostring(V.botKind)
+      .. " netLobby=" .. tostring(V.net ~= nil and V.net.lobby) .. " netMelee=" .. tostring(netMelee)
+      .. " seat=" .. tostring(V.playerSeat()))
+  end
+  return found
+end
+
+-- 昵称在 S 快照里用十六进制编码，避免昵称中的 | / ~ / 空格 / 换行破坏分段与队列解析。
+function V.nameToHex(s)
+  if type(s) ~= "string" or s == "" then return nil end
+  return (s:gsub(".", function(c) return string.format("%02x", string.byte(c)) end))
+end
+
+function V.nameFromHex(h)
+  if type(h) ~= "string" or h == "" or #h % 2 ~= 0 or h:find("[^0-9a-fA-F]") then return nil end
+  local ok, out = pcall(function()
+    return (h:gsub("..", function(x) return string.char(tonumber(x, 16)) end))
+  end)
+  if ok and type(out) == "string" and out ~= "" then return out end
+  return nil
+end
+
+-- 场地下方名字+胜场统一格式：`名称·胜场N`（无空格，用户给的示例口径）。
+function V.winLabel(name, wins)
+  return tostring(name or "对手") .. "·胜场" .. tostring(math.floor(tonumber(wins) or 0))
+end
+
+-- 载荷：{动作, 分数, 消行, 等级, 用时秒, 胜场, 玩家序号}（发送与测试共用，纯读）
 function V.settlePayload(kind)
   return {
     kind or K.SETTLE_KIND_RECORD, math.floor(score or 0), math.floor(lines or 0),
     math.floor(level or 1), math.floor((playMs or 0) / 1000),
     math.floor(V.ui.wins or 0),
+    V.playerSeat(),
   }
 end
 
@@ -3062,7 +4539,7 @@ local function sendSettle(kind)
     for i = 1, #p do sig:AddInt(p[i]) end
     sig:SendSignal()
   end)
-  print(string.format("SETTLE send kind=%d %s | %s", kind, tostring(ok), table.concat(p, ",")))
+  print(string.format("SETTLE send kind=%d seat=%d %s | %s", kind, p[7], tostring(ok), table.concat(p, ",")))
   return ok
 end
 
@@ -3354,6 +4831,17 @@ end
 function V.startGame()
   local def = V.MODES[V.ui.sel or 1]
   V.ui.mode = def.id                      -- 鼠标点卡片只改 sel，这里统一推导 mode
+  -- 联机对战：不直接开局，先进场地（大厅、空场），由场中准备按钮触发握手。
+  if def.id == "online" then
+    V.netEnterLobby("duel")
+    return
+  end
+  if def.id == "melee_online" then
+    V.netEnterLobby("melee")
+    return
+  end
+  -- 其它模式开局前清掉联机待准备 / 对局状态（正常路径下联机对局中不能点这些菜单）
+  if V.net.readySent or netMelee or V.net.inMatch or V.net.lobby then V.netAbort() end
   -- 菜单 id → 规则层 mode：垃圾训练复用 backfire 的场地语义；两个 BOT 模式走对人战
   tune.garbageTrain = (def.id == "garbage")
   if def.id == "garbage" then
@@ -3386,17 +4874,26 @@ function V.startGame()
   if V.botKind ~= nil then
     botStart(V.botKind, bagSeedIn)
     if view.botLabel ~= nil then
-      V.setText(view.botLabel, (V.botKind == "quad") and "对手 · 困难（DeepSeek-Quad）"
-        or "对手 · 地狱（Hydrogen-TSpin）", "8f9ac4")
+      -- 对手 NEXT 下方信息卡的标题宽度=212；长名（DeepSeek-Quad / Hydrogen-TSpin）会截断，
+      -- 用菜单里的难度名即可（原版这里也只有「BOT」+ 卡片）。
+      V.setText(view.botLabel, (V.botKind == "quad") and "对手 · 困难" or "对手 · 地狱", "8f9ac4")
     end
     print("BOT start kind=" .. tostring(V.botKind))
   else
     botStop()
   end
-  V.showBotPanel(V.botKind ~= nil)
-  -- 有攻击条的模式（人机对战 / 反噬练习 / 核弹练习）左栏都要让位，不只是对战
-  local atkShown = (V.botKind ~= nil) or soloBackfireMode() or soloNukeMode()
-  V.shiftLeft(atkShown and -26 or 0)
+  if V.botKind ~= nil then
+    -- 电脑端 1v1 人机：原版六列完整布局（HOLD|棋盘|NEXT ×2）；触屏保持紧凑档（对手 H/N 全隐藏）
+    V.showDuelLayout()
+    V.showBotPanel(true)
+  else
+    -- 回到单人/训练模式：清掉上一种 1v1 布局；反噬/核弹只让左栏给单条攻击条让位
+    if view.meleeActive then V.hideMeleeLayout() end
+    V.hideDuelLayout()
+    local atkShown = soloBackfireMode() or soloNukeMode()
+    V.shiftLeft(atkShown and -26 or 0)
+    V.showBotPanel(false)
+  end
   view.botKey = {}                             -- 重开时强制整块对手棋盘重画
   if trainingMode() then
     -- 训练场（练习 / 反噬 / 核弹 / 垃圾训练）开局不显示 3-2-1 倒计时（engine.js:1807）
@@ -3420,15 +4917,20 @@ function V.buildUI()
   V.ui.hudCtl = {}
   local HC = V.ui.hudCtl
   local function topBtn(x, w, label, fn)
-    HC[#HC + 1] = V.RECT(x, 10, w, 38, "1b2245", 255, true)
-    HC[#HC + 1] = V.TEXT(x, 12, w, 34, label, 16, "e8ecff", "Middle")
-    HC[#HC + 1] = V.hot(x, 10, w, 38, fn)
+    local bg = V.RECT(x, 10, w, 38, "1b2245", 255, true)
+    local tx = V.TEXT(x, 12, w, 34, label, 16, "e8ecff", "Middle")
+    local hot = V.hot(x, 10, w, 38, fn)
+    if bg ~= nil then HC[#HC + 1] = bg end
+    if tx ~= nil then HC[#HC + 1] = tx end
+    if hot ~= nil then HC[#HC + 1] = hot end
+    return { bg = bg, tx = tx, hot = hot }
   end
   -- 顶栏左半：品牌之后放「菜单 / 设置 / 暂停」；右半整段留给 8 组按键提示
   -- （动态排布，见 V.layoutTopHints；最左只到 x≈654，不会压到按钮）
-  topBtn(300, 92, "菜单", function() V.showScreen("menu") end)
-  topBtn(400, 92, "设置", function() V.enterSettings() end)
-  topBtn(500, 92, "暂停", function() V.togglePause() end)
+  V.ui.topBtns = {}
+  V.ui.topBtns.menu = topBtn(300, 92, "菜单", function() return V.topMenuClick() end)
+  V.ui.topBtns.settings = topBtn(400, 92, "设置", function() V.enterSettings() end)
+  V.ui.topBtns.pause = topBtn(500, 92, "暂停", function() V.togglePause() end)
 
   V.buildOverlay()   -- 暂停 / 结算 / 倒计时遮罩（必须建在菜单遮罩之前，才不会盖在菜单上）
   V.ui.mask = V.RECT(0, 0, K.DESIGN_W, K.DESIGN_H, "070913", 228, true)
@@ -3440,7 +4942,8 @@ function V.buildUI()
   V.ui.menuTip = V.TEXT(0, 232, K.DESIGN_W, 26, "", 16, "ff5c7a", "Middle")
   M[#M + 1] = V.ui.menuTip
 
-  -- 8 种模式：2 列 × 4 行卡片（单人 6 种 + 两种 BOT 对手）
+  -- 10 种模式：2 列 × 5 行卡片（单人 6 种 + 两种 BOT 对手 + 联机 1v1 + 联机混战）。
+  -- 最后一行两张并排：左边 1v1，右边 3~8 人混战（不再有横跨列，保持 5 行高度不变）。
   K.MENU_COLS = 2
   K.MENU_CARD_W, K.MENU_CARD_H = 400, 84
   K.MENU_GAP_X, K.MENU_GAP_Y = 20, 12
@@ -3451,19 +4954,21 @@ function V.buildUI()
     local row = math.floor((i - 1) / K.MENU_COLS)
     local x = gridX + col * (K.MENU_CARD_W + K.MENU_GAP_X)
     local y = 258 + row * (K.MENU_CARD_H + K.MENU_GAP_Y)
-    V.ui.modeBg[i] = V.RECT(x, y, K.MENU_CARD_W, K.MENU_CARD_H, "12172e", 255, true)
+    local cw = K.MENU_CARD_W
+    V.ui.modeBg[i] = V.RECT(x, y, cw, K.MENU_CARD_H, "12172e", 255, true)
     M[#M + 1] = V.ui.modeBg[i]
-    M[#M + 1] = V.TEXT(x + 18, y + 10, K.MENU_CARD_W - 36, 38, m.name, 24, "8f9ac4", "Left")
+    M[#M + 1] = V.TEXT(x + 18, y + 10, cw - 36, 38, m.name, 24, "8f9ac4", "Left")
     V.ui.modeTx[i] = M[#M]
-    M[#M + 1] = V.TEXT(x + 18, y + 48, K.MENU_CARD_W - 36, 26, m.desc, 16, "5a6488", "Left")
+    M[#M + 1] = V.TEXT(x + 18, y + 48, cw - 36, 26, m.desc, 16, "5a6488", "Left")
     local idx = i
-    M[#M + 1] = V.hot(x, y, K.MENU_CARD_W, K.MENU_CARD_H, function()
+    M[#M + 1] = V.hot(x, y, cw, K.MENU_CARD_H, function()
       V.ui.sel = idx
       V.refreshMenu()
     end)
   end
 
-  local gridBottom = 258 + 3 * (K.MENU_CARD_H + K.MENU_GAP_Y) + K.MENU_CARD_H
+  local menuRows = math.ceil(#V.MODES / K.MENU_COLS)
+  local gridBottom = 258 + (menuRows - 1) * (K.MENU_CARD_H + K.MENU_GAP_Y) + K.MENU_CARD_H
 
   -- 人机对战调节（只在选中 BOT 模式时显示）：规则预设 + 对手速度
   V.ui.vsCtl, V.ui.vsChips = {}, {}
@@ -3505,7 +5010,13 @@ function V.buildUI()
   -- ★ 这些控件也必须进菜单控件列表，否则切换屏幕时不会被隐藏（会一直浮在游戏画面上）
   for i = 1, #VS do M[#M + 1] = VS[i] end
 
-  V.btnKey(M, gridX, gridBottom + 72, gridW, 80, "JumpKey", "开始游戏",
+  -- 联机 1v1 状态行（只在选中联机卡片时显示，与上面的 BOT 规则行同一位置）
+  V.ui.netCtl = {}
+  V.ui.netLine = V.TEXT(gridX, vy, gridW, 46, "", 18, "8f9ac4", "Middle")
+  V.ui.netCtl[1] = V.ui.netLine
+  M[#M + 1] = V.ui.netLine
+
+  V.ui.startTx = V.btnKey(M, gridX, gridBottom + 72, gridW, 80, "JumpKey", "开始游戏",
     function() V.startGame() end, "1f6f86")
   if not (V.ui ~= nil and V.ui.touchDevice) then
     V.kh(M, gridX + 16, gridBottom + 168, 58, 42, "CraftspersonKey36")
@@ -3516,6 +5027,7 @@ function V.buildUI()
     function() V.enterSettings() end, "2a3358")
   V.refreshVsOptions()
 
+  local OX = K.UI_OX or 0   -- 宽屏手机：固定 1920 居中的设置/触控页元素整体平移
   S[#S + 1] = V.RECT(420, 90, K.DESIGN_W - 840, K.DESIGN_H - 180, "12172e", 255, true)
   S[#S + 1] = V.TEXT(0, 110, K.DESIGN_W, 44, "设置 · 手感参数", 32, "e8ecff", "Middle")
   if not (V.ui ~= nil and V.ui.touchDevice) then
@@ -3534,15 +5046,15 @@ function V.buildUI()
   -- 设备相关入口：同一个位置只放一个 —— 触屏设备给「触屏布局」，键鼠设备给「键位设置」。
   -- （触屏设备上不放键盘提示，所以这里用纯按钮；键鼠设备保留键位提示）
   if V.ui ~= nil and V.ui.touchDevice then
-    S[#S + 1] = V.RECT(700, 884, 250, 56, "2a3358", 255, true)
-    S[#S + 1] = V.TEXT(700, 884, 250, 56, "触屏布局", 20, "e8ecff", "Middle")
-    S[#S + 1] = V.hot(700, 884, 250, 56, function()
+    S[#S + 1] = V.RECT(OX + 700, 884, 250, 56, "2a3358", 255, true)
+    S[#S + 1] = V.TEXT(OX + 700, 884, 250, 56, "触屏布局", 20, "e8ecff", "Middle")
+    S[#S + 1] = V.hot(OX + 700, 884, 250, 56, function()
       V.ui.touchPreset = V.ui.touchLayout or 1
       V.ui.touchSel = { block = "L", col = 0, row = 0 }
       V.showScreen("touchpage")
     end)
   else
-    V.btnKey(S, 700, 884, 250, 56, "InteractKey", "键位设置", function()
+    V.btnKey(S, OX + 700, 884, 250, 56, "InteractKey", "键位设置", function()
       V.ui.krow = 1
       V.showScreen("keys")
     end)
@@ -3555,27 +5067,27 @@ function V.buildUI()
   -- 存档状态：让「每名玩家的设置有没有真的存下来」在真机上一眼可见
   V.ui.saveStatusTx = V.TEXT(420, 946, K.DESIGN_W - 840, 24, V.saveStatus or "", 16, "ffd23f", "Middle")
   S[#S + 1] = V.ui.saveStatusTx
-  V.btnKey(S, 980, 884, 240, 56, "JumpKey", "返回", function()
+  V.btnKey(S, OX + 980, 884, 240, 56, "JumpKey", "返回", function()
     V.leaveSettings()
   end)
   for i, r in ipairs(V.ROWS) do
     -- 15 行：行距 44（按钮 38 高、文字和按钮同一条中线），行块 200..858，底部按钮 884
     local y = 200 + (i - 1) * 44
-    S[#S + 1] = V.TEXT(560, y, 430, 42, r.label, 24, "8f9ac4", "Left")
-    V.ui.rowVal[i] = V.TEXT(1000, y, 200, 42, "", 24, "e8ecff", "Right")
+    S[#S + 1] = V.TEXT(OX + 560, y, 430, 42, r.label, 24, "8f9ac4", "Left")
+    V.ui.rowVal[i] = V.TEXT(OX + 1000, y, 200, 42, "", 24, "e8ecff", "Right")
     S[#S + 1] = V.ui.rowVal[i]
     -- 按钮 54×38：在行内垂直居中（y+2 .. y+40，中心 y+21 = 文字中心），行距 46 不会叠
-    S[#S + 1] = V.RECT(1224, y + 2, 54, 38, "2a3358", 255, true)
-    S[#S + 1] = V.RECT(1286, y + 2, 54, 38, "2a3358", 255, true)
+    S[#S + 1] = V.RECT(OX + 1224, y + 2, 54, 38, "2a3358", 255, true)
+    S[#S + 1] = V.RECT(OX + 1286, y + 2, 54, 38, "2a3358", 255, true)
     -- 文字框给到 64 宽、以 54 宽的按钮为中心（32 = 64/2，按钮中心 1251 / 1313）：
     -- 真机上过窄的文字框整行不渲染，所以框比底板宽一点，文字仍然居中
-    S[#S + 1] = V.TEXT(1219, y + 2, 64, 38, "◀", 26, "2ee6f6", "Middle")
-    S[#S + 1] = V.TEXT(1281, y + 2, 64, 38, "▶", 26, "2ee6f6", "Middle")
+    S[#S + 1] = V.TEXT(OX + 1219, y + 2, 64, 38, "◀", 26, "2ee6f6", "Middle")
+    S[#S + 1] = V.TEXT(OX + 1281, y + 2, 64, 38, "▶", 26, "2ee6f6", "Middle")
     local idx = i
-    S[#S + 1] = V.hot(1219, y, 64, 44, function() V.ui.row = idx; V.adjust(-1) end)
-    S[#S + 1] = V.hot(1281, y, 64, 44, function() V.ui.row = idx; V.adjust(1) end)
+    S[#S + 1] = V.hot(OX + 1219, y, 64, 44, function() V.ui.row = idx; V.adjust(-1) end)
+    S[#S + 1] = V.hot(OX + 1281, y, 64, 44, function() V.ui.row = idx; V.adjust(1) end)
   end
-  S[#S + 1] = V.hot(660, 88, 600, 44, function() V.ui.krow = 1; V.showScreen("keys") end)
+  S[#S + 1] = V.hot(OX + 660, 88, 600, 44, function() V.ui.krow = 1; V.showScreen("keys") end)
 
   -- ---- 键位页 ----
   local KS = {}
@@ -3591,29 +5103,29 @@ function V.buildUI()
     { code = "CraftspersonKey39", w = 58 },
     { text = "换键", tw = 60 },
   }, 40)
-  V.btnKey(KS, 700, 790, 250, 56, "InteractKey", "切换预设", function()
+  V.btnKey(KS, OX + 700, 790, 250, 56, "InteractKey", "切换预设", function()
     local cur = V.ui.preset or 1
     V.applyPreset((cur % #V.PRESETS) + 1)
   end)
-  V.btnKey(KS, 980, 790, 240, 56, "JumpKey", "返回", function() V.showScreen("settings") end, "2a3358")
+  V.btnKey(KS, OX + 980, 790, 240, 56, "JumpKey", "返回", function() V.showScreen("settings") end, "2a3358")
   -- 鼠标右键（SprintKey）实际也能由左 Shift 触发；按键提示控件显示不出左 Shift，只能硬编码文字
   V.ui.shiftNote = V.TEXT(0, 856, K.DESIGN_W, 32,
     "千星奇域默认键位下，鼠标右键可由左Shift触发", 18, "5a6488", "Middle")
   KS[#KS + 1] = V.ui.shiftNote
   -- 预设切换行
-  KS[#KS + 1] = V.RECT(740, 206, 440, 50, "2a3358", 255, true)
-  V.ui.presetTx = V.TEXT(740, 206, 440, 50, "预设：" .. V.PRESETS[V.ui.preset or 1].name, 24, "2ee6f6", "Middle")
+  KS[#KS + 1] = V.RECT(OX + 740, 206, 440, 50, "2a3358", 255, true)
+  V.ui.presetTx = V.TEXT(OX + 740, 206, 440, 50, "预设：" .. V.PRESETS[V.ui.preset or 1].name, 24, "2ee6f6", "Middle")
   KS[#KS + 1] = V.ui.presetTx
-  KS[#KS + 1] = V.hot(740, 204, 440, 54, function()
+  KS[#KS + 1] = V.hot(OX + 740, 204, 440, 54, function()
     local cur = V.ui.preset or 1
     V.applyPreset((cur % #V.PRESETS) + 1)
   end)
   for i, k in ipairs(V.KEYMAP) do
     local y = 262 + (i - 1) * 46   -- 11 行（含撤销/重做）压到 262..722，给底部按钮（790）和说明（856）让位
-    KS[#KS + 1] = V.TEXT(600, y, 330, 46, k.label, 24, "8f9ac4", "Left")
+    KS[#KS + 1] = V.TEXT(OX + 600, y, 330, 46, k.label, 24, "8f9ac4", "Left")
     V.ui.keyHint[i] = {}
     for slot = 1, 2 do
-      local x = 960 + (slot - 1) * 78
+      local x = OX + 960 + (slot - 1) * 78
       local ok, c = pcall(game.InstantiateClientUIControl, K.KEYHINT_PREFAB, K.root)
       if ok and c ~= nil then
         local l, t, r2, b2 = V.snapRect(x, y, 72, 44)
@@ -3635,13 +5147,13 @@ function V.buildUI()
       end
     end
     -- 行距 46：按钮 54×38（y+2 .. y+40，中心 y+21 与文字同心中）
-    KS[#KS + 1] = V.RECT(1136, y + 2, 54, 38, "2a3358", 255, true)
-    KS[#KS + 1] = V.RECT(1198, y + 2, 54, 38, "2a3358", 255, true)
-    KS[#KS + 1] = V.TEXT(1131, y + 2, 64, 38, "◀", 26, "2ee6f6", "Middle")
-    KS[#KS + 1] = V.TEXT(1193, y + 2, 64, 38, "▶", 26, "2ee6f6", "Middle")
+    KS[#KS + 1] = V.RECT(OX + 1136, y + 2, 54, 38, "2a3358", 255, true)
+    KS[#KS + 1] = V.RECT(OX + 1198, y + 2, 54, 38, "2a3358", 255, true)
+    KS[#KS + 1] = V.TEXT(OX + 1131, y + 2, 64, 38, "◀", 26, "2ee6f6", "Middle")
+    KS[#KS + 1] = V.TEXT(OX + 1193, y + 2, 64, 38, "▶", 26, "2ee6f6", "Middle")
     local idx = i
-    KS[#KS + 1] = V.hot(1131, y, 64, 44, function() V.ui.krow = idx; V.keyAdjust(-1) end)
-    KS[#KS + 1] = V.hot(1193, y, 64, 44, function() V.ui.krow = idx; V.keyAdjust(1) end)
+    KS[#KS + 1] = V.hot(OX + 1131, y, 64, 44, function() V.ui.krow = idx; V.keyAdjust(-1) end)
+    KS[#KS + 1] = V.hot(OX + 1193, y, 64, 44, function() V.ui.krow = idx; V.keyAdjust(1) end)
   end
   KS[#KS + 1] = V.hot(420, 90, K.DESIGN_W - 840, 60, function() V.showScreen("settings") end)
 
@@ -3654,7 +5166,7 @@ function V.buildUI()
   local TP = {}
   V.ui.touchPageCtl = TP
   -- 这两个值决定「编辑时能看见多少场地」：dim 越小越透，panel 越矮遮挡越少
-  V.TOUCH_PAGE = { dim = 80, panel = { 240, 52, 1440, 336 }, panelAlpha = 205 }
+  V.TOUCH_PAGE = { dim = 80, panel = { OX + 240, 52, 1440, 336 }, panelAlpha = 205 }
   TP[#TP + 1] = V.RECT(0, 0, K.DESIGN_W, K.DESIGN_H, "06080f", V.TOUCH_PAGE.dim, true)
   TP[#TP + 1] = V.RECT(V.TOUCH_PAGE.panel[1], V.TOUCH_PAGE.panel[2],
     V.TOUCH_PAGE.panel[3], V.TOUCH_PAGE.panel[4], "0b1022", V.TOUCH_PAGE.panelAlpha, true)
@@ -3662,11 +5174,11 @@ function V.buildUI()
   TP[#TP + 1] = V.TEXT(0, 112, K.DESIGN_W, 30, "点格子选中，再点下面的动作；改动立即生效", 16, "8f9ac4", "Middle")
 
   -- 预设：4 个可点的块（触屏页不用键盘提示）
-  TP[#TP + 1] = V.TEXT(280, 156, 80, 30, "预设", 16, "8f9ac4", "Left")
+  TP[#TP + 1] = V.TEXT(OX + 280, 156, 80, 30, "预设", 16, "8f9ac4", "Left")
   V.ui.touchPresetChips = {}
   local prevW, prevGap = 168, 10
   for i = 1, #V.TOUCH_LAYOUTS do
-    local x = 370 + (i - 1) * (prevW + prevGap)
+    local x = OX + 370 + (i - 1) * (prevW + prevGap)
     local bg = V.RECT(x, 152, prevW, 52, "1b2245", 235, true)
     local tx = V.TEXT(x, 152, prevW, 52, V.TOUCH_LAYOUTS[i].name, 16, "8f9ac4", "Middle")
     TP[#TP + 1] = bg
@@ -3687,7 +5199,7 @@ function V.buildUI()
       for c = 0, 2 do
         local key = blk .. ":" .. c .. "," .. r
         local bg = V.RECT(0, 0, 10, 10, "1b2245", 235, false)
-        local tx = V.TEXT(0, 0, 10, 10, "", 18, "e8ecff", "Middle", 0)
+        local tx = V.TEXT(0, 0, 10, 10, "", 20, "e8ecff", "Middle")
         local hot = V.hot(0, 0, 10, 10, function()
           V.ui.touchSel = { block = blk, col = c, row = r }
           V.refreshTouchPage()
@@ -3701,7 +5213,7 @@ function V.buildUI()
     end
   end
   V.ui.touchPageLabelL = V.TEXT(56, 630, 300, 30, "左手块", 16, "8f9ac4", "Left")
-  V.ui.touchPageLabelR = V.TEXT(1564, 630, 300, 30, "右手块", 16, "8f9ac4", "Right")
+  V.ui.touchPageLabelR = V.TEXT(K.DESIGN_W - 356, 630, 300, 30, "右手块", 16, "8f9ac4", "Right")
   TP[#TP + 1] = V.ui.touchPageLabelL
   TP[#TP + 1] = V.ui.touchPageLabelR
 
@@ -3710,8 +5222,8 @@ function V.buildUI()
   local actOrder = { "left", "right", "soft", "hard", "cw", "ccw", "flip", "hold", "" }
   local chipW = 118
   local actW = #actOrder * chipW + (#actOrder - 1) * 8
-  local actX = 370
-  TP[#TP + 1] = V.TEXT(280, 224, 96, 30, "动作", 16, "8f9ac4", "Left")
+  local actX = OX + 370
+  TP[#TP + 1] = V.TEXT(OX + 280, 224, 96, 30, "动作", 16, "8f9ac4", "Left")
   for i, act in ipairs(actOrder) do
     local x = actX + (i - 1) * (chipW + 8)
     local bg = V.RECT(x, 220, chipW, 52, "1b2245", 235, true)
@@ -3726,14 +5238,14 @@ function V.buildUI()
     V.ui.touchActChips[i] = { bg = bg, tx = tx, act = act }
   end
 
-  V.ui.touchApplyTx = V.TEXT(280, 282, 1360, 30, "", 16, "ffd23f", "Middle")
+  V.ui.touchApplyTx = V.TEXT(OX + 280, 282, 1360, 30, "", 16, "ffd23f", "Middle")
   TP[#TP + 1] = V.ui.touchApplyTx
-  TP[#TP + 1] = V.TEXT(280, 322, 1360, 28,
+  TP[#TP + 1] = V.TEXT(OX + 280, 322, 1360, 28,
     "改动会立即作用到运行时的触屏按钮（本局生效）", 14, "5a6488", "Middle")
   -- 返回：纯按钮，放在顶部面板右上角（不占下半屏，避免挡住场地）
-  TP[#TP + 1] = V.RECT(1540, 66, 110, 60, "2a3358", 255, true)
-  TP[#TP + 1] = V.TEXT(1540, 66, 110, 60, "返回", 20, "e8ecff", "Middle")
-  TP[#TP + 1] = V.hot(1540, 66, 110, 60, function() V.enterSettings() end)
+  TP[#TP + 1] = V.RECT(OX + 1540, 66, 110, 60, "2a3358", 255, true)
+  TP[#TP + 1] = V.TEXT(OX + 1540, 66, 110, 60, "返回", 20, "e8ecff", "Middle")
+  TP[#TP + 1] = V.hot(OX + 1540, 66, 110, 60, function() V.enterSettings() end)
 
   V.ui.menuCtl, V.ui.setCtl = M, S
   -- 触屏按钮（移动端才显示）：先建好，按设备类型决定是否显示
@@ -3824,6 +5336,10 @@ end
 
 -- 重开防误触（engine.js:7840-7885）：对局中需 2 秒内连按两次；未开局/已结束直接重开
 function V.requestRestart()
+  if netMelee or V.net.inMatch then
+    if V.net.ended then V.netReturnToLobby() else print("NET 联机对局中不能重开") end
+    return
+  end
   local live = (cur ~= nil and running and not over)
   if not live then V.startGame(); print("RESTART (not live)"); return end
   local now = playMs
@@ -3841,6 +5357,8 @@ end
 
 function V.doAction(act)
   if V.uiAction(act) then return true end
+  -- 联机大厅（空场地 + 场中准备按钮）：键盘/玩法输入一律忽略，只响应遮罩按钮点击
+  if V.net.lobby then return true end
   -- 暂停 / 已结束时只保留「继续 / 重开」，其余操作全部忽略（engine.js:7433 同口径），
   -- 否则暂停中还能左右移动 / 消行，恢复后与暂停前不一致。
   if paused or over then
@@ -3994,13 +5512,1241 @@ function V.rebind()
   end
   pcall(function()
     r:AddKeyEventListener(Enum.KeyEventType["KeyboardCraftspersonKey18Down"], function() return V.doAction("pause") end)
-    r:AddKeyEventListener(Enum.KeyEventType["KeyboardCraftspersonKey22Down"], function() return V.doAction("restart") end)
   end)
+  if K.TEST_NET_KEYS then
+    -- 联机自测钩子（默认关闭；模拟器 E2E 才把 K.TEST_NET_KEYS 置 true）
+    pcall(function()
+      local e43 = Enum.KeyEventType["KeyboardCraftspersonKey43Down"]
+      local e42 = Enum.KeyEventType["KeyboardCraftspersonKey42Down"]
+      if e43 then r:AddKeyEventListener(e43, function() V.netTestPrep(); return true end) end
+      if e42 then r:AddKeyEventListener(e42, function() V.netTestTopout(); return true end) end
+    end)
+  end
   print(string.format("INPUT rebind %d/%d", n, #V.KEYMAP))
   if V.ui ~= nil and V.ui.padDevice then
     local pn = V.bindPad(r, V.PAD_MAP)
     print(string.format("INPUT pad %d/%d（通用手柄，照触屏「十字键」）", pn, #V.PAD_MAP))
   end
+end
+
+-- ============================================================ 16. 联机 1v1（混战规则）
+-- 千星没有服务端 Lua，只有「客户端信号 → 服务端节点图 → 客户端信号」这一条中继。
+-- 服务端图：收到 BF_Atk(rows:int, meta:string, target:string) → 发 BF_Hit 同参（3 个参数原样透传）。
+-- target 是「目标接收方 token」：空串 = 广播；A（攻击）与 S（快照）**必须指定一位目标**；
+-- R/X/O 是广播（target=""）。接收端在 V.netOnHit 里先按 target 过滤：非空且不是我就直接丢掉。
+-- 旧的 2 参中继（只透传 rows/meta）也兼容：此时 A 的目标从 meta 的 A|from|to 回退取得，仍强制必须是我。
+-- 第二个字符串参数 = 带类型的协议文本：
+--   R|token                     准备（每秒重发一次，直到开局/取消）
+--   X|token                     取消准备
+--   S|token|seq|board|cur|pieces|lines|score   状态快照（默认 5Hz）
+--   O|token                     已顶出（出局）
+--   A|fromToken|toToken        攻击（rows = 行数；500ms 待生效由接收方本地计时）
+-- board：20 行 × 10 列的可见棋盘（I/J/L/O/S/T/Z/G/'.'，行间 "/"）；cur："type,rot,x,y" 或 "-"。
+-- 双方用自己生成的 token 区分（token 在 OnStart randomseed 之后重新生成，带 os.clock 熵）。
+
+function V.netSend(meta, rows, target)
+  if game == nil or game.ServerSignal == nil then return end
+  local sig = game.ServerSignal("BF_Atk")
+  if sig == nil then return end
+  sig:AddInt(rows or 0)
+  sig:AddString(meta)
+  sig:AddString(target or "")   -- 第 3 个字符串参数：目标接收方 token；"" = 广播
+  sig:SendSignal()
+end
+
+-- 本模式还差多少名已准备对手才开局。
+-- duel：固定 1；melee：BF_Players 明确给出 3~8 人时是 N-1，否则 nil（靠已发现的 peer 数兜底）。
+function V.netWantPeers()
+  local n = V.playerCount or 1
+  if V.netIsMelee() then
+    if n >= 3 and n <= 8 then return n - 1 end
+    return nil
+  end
+  return 1
+end
+
+-- 混战里按「第一次见到这个 token」的次序占一块面板（最多 7 块，与网页 layoutBots 同上限）。
+function V.netOrderAdd(from)
+  local N = V.net
+  if not V.netIsMelee() then return false end
+  for i = 1, #N.order do if N.order[i] == from then return false end end
+  if #N.order >= V.MELEE_MAX then return false end
+  N.order[#N.order + 1] = from
+  return true
+end
+
+function V.netEnsurePeer(from)
+  local N = V.net
+  local p = N.peers[from]
+  local fresh = false
+  if p == nil then
+    p = { token = from, wins = 0, alive = true }
+    N.peers[from] = p
+    fresh = true
+  end
+  local added = false
+  if V.netIsMelee() then added = V.netOrderAdd(from) end
+  if fresh or added then
+    N.lastNewPeerAt = N.clock
+  end
+  return p, (fresh or added)
+end
+
+function V.netAlivePeers()
+  local N = V.net
+  local out = {}
+  if V.netIsMelee() then
+    for i = 1, #N.order do
+      local p = N.peers[N.order[i]]
+      if p ~= nil and p.alive ~= false then out[#out + 1] = p end
+    end
+  else
+    local p = N.opponent ~= nil and N.peers[N.opponent] or nil
+    if p ~= nil and p.alive ~= false then out[1] = p end
+  end
+  return out
+end
+
+function V.netMeleeShownCount()
+  local N = V.net
+  if not V.netIsMelee() then return 0 end
+  if not (N.lobby or netMelee) then return 0 end
+  local live = #(N.order or {})
+  local n = math.max(2, live)
+  local want = V.netWantPeers()
+  if want ~= nil then n = math.max(n, want) end
+  return math.min(V.MELEE_MAX, n)
+end
+
+function V.netSendAttack(rows)
+  local N = V.net
+  if not (netMelee and N.inMatch) or N.ended then return end
+  local n = math.floor(tonumber(rows) or 0)
+  if n <= 0 then return end
+  local target = N.opponent
+  if V.netIsMelee() then
+    -- 原版 melee.js routeAttack：存活对手里随机选一个；淘汰者不再成为目标
+    local alive = V.netAlivePeers()
+    if #alive == 0 then return end
+    target = alive[math.random(1, #alive)].token
+  end
+  if target == nil then return end
+  N.lastTarget = target
+  -- 攻击同时写进 meta（A|from|to）与第 3 个参数 target（中继广播，接收端按 target 过滤）
+  V.netSend("A|" .. myToken .. "|" .. target, n, target)
+  print(string.format("NET ATK +%d → %s", n, tostring(target)))
+end
+meleeSendAttack = function(rows) V.netSendAttack(rows) end
+
+function V.netSetPanelFlash(on)
+  if view.botBgOuter == nil then return end
+  pcall(function() view.botBgOuter.imageColor = V.col(on and "a89a2e" or "242c4d") end)
+  if view.botBgInner ~= nil then
+    pcall(function() view.botBgInner.imageColor = V.col(on and "6b6220" or "12172e") end)
+  end
+  if view.botBoardBg ~= nil then
+    pcall(function() view.botBoardBg.imageColor = V.col(on and "4a4520" or "080b18") end)
+  end
+end
+
+function V.netReadyPeers()
+  local n, only = 0, nil
+  for tok, p in pairs(V.net.peers) do
+    if p.ready then n = n + 1; only = tok end
+  end
+  return n, only
+end
+
+function V.netCheckStart()
+  local N = V.net
+  if not N.readySent or N.inMatch or netMelee then return end
+  local n, only = V.netReadyPeers()
+  if V.netIsMelee() then
+    local want = V.netWantPeers()
+    local ready = false
+    if want ~= nil then
+      if n > want then
+        N.tooMany = true
+        if N.startAt ~= nil then
+          N.startAt = nil
+          print("NET 准备人数超过本局人数 → 暂不开局")
+        end
+      else
+        N.tooMany = false
+        -- 全员就绪：自己 ready + want 名对手 ready
+        ready = (n == want and want >= 2)
+      end
+    else
+      -- BF_Players 未配置：只能在「已发现的对手全部就绪且至少 2 人」时兜底。
+      -- 想严格按房间人数 3~8 等齐，必须在服务端节点图写 BF_Players（见交接）。
+      N.tooMany = false
+      local totalKnown = 0
+      for _ in pairs(N.peers) do totalKnown = totalKnown + 1 end
+      ready = (n >= 2 and n == totalKnown)
+    end
+    if ready then
+      if N.startAt == nil then
+        N.startAt = N.clock + 0.8
+        print(string.format("NET ALL READY peers=%d mode=melee → start in 0.8s", n))
+        V.refreshNetLine()
+      end
+    elseif N.startAt ~= nil then
+      N.startAt = nil
+      print("NET PEER NOT READY → cancel start")
+    end
+  elseif n > 1 then
+    N.tooMany = true
+    if N.startAt ~= nil then N.startAt = nil; N.opponent = nil; print("NET 超过 2 名玩家准备 → 暂不开局") end
+  elseif n == 1 then
+    N.tooMany = false
+    if N.startAt == nil then
+      N.startAt = N.clock + 0.8
+      N.opponent = only
+      print("NET BOTH READY opponent=" .. tostring(only) .. " → start in 0.8s")
+      V.refreshNetLine()
+    end
+  else
+    N.tooMany = false
+  end
+end
+
+function V.netStartReady()
+  local N = V.net
+  if N.readySent then V.netCancelReady(); return end
+  if not N.lobby then return end   -- 准备只能在大厅（场地已显示）里点
+  local pc = V.playerCount or 1
+  local blocked = false
+  if V.netIsMelee() then
+    blocked = (pc == 2 or pc > 8)
+  else
+    blocked = (pc > 2)
+  end
+  if blocked then
+    V.ui.tip = 3.0
+    local msg
+    if V.netIsMelee() then
+      msg = (pc == 2) and "联机混战至少需要 3 名玩家；2 人请选 1v1"
+        or ("联机混战最多支持 8 名玩家（当前 " .. tostring(pc) .. " 人）")
+    else
+      msg = "1v1 联机需要恰好 2 名在场玩家（当前 " .. tostring(pc) .. " 人）"
+    end
+    if V.ui.menuTip ~= nil then
+      V.setText(V.ui.menuTip, msg, "ff5c7a")
+    end
+    print("NET ready blocked players=" .. tostring(pc) .. " mode=" .. tostring(N.mode))
+    return
+  end
+  N.readySent = true
+  N.lastReadyAt = N.clock
+  N.tooMany = false
+  V.netSend("R|" .. myToken)
+  print("NET READY sent token=" .. tostring(myToken))
+  V.netCheckStart()
+  V.refreshNetLine()
+  V.syncOverlay()   -- 如果此刻在 playing 屏（view.tick 外调用时）也立刻刷新遮罩文案
+end
+
+function V.netCancelReady()
+  local N = V.net
+  if not N.readySent then return end
+  N.readySent = false
+  N.startAt = nil
+  N.opponent = nil
+  N.tooMany = false
+  V.netSend("X|" .. myToken)
+  print("NET READY cancel")
+  V.refreshNetLine()
+  V.syncOverlay()
+end
+
+function V.netAbort()
+  local N = V.net
+  if N.readySent then V.netSend("X|" .. myToken) end
+  N.readySent = false
+  N.startAt = nil
+  N.lastReadyAt = nil
+  N.tooMany = false
+  N.opponent = nil
+  N.lobby = false
+  N.viewPeer = nil
+  N.peers = {}
+  N.inMatch = false
+  N.ended = false
+  N.result = nil
+  N.place = nil
+  N.selfOut = false
+  N.panel = nil
+  N.srcFlash = 0
+  N.order = {}
+  N.place = nil
+  netMelee = false
+  V.netSetPanelFlash(false)
+  if view.duelActive then V.hideDuelLayout() end
+  V.showBotPanel(false)
+  if view.meleeActive then V.hideMeleeLayout() end
+  V.shiftLeft(0)
+  V.refreshNetLine()
+end
+
+function V.netNewPanel()
+  local pb = {}
+  for r = 0, TOT - 1 do
+    local row = {}
+    for c = 0, COLS - 1 do row[c + 1] = 0 end
+    pb[r + 1] = row
+  end
+  return { board = pb, cur = nil, clearing = nil, clearAcc = 0,
+    atkQueue = {}, pending = 0, staged = nil, pieces = 0, lines = 0, score = 0, wins = 0 }
+end
+
+-- 进入联机大厅：先显示场地（playing 屏，空场、不出块），场地中间由遮罩给「准备」按钮。
+-- 菜单上的「开始」改为进这里，不再在菜单里等对手。
+function V.netEnterLobby(mode)
+  local N = V.net
+  if N.lobby then return end
+  if N.inMatch or netMelee then return end
+  local wantMode = (mode == "melee") and "melee" or "duel"
+  local pc = V.playerCount or 1
+  local blocked, msg = false, nil
+  if wantMode == "melee" then
+    if V.ui.touchDevice then
+      blocked, msg = true, "联机混战当前仅适配电脑端（键鼠）；移动端请先玩联机 1v1"
+    elseif pc == 2 then
+      blocked, msg = true, "联机混战至少需要 3 名玩家；2 人请选「联机对战（1v1）」"
+    elseif pc > 8 then
+      blocked, msg = true, "联机混战最多支持 8 名玩家（当前 " .. tostring(pc) .. " 人）"
+    end
+  elseif pc > 2 then
+    blocked, msg = true, "1v1 联机需要恰好 2 名在场玩家（当前 " .. tostring(pc) .. " 人）"
+  end
+  if blocked then
+    V.ui.tip = 3.0
+    if V.ui.menuTip ~= nil then
+      V.setText(V.ui.menuTip, msg, "ff5c7a")
+    end
+    print("NET lobby blocked players=" .. tostring(pc) .. " mode=" .. wantMode)
+    return
+  end
+  if N.readySent then V.netSend("X|" .. myToken) end
+  N.mode = wantMode
+  N.readySent = false
+  N.startAt = nil
+  N.lastReadyAt = nil
+  N.tooMany = false
+  N.opponent = nil
+  N.viewPeer = nil
+  N.peers = {}
+  N.order = {}
+  N.lastTarget = nil
+  N.ended = false
+  N.result = nil
+  N.place = nil
+  N.selfOut = false
+  N.srcFlash = 0
+  N.lastSnapAt = nil
+  N.last = nil
+  N.lobby = true
+  netMelee = false
+  tune.mode = "versus"
+  tune.garbageTrain = false
+  V.botKind = nil
+  V.gameSeq = (V.gameSeq or 0) + 1
+  V.ui.restartAt, V.ui.restartHint = nil, 0
+  V.reseed()
+  botStop()
+  reset(false)
+  running = false
+  paused = false
+  countdownActive = false
+  view.botKey = {}
+  view.botInfoText = nil
+  view.botWinsText = nil
+  if view.botLabel ~= nil then V.setText(view.botLabel, "对手 · 联机 1v1", "8f9ac4") end
+  if wantMode == "melee" then
+    N.panel = nil
+    if view.duelActive then V.hideDuelLayout() end
+    V.showBotPanel(false)
+    V.shiftLeft(-26)
+    V.syncMeleeLayout(V.netMeleeShownCount())
+  else
+    N.panel = V.netNewPanel()
+    V.hideMeleeLayout()
+    V.showDuelLayout()
+    V.showBotPanel(true)
+  end
+  V.netSetPanelFlash(false)
+  V.showScreen("playing")
+  print("NET LOBBY enter" .. ((wantMode == "melee") and " mode=melee" or ""))
+  V.netSendSnapshot()
+  V.refreshNetLine()
+  V.syncOverlay()
+end
+
+-- 从大厅离开回菜单（遮罩次按钮「返回菜单」）。取消准备并清掉对手缓存。
+function V.netLeaveLobby()
+  local N = V.net
+  if not N.lobby then return end
+  if N.readySent then V.netCancelReady() end
+  N.lobby = false
+  N.startAt = nil
+  N.lastReadyAt = nil
+  N.tooMany = false
+  N.opponent = nil
+  N.viewPeer = nil
+  N.peers = {}
+  N.order = {}
+  N.panel = nil
+  N.last = nil
+  N.place = nil
+  N.lastTarget = nil
+  N.srcFlash = 0
+  netMelee = false
+  V.netSetPanelFlash(false)
+  V.showBotPanel(false)
+  if view.meleeActive then V.hideMeleeLayout() end
+  if view.duelActive then V.hideDuelLayout() end
+  V.shiftLeft(0)
+  N.mode = "duel"
+  V.showScreen("menu")
+  V.refreshMenu()
+  print("NET LOBBY leave")
+end
+
+function V.netBeginMatch()
+  local N = V.net
+  local melee = V.netIsMelee()
+  local opp, peer = N.opponent, nil
+  if melee then
+    local want = V.netWantPeers()
+    local n = 0
+    for i = 1, #N.order do
+      local p = N.peers[N.order[i]]
+      if p ~= nil and p.ready then n = n + 1 end
+    end
+    if (want ~= nil and n < want) or (want == nil and n < 2) then
+      N.startAt = nil
+      return
+    end
+  else
+    peer = opp ~= nil and N.peers[opp] or nil
+    if peer == nil or not peer.ready then return end
+  end
+  N.startAt = nil
+  N.inMatch = true
+  N.ended = false
+  N.result = nil
+  N.place = nil
+  N.selfOut = false
+  N.lobby = false
+  N.last = nil
+  N.lastTarget = nil
+  -- ⚠ 不要重置 N.snapSeq：大厅阶段已经发过 S（seq 递增，对方按 p.snapSeq 去重），
+  -- 若开局归零，对方会把开局后的前 N 帧快照当旧序号丢掉 → 场地一直空到序号追上；
+  -- 大厅等待越久，对局开始后对手场地黑屏越久（真机反馈 2026-12-15 晚）。
+  N.lastSnapAt = nil
+  N.srcFlash = 0
+  if melee then
+    N.panel = nil
+    for i = 1, #N.order do
+      local p = N.peers[N.order[i]]
+      if p ~= nil then
+        p.alive, p.place, p.hitAt = true, nil, nil
+        p.board, p.cur = nil, nil
+        p.pieces, p.lines, p.score = 0, 0, 0
+        p.atkQueue, p.pending, p.staged, p.holdType, p.queue = {}, 0, nil, nil, {}
+      end
+    end
+  else
+    local np = V.netNewPanel()
+    np.wins = math.floor(tonumber(peer.wins) or 0)
+    N.panel = np
+  end
+  netMelee = true
+  tune.mode = "versus"
+  tune.garbageTrain = false
+  V.botKind = nil
+  V.gameSeq = (V.gameSeq or 0) + 1
+  V.ui.restartAt, V.ui.restartHint = nil, 0
+  V.reseed()
+  botStop()
+  reset(false)
+  view.botKey = {}
+  view.botInfoText = nil
+  if view.botLabel ~= nil then V.setText(view.botLabel, "对手 · 联机 1v1", "8f9ac4") end
+  if melee then
+    V.showBotPanel(false)
+    V.shiftLeft(-26)
+    V.syncMeleeLayout(#N.order)
+  else
+    V.hideMeleeLayout()
+    V.showDuelLayout()
+    V.showBotPanel(true)
+  end
+  V.netSetPanelFlash(false)
+  startGameCountdown(melee and "联机混战" or "联机 1v1")
+  V.showScreen("playing")
+  if melee then
+    print(string.format("NET MATCH START melee players=%d peers=%d token=%s",
+      #N.order + 1, #N.order, tostring(myToken)))
+  else
+    print(string.format("NET MATCH START opponent=%s token=%s", tostring(opp), tostring(myToken)))
+  end
+  V.netSendSnapshot()
+end
+
+function V.netSendSnapshot()
+  local N = V.net
+  -- 联机大厅（还没开局）也发：让对手的「胜场」和面板在准备阶段就能显示
+  if not (N.lobby or (netMelee and N.inMatch)) then return end
+  if myToken == nil then return end
+  N.snapSeq = (N.snapSeq or 0) + 1
+  local rows = {}
+  for rr = BUF, TOT - 1 do
+    local row = board[rr + 1]
+    local s = {}
+    for cc = 0, 9 do
+      local cell = row and row[cc + 1]
+      if cell ~= 0 and cell ~= nil and cell.t ~= nil then s[#s + 1] = cell.t
+      else s[#s + 1] = "." end
+    end
+    rows[#rows + 1] = table.concat(s)
+  end
+  -- 超屏顶部两行（矩阵 BUF-2 / BUF-1）追加在20行可见盘面之后。旧客户端只取前20行，多余行忽略；
+  -- 新客户端解析成 P.board 的顶部两行，用于在对手场地顶上方画 ❌/溢出块。
+  for rr = BUF - 2, BUF - 1 do
+    local row = board[rr + 1]
+    local s = {}
+    for cc = 0, 9 do
+      local cell = row and row[cc + 1]
+      if cell ~= 0 and cell ~= nil and cell.t ~= nil then s[#s + 1] = cell.t
+      else s[#s + 1] = "." end
+    end
+    rows[#rows + 1] = table.concat(s)
+  end
+  local cs = "-"
+  if cur ~= nil then cs = string.format("%s,%d,%d,%d", cur.type, cur.rot, cur.x, cur.y) end
+  -- 第 10~12 段（2026-12-15 晚新增）：自己的攻击条状态，给对手面板的小攻击条画：
+  --   atk = playerAtk（已进攻击条、还没被吃掉的攻击行数，逗号分隔）
+  --   pending = playerGarbagePending（已吃下、下一块出块前要抬的垃圾行）
+  --   staged = playerAtkStaged 的行数（500ms 待受攻击，半透明）
+  local atkParts = {}
+  for i = 1, #(playerAtk or {}) do atkParts[#atkParts + 1] = tostring(playerAtk[i]) end
+  local stgParts = {}
+  for i = 1, #(playerAtkStaged or {}) do
+    local e = playerAtkStaged[i]
+    stgParts[#stgParts + 1] = tostring(e and (e.rows or e[1]) or 0)
+  end
+  -- 第 13~14 段（2026-12-16）：对手 HOLD + NEXT 队列（电脑端单挑布局显示；旧客户端会忽略）
+  local holdStr = (holdType ~= nil) and tostring(holdType) or "-"
+  local nextParts = {}
+  for i = 1, 5 do nextParts[i] = tostring((queue and queue[i]) or "") end
+  local nextStr = table.concat(nextParts)
+  -- 自己的昵称（服务端 BF_Name）附加在 NEXT 段后：小写十六进制，前面加 "~"。
+  -- 不增加 S 的段数；旧客户端 gmatch("[IJLOSTZ]") 只取大写字母，不受小写 hex 影响。
+  local ownName = V.playerName()
+  if ownName ~= nil then
+    local nameHex = V.nameToHex(ownName)
+    if nameHex ~= nil then nextStr = nextStr .. "~" .. nameHex end
+  end
+  local meta = string.format("S|%s|%d|%s|%s|%d|%d|%d|%d|%s|%d|%s|%s|%s",
+    myToken, N.snapSeq, table.concat(rows, "/"), cs,
+    pieces or 0, lines or 0, score or 0, V.ui.wins or 0,
+    table.concat(atkParts, ","), math.floor(playerGarbagePending or 0), table.concat(stgParts, ","),
+    holdStr, nextStr)
+  -- 1v1：只发给唯一对手；混战：广播（target=""），各客户端按 from token 存到各自的对手面板。
+  -- 中继仍是广播 + 客户端按 target 过滤（官方节点图不做 unicast，见交接文档）。
+  V.netSend(meta, 0, V.netIsMelee() and "" or (N.opponent or ""))
+end
+
+function V.netOnSnapshot(meta)
+  local N = V.net
+  local from, seq, bstr, cstr, pc, ln, sc, wn, atkS, pnd, stgS, holdS, nextS =
+    string.match(meta, "^S|([^|]+)|(%d+)|([^|]*)|([^|]*)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|([^|]*)|(%-?%d+)|([^|]*)|([^|]*)|([^|]*)$")
+  if from == nil then
+    -- 上一条 12 段快照（wins 之后有攻击条，没有 hold/next）也接受
+    from, seq, bstr, cstr, pc, ln, sc, wn, atkS, pnd, stgS =
+      string.match(meta, "^S|([^|]+)|(%d+)|([^|]*)|([^|]*)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|([^|]*)|(%-?%d+)|([^|]*)$")
+  end
+  if from == nil then
+    -- 9 段快照（wins 之后没有攻击条）也接受
+    from, seq, bstr, cstr, pc, ln, sc, wn =
+      string.match(meta, "^S|([^|]+)|(%d+)|([^|]*)|([^|]*)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$")
+  end
+  if from == nil then
+    -- 旧 7 段快照（没有 wins）也接受
+    from, seq, bstr, cstr, pc, ln, sc =
+      string.match(meta, "^S|([^|]+)|(%d+)|([^|]*)|([^|]*)|(%-?%d+)|(%-?%d+)|(%-?%d+)$")
+  end
+  if from == nil or from == myToken then return end
+  local p, seenNew = V.netEnsurePeer(from)
+  if N.lobby and N.viewPeer == nil then N.viewPeer = from end
+  local sq = tonumber(seq) or 0
+  if p.snapSeq ~= nil and sq <= p.snapSeq then return end
+  -- 混战里已出局对手的后续快照不再更新面板（保留出局时的最终场地）
+  if V.netIsMelee() and netMelee and N.inMatch and p.alive == false then return end
+  p.snapSeq = sq
+  local nb = {}
+  for r = 0, TOT - 1 do
+    local row = {}
+    for c = 0, COLS - 1 do row[c + 1] = 0 end
+    nb[r + 1] = row
+  end
+  local rr = 0
+  for line in string.gmatch(bstr or "", "[^/]+") do
+    local row = nil
+    if rr < 20 then
+      row = nb[BUF + rr + 1]
+    elseif rr == 20 then
+      row = nb[BUF - 2 + 1]        -- 追加的超屏顶行：矩阵 BUF-2
+    elseif rr == 21 then
+      row = nb[BUF - 1 + 1]        -- 追加的超屏半格缓冲行：矩阵 BUF-1
+    end
+    if row ~= nil then
+      for c = 1, 10 do
+        local ch = string.sub(line, c, c)
+        if ch ~= "" and ch ~= "." then row[c] = { t = ch, id = rr * 10 + c } end
+      end
+    end
+    rr = rr + 1
+  end
+  p.board = nb
+  p.cur = nil
+  if cstr ~= "-" and cstr ~= "" then
+    local t, r0, x0, y0 = string.match(cstr, "^([IJLOSTZ]),%s*(%-?%d+),%s*(%-?%d+),%s*(%-?%d+)$")
+    if t ~= nil then
+      p.cur = { type = t, rot = tonumber(r0) or 0, x = tonumber(x0) or 0, y = tonumber(y0) or 0 }
+    end
+  end
+  p.pieces = tonumber(pc) or 0
+  p.lines = tonumber(ln) or 0
+  p.score = tonumber(sc) or 0
+  if wn ~= nil then p.wins = tonumber(wn) or 0 end
+  -- 对手的攻击条状态（可选；旧快照没有这几段时保持原值）
+  if atkS ~= nil then
+    local t = {}
+    for piece in string.gmatch(atkS, "%-?%d+") do
+      local v = tonumber(piece)
+      if v ~= nil and v > 0 then t[#t + 1] = v end
+    end
+    p.atkQueue = t
+  end
+  if pnd ~= nil then p.pending = tonumber(pnd) or 0 end
+  if stgS ~= nil then
+    local t = {}
+    for piece in string.gmatch(stgS, "%-?%d+") do
+      local v = tonumber(piece)
+      if v ~= nil and v > 0 then t[#t + 1] = { rows = v } end
+    end
+    p.staged = t
+  end
+  -- 对手 HOLD / NEXT（第 13~14 段；旧快照没有这两段时保持原值/忽略）
+  if holdS ~= nil then
+    p.holdType = (holdS ~= "-" and holdS ~= "") and holdS or nil
+  end
+  if nextS ~= nil then
+    -- 7.3 昵称：NEXT 段后面可跟 "~<小写hex昵称>"；不认识的旧接收端只取大写 I/J/L/O/S/T/Z，忽略 hex。
+    local qpart, nameHex = nextS:match("^(.-)~([0-9a-fA-F]*)$")
+    if qpart ~= nil then
+      nextS = qpart
+      p.name = V.nameFromHex(nameHex)
+    else
+      p.name = nil
+    end
+    local t = {}
+    for ch in string.gmatch(nextS, "[IJLOSTZ]") do t[#t + 1] = ch end
+    p.queue = t
+  else
+    -- 更旧的快照没有 HOLD/NEXT 段，也就不会带昵称：清掉旧昵称，回退占位名。
+    p.name = nil
+  end
+  p.snapAt = N.clock
+  local vp = N.opponent or (N.lobby and N.viewPeer) or nil
+  if V.netIsMelee() then vp = from end
+  if vp == from and N.panel ~= nil and not V.netIsMelee() then
+    N.panel.board = nb
+    N.panel.cur = p.cur
+    N.panel.pieces = p.pieces
+    N.panel.lines = p.lines
+    N.panel.score = p.score
+    N.panel.wins = p.wins or N.panel.wins or 0
+    N.panel.atkQueue = p.atkQueue or {}
+    N.panel.pending = p.pending or 0
+    N.panel.staged = p.staged
+    N.panel.holdType = p.holdType
+    N.panel.queue = p.queue or {}
+    N.panel.name = p.name
+  end
+  if vp == from and (p.loggedLines ~= p.lines or p.loggedWins ~= p.wins) then
+    p.loggedLines = p.lines
+    p.loggedWins = p.wins
+    print(string.format("NET SNAP from=%s pieces=%d lines=%d score=%d wins=%s", tostring(from),
+      p.pieces, p.lines, p.score, tostring(p.wins)))
+  end
+  -- 对手面板的小攻击条数据变化（E2E 用来确认“发给对手的待受攻击”同步到了）
+  if vp == from and netMelee and N.inMatch then
+    local qs = table.concat(p.atkQueue or {}, ",")
+    local sp = {}
+    for i = 1, #(p.staged or {}) do sp[i] = tostring(p.staged[i].rows or 0) end
+    local asig = qs .. "|" .. tostring(p.pending or 0) .. "|" .. table.concat(sp, ",")
+    if p.loggedAtkSig ~= asig then
+      p.loggedAtkSig = asig
+      print(string.format("NET SNAP ATK from=%s queue=%s pending=%s staged=%s",
+        tostring(from), qs, tostring(p.pending or 0), table.concat(sp, ",")))
+    end
+  end
+  if seenNew and V.netIsMelee() then
+    -- 新发现一名对手：如果已经在 0.8s 开局缓冲里，重新核对人数/就绪状态（可能取消并继续等）
+    if N.lobby then
+      V.netCheckStart()
+      V.refreshNetLine()
+      V.syncMeleeLayout(V.netMeleeShownCount())
+    end
+  end
+end
+
+function V.netStageIncoming(from, rows)
+  local N = V.net
+  local n = math.max(0, math.floor(tonumber(rows) or 0))
+  if n <= 0 then return end
+  local p
+  if V.netIsMelee() then
+    p = N.peers[from]
+    if p == nil or p.alive == false then return end
+  else
+    if N.opponent ~= nil and from ~= N.opponent then return end
+    p = N.peers[from]
+    if p == nil then p = { token = from }; N.peers[from] = p end
+  end
+  playerAtkStaged[#playerAtkStaged + 1] = { rows = n, at = playMs + VERSUS_PPS_ATK_DELAY_MS }
+  p.hitAt = N.clock
+  if not V.netIsMelee() then
+    N.srcFlash = 1.0
+    V.netSetPanelFlash(true)
+  end
+  print(string.format("HIT %d from=%s（500ms 待生效）", n, tostring(from)))
+end
+
+function V.netPeerReady(from)
+  local N = V.net
+  local p = V.netEnsurePeer(from)
+  if N.viewPeer == nil then N.viewPeer = from end
+  local first = not p.ready
+  p.ready = true
+  if first then print("NET PEER READY " .. tostring(from)) end
+  V.netCheckStart()
+  if V.netIsMelee() and N.lobby then V.syncMeleeLayout(V.netMeleeShownCount()) end
+  V.refreshNetLine()
+end
+
+function V.netPeerCancel(from)
+  local N = V.net
+  local p = N.peers[from]
+  if p == nil then return end
+  p.ready = false
+  if N.opponent == from and N.startAt ~= nil then N.opponent = nil; N.startAt = nil end
+  print("NET PEER CANCEL " .. tostring(from))
+  V.netCheckStart()
+  V.refreshNetLine()
+end
+
+function V.netOnHit(rows, meta, target)
+  if meta == nil then return end
+  meta = tostring(meta)
+  if meta == "" then return end
+  local tgt = ""
+  if target ~= nil then tgt = tostring(target) end
+  -- 显式目标（信号第 3 个字符串参数）：非空时只允许发给我自己的消息
+  if tgt ~= "" and tgt ~= myToken then return end
+  local kind = string.sub(meta, 1, 1)
+  if kind == "R" then
+    local from = string.match(meta, "^R|([^|]+)")
+    if from ~= nil and from ~= myToken then V.netPeerReady(from) end
+  elseif kind == "X" then
+    local from = string.match(meta, "^X|([^|]+)")
+    if from ~= nil and from ~= myToken then V.netPeerCancel(from) end
+  elseif kind == "S" then
+    V.netOnSnapshot(meta)
+  elseif kind == "O" then
+    local from = string.match(meta, "^O|([^|]+)")
+    local claimed = string.match(meta, "^O|[^|]+|(%-?%d+)")
+    if from ~= nil and from ~= myToken then V.netPeerOut(from, claimed) end
+  elseif kind == "A" then
+    local n = math.floor(tonumber(rows) or 0)
+    if n <= 0 then return end
+    local from, toInMeta = string.match(meta, "^A|([^|]+)|([^|]+)")
+    if from == nil then from = string.match(meta, "^A|([^|]+)") end
+    if from == nil or from == myToken then return end
+    -- 规则：攻击必须指定一位目标。优先用信号第 3 个参数；旧 2 参中继回退到 meta 的 to。
+    if tgt == "" then
+      if toInMeta == nil or toInMeta ~= myToken then return end
+    end
+    if netMelee and V.net.inMatch and not V.net.ended then V.netStageIncoming(from, n) end
+  else
+    -- 未知类型 / 12-12 旧纯 token 协议：忽略（不再自动互打，攻击必须带类型与目标）
+  end
+end
+
+function V.netOnSelfOut()
+  local N = V.net
+  if N.selfOut then return end
+  if V.netIsMelee() then
+    if not (netMelee and N.inMatch) or N.ended then return end
+    N.selfOut = true
+    local alive = V.netAlivePeers()
+    N.place = #alive + 1
+    V.netSend("O|" .. myToken .. "|" .. tostring(N.place))
+    print("NET SELF OUT → place=" .. tostring(N.place))
+    running = false
+    paused = false
+    cur = nil
+    countdownActive = false
+    playerAtkStaged = {}
+    over = false
+    if view.setOver ~= nil then view.setOver(false) end
+    V.clearHeld()
+    V.syncMeRank()
+    -- 自己出局后继续留在本局：等其余对手互相淘汰，只剩最后一人时整场结束
+    local rest = V.netAlivePeers()
+    if #rest <= 1 then
+      if rest[1] ~= nil and rest[1].place == nil then rest[1].place = 1 end
+      V.netEndMatch(false)
+    end
+    return
+  end
+  N.selfOut = true
+  V.netSend("O|" .. myToken)
+  print("NET SELF OUT → lose")
+  V.netEndMatch(false)
+end
+
+function V.netPeerOut(from, claimedPlace)
+  local N = V.net
+  if not (netMelee and N.inMatch) then return end
+  if V.netIsMelee() then
+    local p = N.peers[from]
+    if p == nil then return end
+    if p.alive == false then return end
+    local aliveBefore = 0
+    for i = 1, #N.order do
+      local q = N.peers[N.order[i]]
+      if q ~= nil and q.alive ~= false then aliveBefore = aliveBefore + 1 end
+    end
+    local place = tonumber(claimedPlace) or (aliveBefore + (N.selfOut and 0 or 1))
+    p.alive = false
+    p.place = place
+    print(string.format("NET OPP OUT from=%s place=%d", tostring(from), place))
+    if N.ended then return end
+    local aliveAfter = #V.netAlivePeers()
+    if not N.selfOut then
+      if aliveAfter == 0 then
+        print("NET MELEE LAST SURVIVOR → WIN")
+        V.netEndMatch(true)
+      end
+    elseif aliveAfter <= 1 then
+      -- 自己已出局；最后一个存活者产生 → 整场结束（自己的名次保持不变）
+      local rest = V.netAlivePeers()
+      if rest[1] ~= nil and rest[1].place == nil then rest[1].place = 1 end
+      print("NET MELEE FINISHED → lose")
+      V.netEndMatch(false)
+    end
+    return
+  end
+  if N.opponent ~= nil and from ~= N.opponent then return end
+  local p = N.peers[from]
+  if p ~= nil then p.alive = false end
+  if N.ended then return end
+  print("NET OPP OUT → WIN")
+  V.netEndMatch(true)
+end
+
+function V.netEndMatch(win)
+  local N = V.net
+  if N.ended then return end
+  local melee = V.netIsMelee()
+  N.ended = true
+  if melee then
+    N.result = win and "win" or "lose"
+    if win then
+      N.place = 1
+    elseif N.place == nil then
+      N.place = #(N.order or {}) + 1
+    end
+  else
+    N.result = win and "win" or "lose"
+    N.place = win and 1 or 2
+  end
+  over = true
+  running = false
+  paused = false
+  cur = nil
+  playerAtkStaged = {}
+  -- 联机的「胜场」= 这关里赢下的对局数：只给赢家 +1（输家不再「玩过就算」加一）
+  if win then V.ui.wins = (V.ui.wins or 0) + 1 end
+  V.settleRecord()
+  print(string.format("NET MATCH END result=%s place=%d wins=%d",
+    tostring(N.result), tonumber(N.place) or 0, math.floor(V.ui.wins or 0)))
+  -- 结束时补发一帧快照，把赢家刚 +1 的胜场带给对手（对方的面板下方就能立刻更新）
+  V.netSendSnapshot()
+  refreshView()
+  V.refreshNetLine()
+  -- 对局结束不再停在结算遮罩等第二次点击：直接回联机大厅（场地 + 场中「准备」按钮），
+  -- 把本局结果摘要留给大厅遮罩第一行显示（点「返回菜单」才真正离开）。
+  local summary = { result = N.result, place = N.place, win = win and true or false,
+    wins = V.ui.wins or 0, oppWins = (N.panel and N.panel.wins) or 0 }
+  if melee then
+    summary.standings = {}
+    for i = 1, #N.order do
+      local p = N.peers[N.order[i]]
+      summary.standings[#summary.standings + 1] = {
+        token = N.order[i], place = p.place, wins = p.wins or 0, alive = p.alive ~= false }
+    end
+  end
+  print("NET auto-return to lobby")
+  -- 保留最终场地与对手面板，只有下一局真正开始（netBeginMatch 的 reset(false)）才清空
+  V.netPostMatchLobby(summary)
+end
+
+function V.netResetToMenu()
+  local N = V.net
+  netMelee = false
+  over = false
+  paused = false
+  running = false
+  cur = nil
+  N.inMatch = false
+  N.lobby = false
+  N.viewPeer = nil
+  N.ended = false
+  N.result = nil
+  N.place = nil
+  N.selfOut = false
+  N.panel = nil
+  N.readySent = false
+  N.startAt = nil
+  N.lastReadyAt = nil
+  N.tooMany = false
+  N.peers = {}
+  N.order = {}
+  N.opponent = nil
+  N.last = nil
+  N.lastTarget = nil
+  N.srcFlash = 0
+  N.lastSnapAt = nil
+  V.netSetPanelFlash(false)
+  V.showBotPanel(false)
+  if view.meleeActive then V.hideMeleeLayout() end
+  if view.duelActive then V.hideDuelLayout() end
+  V.shiftLeft(0)
+  V.botKind = nil
+  N.mode = "duel"
+  for i, m in ipairs(V.MODES) do
+    if m.id == "online" then V.ui.sel = i end
+  end
+  V.showScreen("menu")
+  V.refreshMenu()
+  print("NET back to menu")
+end
+
+-- 一局结束后「返回联机大厅」：回菜单清状态，再直接进大厅（显示场地 + 场中「准备」按钮）
+function V.netReturnToLobby()
+  local mode = V.net.mode
+  V.netResetToMenu()
+  V.netEnterLobby(mode)
+end
+
+-- 对局结束后回大厅：不 reset 场地/面板/分数，保留最终画面；点准备，两人都准备好后
+-- netBeginMatch 才 reset(false) 清空。清掉上一局的对局状态，让准备握手可以重新开始。
+function V.netPostMatchLobby(summary)
+  local N = V.net
+  local melee = V.netIsMelee()
+  N.last = summary
+  N.ended = false
+  N.result = nil
+  N.place = nil
+  N.selfOut = false
+  N.inMatch = false
+  N.lobby = true
+  N.readySent = false
+  N.startAt = nil
+  N.lastReadyAt = nil
+  N.tooMany = false
+  N.opponent = nil
+  N.viewPeer = nil
+  N.srcFlash = 0
+  N.lastSnapAt = nil
+  netMelee = false
+  over = false
+  paused = false
+  running = false
+  countdownActive = false
+  cur = nil
+  if view.setOver ~= nil then view.setOver(false) end
+  V.clearHeld()
+  V.netSetPanelFlash(false)
+  if melee then
+    -- 混战保留 N-1 面板和名次（不把 peers/order 清空）；重开下一局时 netBeginMatch 再复位
+    for i = 1, #N.order do
+      local p = N.peers[N.order[i]]
+      if p ~= nil then p.ready = false end
+    end
+    V.showBotPanel(false)
+  else
+    N.peers = {}
+    N.order = {}
+  end
+  if view.botLabel ~= nil then V.setText(view.botLabel, "对手 · 联机 1v1", "8f9ac4") end
+  if melee then
+    V.shiftLeft(-26)
+    V.syncMeleeLayout(V.netMeleeShownCount())
+  else
+    V.hideMeleeLayout()
+    V.showDuelLayout()
+    V.showBotPanel(true)
+  end
+  V.ui.restartAt, V.ui.restartHint = nil, 0
+  V.showScreen("playing")
+  V.netSendSnapshot()
+  V.refreshNetLine()
+  V.syncNetWins()
+  V.syncNetCenter()
+  if melee then V.syncMeleePanels() end
+  V.syncOverlay()
+  print("NET LOBBY enter" .. (melee and " mode=melee" or ""))
+  print("NET post-match keep field")
+end
+
+function V.netTick(dt)
+  local N = V.net
+  dt = dt or 0
+  N.clock = N.clock + dt
+  if N.srcFlash > 0 then
+    N.srcFlash = math.max(0, N.srcFlash - dt)
+    if N.srcFlash == 0 then V.netSetPanelFlash(false) end
+  end
+  if N.readySent and not N.inMatch and not netMelee then
+    if N.lastReadyAt == nil or (N.clock - N.lastReadyAt) >= 1.0 then
+      N.lastReadyAt = N.clock
+      V.netSend("R|" .. myToken)
+    end
+    V.netCheckStart()
+    if N.startAt ~= nil and N.clock >= N.startAt then
+      N.startAt = nil
+      V.netBeginMatch()
+      return
+    end
+  end
+  if N.lobby or (netMelee and N.inMatch and not N.ended) then
+    if N.lastSnapAt == nil or (N.clock - N.lastSnapAt) >= 0.2 then
+      N.lastSnapAt = N.clock
+      V.netSendSnapshot()
+    end
+  end
+end
+
+function V.syncNetPanel()
+  if V.netIsMelee() then
+    local want = V.netMeleeShownCount()
+    if want > 0 then
+      V.syncMeleeLayout(want)
+      V.syncMeleePanels()
+    end
+    return
+  end
+  local P = V.net.panel
+  if P == nil then return end
+  V.syncPanelFrom(P)
+end
+
+-- 联机时「所有人场地下方」的胜场文字：自己的在场地下方（view.myWins），
+-- 对手的在对手面板下方（view.botWins）。大厅与对局中都显示；其他模式隐藏。
+function V.syncNetWins()
+  -- 玩家名 + 胜场数：留在各自场地下方（只显示这两项；准备/排名在场地中间）
+  local N = V.net
+  local netOn = (N.lobby or netMelee) and true or false
+  -- 人机对战也显示：自己/对手场地下方都放玩家名+胜场。
+  local botOn = (V.botKind ~= nil and not netOn)
+  local on = netOn or botOn
+  local myName = V.playerName()
+  local selfDisp = (myName ~= nil) and (myName .. "（你）") or "你"
+  if view.myWins ~= nil then
+    if view.myWinsOn ~= on then
+      view.myWinsOn = on
+      pcall(function() view.myWins:SetVisible(on) end)
+    end
+    if on then
+      local selfWins = math.floor(V.ui.wins or 0)
+      if botOn then selfWins = math.max(0, selfWins - math.floor(view.botLosses or 0)) end
+      local s = V.winLabel(selfDisp, selfWins)
+      if view.myWinsText ~= s then
+        view.myWinsText = s
+        V.setText(view.myWins, s, "ffd23f")
+        print("NAME LABEL self=" .. s .. " botKind=" .. tostring(V.botKind)
+          .. " netOn=" .. tostring(netOn) .. " botOn=" .. tostring(botOn))
+      end
+    end
+  end
+  local oppText = nil
+  if botOn then
+    local botName = (V.botKind == "quad") and "DeepSeek-Quad" or "Hydrogen-TSpin"
+    oppText = V.winLabel(botName, view.botLosses or 0)
+  elseif netOn and N.panel ~= nil and not V.netIsMelee() then
+    local peerName = (type(N.panel.name) == "string" and N.panel.name ~= "") and N.panel.name or nil
+    oppText = V.winLabel(peerName or "对手", N.panel.wins or 0)
+  end
+  if view.botWins ~= nil and oppText ~= nil then
+    local s = oppText
+    if view.botWinsText ~= s then
+      view.botWinsText = s
+      V.setText(view.botWins, s, "ffd23f")
+    end
+  end
+end
+
+-- 对手场地中央的字幕：`对手 · 胜场 N` / `（上局第2名 · ）已准备|未准备`；只在联机大厅显示。
+function V.syncNetCenter()
+  if view.botCenter == nil or view.botReady == nil then return end
+  local N = V.net
+  local base = ((not V.netIsMelee()) and N.lobby and V.ui.botShown) and true or false
+  local hasRank = base and N.last ~= nil
+  local peerReady = base and (V.netReadyPeers() or 0) > 0
+  local showReady = base           -- 大厅里始终显示「已准备 / 未准备」
+  local showBg = hasRank or showReady
+  if view.botCenterOn ~= hasRank then
+    view.botCenterOn = hasRank
+    pcall(function() view.botCenter:SetVisible(hasRank) end)
+  end
+  if view.botReadyOn ~= showReady then
+    view.botReadyOn = showReady
+    pcall(function() view.botReady:SetVisible(showReady) end)
+  end
+  if view.botCenterBgOn ~= showBg then
+    view.botCenterBgOn = showBg
+    if view.botCenterBg ~= nil then pcall(function() view.botCenterBg:SetVisible(showBg) end) end
+  end
+  if not base then
+    view.botCenterText, view.botReadyText, view.botReadyCol = nil, nil, nil
+    return
+  end
+  local bc = K.BOT_CELL_CUR or K.BOT_CELL
+  local bw = bc * 10
+  local bx = K.BOT_BOARD_X_CUR or (K.BOT_X + K.BOT_W - bw)
+  local cy = K.BOT_Y + bc * (V.botVisRows() / 2)
+  if view.botCenterBg ~= nil then
+    V.place(view.botCenterBg, bx + bc * 0.8, cy - 80, bw - bc * 1.6, 160)
+  end
+  if hasRank then
+    -- 胜方只写「胜利」，其他玩家只写「第X名」（不再写「上局」/「胜方」前缀；字号 48）
+    local txt, col
+    if N.last.win then txt, col = "第2名", "e8ecff"
+    else txt, col = "胜利", "ffd23f" end
+    local y = peerReady and (cy - 68) or (cy - 38)
+    V.place(view.botCenter, bx, y, bw, 80)
+    if view.botCenterText ~= txt then
+      view.botCenterText = txt
+      V.setText(view.botCenter, txt, col)
+    end
+  else
+    view.botCenterText = nil
+  end
+  -- 对手准备状态：始终显示；青色「已准备」/ 灰色「未准备」（旧版未准备时不显示，2026-12-16 改）
+  local y = hasRank and (cy + 12) or (cy - 30)
+  V.place(view.botReady, bx, y, bw, 60)
+  local txt = peerReady and "已准备" or "未准备"
+  local col = peerReady and "2ee6f6" or "8f9ac4"
+  if view.botReadyText ~= txt or view.botReadyCol ~= col then
+    view.botReadyText, view.botReadyCol = txt, col
+    V.setText(view.botReady, txt, col)
+  end
+end
+
+function V.refreshNetLine()
+  local N = V.net
+  local def = V.MODES[V.ui.sel or 1]
+  local online = V.netIsOnlineDef(def)
+  local meleeSel = (def ~= nil and def.id == "melee_online")
+  if V.ui.netCtl ~= nil then
+    -- 菜单状态行只在菜单屏可见（对局结束刷新文字时不能把它带回对局遮罩上）
+    local show = online and V.ui.screen == "menu"
+    for i = 1, #V.ui.netCtl do
+      local c = V.ui.netCtl[i]
+      if c ~= nil then pcall(function() c:SetVisible(show) end) end
+    end
+  end
+  if V.ui.startTx ~= nil then
+    local label = "开始游戏"
+    if online then label = "进入联机" end   -- 进场地后在场中遮罩点「准备」
+    V.setText(V.ui.startTx, label, "e8ecff")
+  end
+  if not online or V.ui.netLine == nil then return end
+  local txt, col = "", "8f9ac4"
+  local pc = V.playerCount or 1
+  if N.inMatch then
+    txt = N.ended and "本局已结束" or (V.netIsMelee() and "联机混战进行中…" or "联机对局进行中…")
+    col = "2ee6f6"
+  elseif meleeSel then
+    if pc == 2 then
+      txt = "联机混战至少需要 3 名玩家；2 人请选「联机对战（1v1）」"; col = "ff5c7a"
+    elseif pc > 8 then
+      txt = string.format("联机混战最多支持 8 名玩家（当前 %d 人）", pc); col = "ff5c7a"
+    elseif N.tooMany then
+      txt = "准备人数超过本局人数 · 等待多余玩家取消"; col = "ff5c7a"
+    elseif N.startAt ~= nil then
+      txt = "全员已准备 · 即将开始…"; col = "2ee6f6"
+    elseif N.readySent then
+      local n = V.netReadyPeers() or 0
+      local want = (pc >= 3 and pc <= 8) and (pc - 1) or nil
+      txt = want and string.format("已准备 · 等待其他玩家（%d/%d）…", n + 1, want + 1)
+        or string.format("已准备 · 等待其他玩家（已有 %d 名对手就绪）…", n)
+      col = "ffd23f"
+    else
+      txt = "3~8 人同场乱斗 · 进入后在场中准备，全员准备好后倒计时开局"
+    end
+  else
+    if N.tooMany then
+      txt = "超过 2 名玩家已准备 · 1v1 仅支持两人"; col = "ff5c7a"
+    elseif N.startAt ~= nil then
+      txt = "对手已准备 · 即将开始…"; col = "2ee6f6"
+    elseif N.readySent then
+      txt = "已准备 · 等待另一名玩家…"; col = "ffd23f"
+    elseif pc > 2 then
+      txt = string.format("1v1 联机需要恰好 2 名在场玩家（当前 %d 人）", pc); col = "ff5c7a"
+    else
+      txt = "点「进入联机」显示场地：在场地中间点「准备」，双方准备后倒计时开局"
+    end
+  end
+  V.setText(V.ui.netLine, txt, col)
+end
+
+-- 仅 K.TEST_NET_KEYS = true 的测试脚本会绑定（CraftspersonKey43 / 42），正式版不生效。
+function V.netTestPrep()
+  if not K.TEST_NET_KEYS then return end
+  for r = 0, 19 do
+    for c = 0, 9 do board[BUF + r + 1][c + 1] = 0 end
+  end
+  for r = 18, 19 do
+    for c = 0, 8 do board[BUF + r + 1][c + 1] = { t = "J", id = 999 } end
+  end
+  if cur ~= nil then
+    cur.type, cur.rot, cur.x, cur.y = "I", 1, 7, BUF + 16
+    curState = SHAPES.I[1]
+    lockAcc = -30000
+    grounded = false
+  end
+  print("TESTNET prep 2 lines")
+  refreshView()
+end
+
+function V.netTestTopout()
+  if not K.TEST_NET_KEYS then return end
+  -- 测试辅助：人工填顶两行会触发红框预警，截图前先关掉这些提示（只影响测试脚本副本）
+  tune.blockWarn = false
+  tune.garbagePreview = false
+  tune.ghost = false
+  for r = -2, 2 do
+    for c = 0, 8 do board[BUF + r + 1][c + 1] = { t = "J", id = 999 } end
+  end
+  print("TESTNET topout fill")
+  refreshView()
 end
 
 -- ============================================================ 11. lifecycle
@@ -4015,7 +6761,7 @@ end
 function OnStart()
   print("BlockFall-real OnStart")
   -- 构建标记：真机日志里一眼看出跑的是哪一版（改了脚本先看这一行）
-  print("BF BUILD 20261215-quad-a")
+  print("BF BUILD 20261216-equipkey-a")
   tryEnableUpdate()
   local r = script and script.object or nil
   if r == nil then
@@ -4071,20 +6817,26 @@ function OnStart()
     V.buildView(r)
     pcall(function() r.showCursor = true end)
     V.buildUI()
+    V.applyEquipHoldKey()   -- 新版千星：只把暂存候选列表里的 V 换成 C（装备），其余键位不动
     V.loadSettings()
     if script and script.RegisterServerSignalHandler then
       script:RegisterServerSignalHandler("BF_Hit", function(name, params)
-        local rows = params and params[1]
-        local token = params and params[2]
-        if token ~= myToken then
-          local n = math.max(0, math.floor(tonumber(rows) or 0))
-          queueAttack(n)   -- 进攻击条：0 消行时吃下最老一波（engine.js 同口径）
-          print(string.format("HIT %d", n))
-        end
+        -- 联机 1v1 复用 BF_Atk → BF_Hit 中继：params = { rows:int, meta:string }
+        -- meta 首字符区分 R/X/S/O/A（见文件末尾「16. 联机 1v1」）
+        V.netOnHit(params and params[1], params and params[2], params and params[3])
       end)
     end
+    -- 联机 token：必须在 randomseed 之后重新生成（否则同一秒启动的多个客户端可能拿到同一个）
+    do
+      local tt = (os ~= nil and os.time ~= nil) and os.time() or 0
+      local cc = (os ~= nil and os.clock ~= nil) and os.clock() or 0
+      myToken = string.format("t%d_%d_%d", tt,
+        math.floor((cc % 1) * 1000000) + math.floor(cc) * 1000000,
+        math.random(100000, 999999))
+    end
+    print("NET token=" .. tostring(myToken))
     reset(true)
-    V.detectPlayers()   -- 自动识别房间人数（需要服务器把人数写进全局自定义变量）
+    V.detectPlayers()   -- 识别房间人数（只作人数上限提示；联机改为显式入口）
   end)
   if not ok then V.logErr("INIT 失败: " .. tostring(err)) end
   print(string.format("READY over=%s cells=%d", tostring(over), #(view.cells or {})))
@@ -4093,7 +6845,12 @@ end
 function OnUpdate(dt)
   tryEnableUpdate()
   local ok, err
-  if V.ui ~= nil and V.ui.screen ~= "playing" then ok = true
+  local scr = V.ui and V.ui.screen
+  -- 联机时设置子树（settings/keys/touchpage）可以在比赛进行中打开，且比赛在背后继续跑
+  -- （否则打开设置=本地暂停，对手还在打，不公平；单机保持原来的“打开设置即暂停”）
+  local settingsLive = scr ~= nil and V.SETTINGS_SCREENS[scr] == true
+    and (netMelee or (V.net ~= nil and V.net.lobby))
+  if scr ~= "playing" and not settingsLive then ok = true
   else ok, err = pcall(update, dt) end
   if not ok then print("UPDATE 错误: " .. tostring(err)) end
   -- 诊断：前 6 帧逐帧，之后每 0.5 秒一条，最多 34 条
@@ -4136,10 +6893,31 @@ BFX = {
     return table.concat(t, " ")
   end,
   ui = function() return V.ui.screen end,
+  tickFrame = function(dt) OnUpdate(dt) end,   -- 走真正的 OnUpdate 门控（测试设置页里游戏是否继续）
+  -- 测试钩子：直接进入结算态（验证对局结束后顶栏按钮恢复置顶的层级）。
+  forceOver = function(result)
+    if result ~= nil then vsResult = result end
+    over, running = true, false
+    if view.setOver then view.setOver(true) end
+    refreshView()
+    return over
+  end,
+  playMs = function() return playMs or 0 end,
   selectMode = function(i) V.ui.sel = i; V.refreshMenu() end,
   nav = function(name) V.showScreen(name) end,
   queueAttack = queueAttack,
   atkQueue = function() return { table.unpack(playerAtk) } end,
+  stagedRows = function(which)
+    local q = (which == "bot") and (Bot.staged or {}) or playerAtkStaged
+    local t = 0
+    for i = 1, #q do t = t + q[i].rows end
+    return t
+  end,
+  atkClear = function()
+    for i = #playerAtk, 1, -1 do playerAtk[i] = nil end
+    for i = #playerAtkStaged, 1, -1 do playerAtkStaged[i] = nil end
+    Bot.atkQueue, Bot.staged, Bot.pending = {}, {}, 0
+  end,
   pendingRows = function() return playerGarbagePending end,
   backfirePending = function() return backfirePending end,
   gtWaves = function() return gtWaves end,
@@ -4150,12 +6928,156 @@ BFX = {
     V.syncGarbagePreview()
     V.syncBlockWarn()
   end,
+  syncBotPanel = function() V.syncBotPanel() end,
+  botOverflowInfo = function()
+    local n = 0
+    for i = 1, #(view.botOverCells or {}) do
+      local c = view.botOverCells[i]
+      if c ~= nil and c.visible == true then n = n + 1 end
+    end
+    return { n = n }
+  end,
   undoDepth = function() return #undoStack, #redoStack end,
   atkBar = function() return view.atkBg, view.atkWave, view.botAtkBg, view.botAtkWave end,
   -- 触屏相关（移动端）：布局表 / 当前按钮矩形
   touchLayouts = function() return V.TOUCH_LAYOUTS end,
   touchInfo = function()
     local out = { idx = V.ui.touchLayout or 1, device = V.ui.touchDevice, on = V.ui.touchOn }
+    return out
+  end,
+  -- 画布/逻辑宽/缩放（宽屏手机适配测试用）
+  layoutInfo = function()
+    return { designW = K.DESIGN_W, designH = K.DESIGN_H, scale = K.SCALE, cell = K.CELL,
+      boardX = K.BOARD_X, boardY = K.BOARD_Y, boardW = K.BOARD_W, boardH = K.BOARD_H,
+      botX = K.BOT_X, botW = K.BOT_W, uiOx = K.UI_OX or 0,
+      touchBotCell = K.TOUCH_BOT_CELL,
+      touchW = V.TOUCH_BTN and V.TOUCH_BTN.w, touchCrossW = V.TOUCH_BTN and V.TOUCH_BTN.crossW,
+      canvasW = K.DESIGN_W * K.SCALE, canvasH = K.DESIGN_H * K.SCALE }
+  end,
+  -- 顶栏 3 个按钮的可见性/热区（测试：多人隐藏暂停；菜单/设置仍在）。
+  topButtons = function()
+    local out = {}
+    local tb = V.ui and V.ui.topBtns or {}
+    for _, name in ipairs({ "menu", "settings", "pause" }) do
+      local g = tb[name]
+      out[name] = {
+        visible = (g ~= nil and g.tx ~= nil and g.tx.visible == true) and true or false,
+        hot = (g ~= nil and g.hot ~= nil and g.hot.visible == true) and true or false,
+        text = g and g.tx and g.tx.text or nil,
+      }
+    end
+    return out
+  end,
+  -- 走顶栏按钮真实的 CursorClick 监听（测试菜单按钮在未开局大厅可点）。
+  clickTopButton = function(name)
+    local g = V.ui and V.ui.topBtns and V.ui.topBtns[name] or nil
+    local fn = g and g.hot and g.hot.cursorFns
+      and g.hot.cursorFns[Enum.CursorEventType.CursorClick] or nil
+    if fn == nil then return false end
+    local ok, ret = pcall(fn)
+    return ok and (ret == true)
+  end,
+  -- 重开提示的几何 / 可见性（布局验证：三件套必须横排紧凑且以当前棋盘为中心）
+  hintInfo = function()
+    local D = K.SCALE or 1
+    local cw, ch = K.DESIGN_W * D, K.DESIGN_H * D
+    local out = { on = view.hintOn == true, rects = {} }
+    for i = 1, #(view.hintCtl or {}) do
+      local c = view.hintCtl[i]
+      if c ~= nil then
+        out.rects[i] = { x = ((c.px or 0) + cw / 2 - (c.w or 0) / 2) / D,
+          y = (ch / 2 - (c.py or 0) - (c.h or 0) / 2) / D,
+          w = (c.w or 0) / D, h = (c.h or 0) / D,
+          visible = c.visible == true, text = c.text, prefab = c.prefabIndex }
+      end
+    end
+    return out
+  end,
+  -- 场地下方玩家名+胜场标签的矩形（设计坐标；view.myWins 自己 / view.botWins 对手）
+  winsLabels = function()
+    local D = K.SCALE or 1
+    local cw, ch = K.DESIGN_W * D, K.DESIGN_H * D
+    local function one(c)
+      if c == nil then return nil end
+      return { x = ((c.px or 0) + cw / 2 - (c.w or 0) / 2) / D,
+        y = (ch / 2 - (c.py or 0) - (c.h or 0) / 2) / D,
+        w = (c.w or 0) / D, h = (c.h or 0) / D,
+        visible = c.visible == true, text = c.text }
+    end
+    return { my = one(view.myWins), opp = one(view.botWins) }
+  end,
+  -- HOLD/NEXT 字样矩形（设计坐标）：1v1 右侧的 HOLD/NEXT 标题必须与左侧同样高度/对齐。
+  holdNextLabels = function()
+    local D = K.SCALE or 1
+    local cw, ch = K.DESIGN_W * D, K.DESIGN_H * D
+    local function one(c)
+      if c == nil then return nil end
+      return { x = ((c.px or 0) + cw / 2 - (c.w or 0) / 2) / D,
+        y = (ch / 2 - (c.py or 0) - (c.h or 0) / 2) / D,
+        w = (c.w or 0) / D, h = (c.h or 0) / D,
+        visible = c.visible == true, text = c.text }
+    end
+    return { ownHold = one(view.holdLabel), ownNext = one(view.nextLabel),
+      oppHold = one(view.botHoldLabel), oppNext = one(view.botNextLabel) }
+  end,
+  -- 同级顺序（测试用）：顶栏提示/三个按钮 vs 第一个主棋盘格子图层的索引。索引小 = 在下面。
+  layerInfo = function()
+    local function idx(c)
+      if c == nil then return nil end
+      local ok, v = pcall(function() return c:GetSiblingIndex() end)
+      return (ok and v ~= nil) and v or nil
+    end
+    local out = { cellBase = idx(view.cells and view.cells[1]), hints = {}, hud = {}, restart = {} }
+    local th = V.ui and V.ui.topHint or {}
+    for i = 1, #th do
+      local g = th[i]
+      if g ~= nil then
+        out.hints[#out.hints + 1] = idx(g.cap)
+        out.hints[#out.hints + 1] = idx(g.label)
+      end
+    end
+    local hc = V.ui and V.ui.hudCtl or {}
+    for i = 1, #hc do out.hud[i] = idx(hc[i]) end
+    local rc = view.hintCtl or {}
+    for i = 1, #rc do out.restart[i] = idx(rc[i]) end
+    return out
+  end,
+  -- 电脑端 1v1 单挑布局探针（测试 / 诊断：六列完整档 vs 同时隐藏 HOLD/NEXT 的紧凑档）
+  duelSpec = function(w) return V.duelGridSpec(w ~= nil and w or K.DESIGN_W) end,
+  applyDuelLayout = function(forceCompact) V.showDuelLayout(forceCompact == true) end,
+  duelLayout = function()
+    local function vis(c) return (c ~= nil and c.visible == true) end
+    local nMiniVis = 0
+    local mini = view.botMiniCtl or {}
+    for i = 1, #mini do if vis(mini[i]) then nMiniVis = nMiniVis + 1 end end
+    local nOverVis = 0
+    for i = 1, #(view.botOverCells or {}) do if vis(view.botOverCells[i]) then nOverVis = nOverVis + 1 end end
+    local g = view.duelGeom or {}
+    return { active = view.duelActive == true, tier = g.tier, geom = g,
+      spec = V.duelGridSpec(K.DESIGN_W), fullUI = K.BOT_FULL_UI == true,
+      botMiniOn = K.BOT_MINI_ON == true, botMiniVisible = nMiniVis,
+      holdCardOn = vis(view.botHoldCardInner), nextCardOn = vis(view.botNextCardInner),
+      metaBgOn = vis(view.botMetaBg), panelShown = V.ui.botShown == true,
+      holdLabelOn = vis(view.botHoldLabel), nextLabelOn = vis(view.botNextLabel),
+      boardX = K.BOARD_X, boardY = K.BOARD_Y, holdX = K.HOLD_X + (K.LEFT_DX or 0),
+      nextX = K.NEXT_X, nextW = K.NEXT_W, botBoardX = K.BOT_BOARD_X_CUR,
+      botCell = K.BOT_CELL_CUR, botY = K.BOT_Y, botAtkX = K.BOT_ATK_X_CUR,
+      botAtkW = K.BOT_ATK_W_CUR, ownAtkX = K.ATK_X, ownAtkW = K.ATK_W,
+      ownAtkOn = vis(view.atkBg), botAtkOn = vis(view.botAtkBg),
+      botRows = (view.duelActive == true) and V.botVisRows() or 0,
+      botRow0Y = V.botRow0Y(),
+      botOverVisible = nOverVis,
+      atkInset = K.DUEL_ATK_INSET or 0,
+      stageShift = K.STAGE_SHIFT or 0, leftDx = K.LEFT_DX or 0 }
+  end,
+  -- 运行时触屏按钮的标签（文字/字号/透明度），手机端必须真的看得见
+  touchLabels = function()
+    local out = {}
+    for act, it in pairs(V.ui.touch or {}) do
+      local c = it.tx
+      out[act] = { text = c and c.text, fontSize = c and c.fontSize,
+        alpha = c and c.fontColor and c.fontColor.a, visible = c and c.visible }
+    end
     return out
   end,
   -- 强制触屏 + 指定布局，并把运行时按钮**显示出来**（测试要核对它们的真实位置）
@@ -4183,6 +7105,98 @@ BFX = {
   settleRecord = function() return V.settleRecord() end,
   settlePayload = function(kind) return V.settlePayload(kind) end,
   wins = function() return V.ui.wins or 0 end,
+  -- 联机 1v1（测试 / 诊断）
+  netInfo = function()
+    local N = V.net
+    local pr = {}
+    for tok, p in pairs(N.peers) do
+      pr[#pr + 1] = { token = tok, ready = p.ready and true or false,
+        pieces = p.pieces, lines = p.lines, score = p.score, wins = p.wins, snapSeq = p.snapSeq,
+        alive = (p.alive ~= false), place = p.place, holdType = p.holdType,
+        queue = table.concat(p.queue or {}, ""), hitAt = p.hitAt, name = p.name }
+    end
+    return { token = myToken, ready = N.readySent and true or false, startAt = N.startAt,
+      mode = N.mode, order = { table.unpack(N.order or {}) }, lastTarget = N.lastTarget,
+      shownCount = view.meleeCount or 0, meleeActive = view.meleeActive and true or false,
+      inMatch = N.inMatch, ended = N.ended, result = N.result, place = N.place,
+      opponent = N.opponent, selfOut = N.selfOut, netMelee = netMelee,
+      lobby = N.lobby and true or false, viewPeer = N.viewPeer,
+      lastResult = N.last and N.last.result, lastPlace = N.last and N.last.place,
+      playerCount = V.playerCount, clock = N.clock, snapSeq = N.snapSeq, peers = pr,
+      wins = V.ui.wins or 0, panelWins = N.panel and N.panel.wins or nil,
+      myWinsText = view.myWinsText, botWinsText = view.botWinsText,
+      myWinsOn = view.myWinsOn and true or false,
+      botCenterText = view.botCenterText, botCenterOn = view.botCenterOn and true or false,
+      botReadyText = view.botReadyText, botReadyOn = view.botReadyOn and true or false,
+      botReadyCol = view.botReadyCol,
+      botCenterBgOn = view.botCenterBgOn and true or false,
+      panelPieces = N.panel and N.panel.pieces or nil, panelLines = N.panel and N.panel.lines or nil,
+      panelAtkCount = N.panel and #(N.panel.atkQueue or {}) or 0,
+      panelAtkFirst = N.panel and N.panel.atkQueue and N.panel.atkQueue[1] or nil,
+    panelPending = N.panel and (N.panel.pending or 0) or 0,
+    panelStagedCount = N.panel and N.panel.staged and #N.panel.staged or 0,
+      panelHold = N.panel and N.panel.holdType or nil,
+      panelName = N.panel and N.panel.name or nil,
+      panelQueue = N.panel and table.concat(N.panel.queue or {}, "") or "" }
+end,
+  netTick = function(dt) V.netTick(dt) end,
+  netStart = function() V.netStartReady() end,
+  netEnterLobby = function() V.netEnterLobby() end,
+  netLeaveLobby = function() V.netLeaveLobby() end,
+  netReset = function() V.netResetToMenu() end,
+  netSetPlayers = function(n) V.playerCount = n end,
+  netSync = function()
+    V.syncNetWins(); V.syncNetCenter(); V.syncOverlay()
+    if V.netIsMelee() then
+      local n = V.netMeleeShownCount()
+      if n > 0 then V.syncMeleeLayout(n); V.syncMeleePanels() end
+    end
+  end,
+  -- 联机混战布局探针（测试 / 诊断）
+  meleeSpec = function(w, h, n) return V.meleeGridSpec(w, h, n) end,
+  meleeLayout = function()
+    local N = V.net
+    local ps, spec = {}, view.meleeSpec
+    for i = 1, (view.meleeCount or 0) do
+      local mp = view.meleePanels and view.meleePanels[i] or nil
+      if mp ~= nil then
+        local tok = N.order and N.order[i] or nil
+        local p = tok and N.peers[tok] or nil
+        local overVis = 0
+        for k = 1, #(mp.overCells or {}) do
+          local ctl = mp.overCells[k]
+          if ctl ~= nil and ctl.visible == true then overVis = overVis + 1 end
+        end
+        ps[i] = { idx = i, x = mp.slotX, y = mp.slotY, w = mp.slotW, h = mp.slotH,
+          cell = mp.cell, full = mp.full and true or false,
+          boardX = mp.boardX, boardY = mp.boardY, boardW = (mp.cell or 0) * 10,
+          boardH = (mp.cell or 0) * K.MP_VIS_ROWS,
+          holdX = mp.holdX, holdW = mp.holdW, nextX = mp.nextX, nextW = mp.nextW,
+          atkX = mp.atkX, name = mp.name and mp.name.text or nil,
+          nameY = mp.nameY, nameH = K.MP_NAME_H,
+          center = mp.center and mp.center.text or nil, token = tok,
+          alive = p == nil or p.alive ~= false, place = p and p.place or nil,
+          wins = p and p.wins or nil, overVisible = overVis }
+        ps[i].miniKey = mp.miniKey
+        ps[i].atkSig = mp.atkSig
+      end
+    end
+    return { active = view.meleeActive and true or false, n = view.meleeCount or 0,
+      shownCount = view.meleeCount or 0,
+      grid = view.meleeGrid, spec = spec, panels = ps, stageShift = K.STAGE_SHIFT,
+      boardX = K.BOARD_X, nextRight = K.NEXT_X + K.NEXT_W, designW = K.DESIGN_W }
+  end,
+  overlayInfo = function()
+    local O = V.ui.ovCtl or {}
+    local function tx(c) return c and c.text or nil end
+    local function vis(c) return (c and c.visible) and true or false end
+    return { title = tx(O.title), body = tx(O.text), btn = tx(O.btnTx), sbtn = tx(O.sBtnTx),
+      btnVisible = vis(O.btnTx), sbtnVisible = vis(O.sBtnTx), titleVisible = vis(O.title),
+      btnW = O.btnA and O.btnA.w, btnH = O.btnA and O.btnA.h,
+      btnHotW = O.btnHot and O.btnHot.w, btnHotH = O.btnHot and O.btnHot.h,
+      btnFont = O.btnTx and O.btnTx.fontSize, subFont = O.sBtnTx and O.sBtnTx.fontSize,
+      bodyFont = O.text and O.text.fontSize, titleFont = O.title and O.title.fontSize }
+  end,
   -- 手柄：设备类型 / 映射表（测试用）
   deviceInfo = function()
     return { touch = V.ui.touchDevice == true, pad = V.ui.padDevice == true, screen = V.ui.screen }
@@ -4262,6 +7276,7 @@ BFX = {
   act = function(a) return V.doAction(a) end,
   endAct = function(a) return V.endAction(a) end,
   spawn = spawn,
+  boardAt = function(r, c) return board[r + BUF + 1][c + 1] end,
   setCell = function(r, c, t) board[r + BUF + 1][c + 1] = { t = t or "I", id = 999 } end,
   setCur = function(type, rot, x, y)
     if cur then cur.type, cur.rot, cur.x, cur.y = type, rot, x, y; curState = SHAPES[type][rot] end

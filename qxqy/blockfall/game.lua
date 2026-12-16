@@ -119,6 +119,8 @@ local function versusMode() return tune.mode == "versus" end
 local function endlessRules()
   -- PPS 控速 = 混战场地规则（engine.js versusPpsFieldRules）：**不**走 0G/无限锁定，
   -- 而是「1 级重力 1000ms/格 + 锁定 500ms + 重置 15 次」。
+  -- 联机混战同理（engine.js endlessRules：!meleeMode() && ...）：照常 1G、可自动锁定。
+  if netMelee then return false end
   if versusMode() and tune.vsPreset == "pps" then return false end
   return practiceMode() or versusMode() or soloBackfireMode() or soloNukeMode()
 end
@@ -207,6 +209,12 @@ local backfirePending = 0
 local myToken = "t" .. tostring(math.random(100000, 999999)) .. tostring(math.floor((playMs + 1) * 7))
 -- 是否真的联机（由视图根据检测到的房间人数设置；单人时不发攻击信号）
 netActive = false
+-- 联机混战（千星「联机对战（1v1）」）：视图层在双方都准备并倒计时结束后置 true。
+-- 为 true 时规则按混战口径走：重力/锁定照常（不是 0G）、攻击先抵消自己再发出去、
+-- 收到的来击走 500ms 待生效队列。
+netMelee = false
+-- 发送联机攻击的钩子：由视图层赋值为 V.netSendAttack（把剩余攻击发给对手）。
+meleeSendAttack = nil
 -- 人机对战结果："win" / "lose" / nil
 vsResult = nil
 -- 垃圾训练波次（engine.js gtWaves / gtNextAt）
@@ -411,7 +419,7 @@ VERSUS_PPS_ATK_DELAY_MS = 500
 GARBAGE_WARN_ROWS = 18
 
 local function ppsAtkStagedMode()
-  return versusMode() and tune.vsPreset == "pps"
+  return versusMode() and tune.vsPreset == "pps" and not netMelee
 end
 
 local function stageAtk(q, rows)
@@ -434,7 +442,7 @@ end
 
 -- 到点：待生效 → 真攻击条（先到先生效）
 local function matureAtkStaged()
-  if not ppsAtkStagedMode() then return end
+  if not (ppsAtkStagedMode() or netMelee) then return end
   while #playerAtkStaged > 0 and playerAtkStaged[1].at <= playMs do
     playerAtk[#playerAtk + 1] = table.remove(playerAtkStaged, 1).rows
   end
@@ -948,8 +956,16 @@ applyScore = function(n, spin, fullRows)
       local left = resolveAttack(playerAtk, playerAtkStaged, Bot.atkQueue, Bot.staged, atk)
       print(string.format("ATK %d（打给对手，剩 %d）%s", atk, left,
         ppsAtkStagedMode() and " [500ms 待生效]" or ""))
+    elseif netMelee then
+      -- 联机混战（对齐 melee.js 的 installAttackHooks）：先抵消自己**已生效**的攻击条，
+      -- 再抵消自己**待生效**的来击队列；剩下的打给对手（由视图层发 BF_Atk）。
+      local left = cancelAtk(playerAtk, atk)
+      if left > 0 then left = cancelStagedAtk(playerAtkStaged, left) end
+      if left > 0 and meleeSendAttack ~= nil then meleeSendAttack(left) end
+      print(string.format("ATK %d（联机混战，抵消后剩 %d）", atk, left))
     elseif netActive and game ~= nil and game.ServerSignal ~= nil then
-      -- 多人：攻击发给服务器（服务器广播给所有客户端，自己按 token 忽略）
+      -- 旧版「人数>1 就自动互打」路径（12-12 探针）：现已由显式联机模式取代，
+      -- 保留代码仅供研究；detectPlayers 不再把 netActive 置真。
       local sig = game.ServerSignal("BF_Atk")
       sig:AddInt(atk)
       sig:AddString(myToken)

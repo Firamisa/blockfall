@@ -155,7 +155,8 @@ end
 -- 可见行 r（0 = 可见顶）→ 设计 y
 -- 1920×1080 标准布局（和 _real_view.lua 的公式一致）：
 --   cell=48 → SIDE_W=212 → STAGE_W=928 → COL_X=496 → BOARD_X=720；BOARD_Y=76.5
-local K_CELL, K_BX, K_BY = 48, 720, 76.5
+-- 2026-12-15：场地整体上移 10px（给「你 · 胜场 N」腾底部一行），K_BY 76.5 → 66.5
+local K_CELL, K_BX, K_BY = 48, 720, 66.5
 local function fillRows(fromR, toR, skipCol)
   for r = fromR, toR do
     for c = 0, 9 do
@@ -196,9 +197,9 @@ do
       if math.abs(x - (720 + 0 * K_CELL)) < 2 then found = y; break end
     end
   end
-  -- K.BOARD_Y = 76.5，16.5 行 → 76.5 + 16.5*48 = 868.5
-  check("预览：虚线画在「抬升后顶部」（16.5 行 → y≈868）",
-    found ~= nil and math.abs(found - (76.5 + 16.5 * K_CELL)) < 2.5, tostring(found))
+  -- K.BOARD_Y = 66.5，16.5 行 → 66.5 + 16.5*48 = 858.5
+  check("预览：虚线画在「抬升后顶部」（16.5 行 → y≈858）",
+    found ~= nil and math.abs(found - (K_BY + 16.5 * K_CELL)) < 2.5, tostring(found))
 end
 
 -- 变红 = 场地风险（不是 clamped）
@@ -372,6 +373,7 @@ end
 do
   BF.reset(true)
   BF.setMode("versus")
+  BF.applyDuelLayout()                  -- 电脑端 1v1 完整六列布局（对手棋盘 cell=48）
   BF.loadBoard(nil)                     -- 自己空场
   BF.setBackfire(0)
   BF.setCurRaw("O", 0, 4, 20)
@@ -383,11 +385,39 @@ do
   BF.syncWarn()
   -- 对手：maxH 15 + G 2 = 17 ≥ 17 → ❌；预测生成位 y=19（T 的 4 格里 1 格在面板上方，也照画）
   check("对手：❌ 4 格 × 2 条对角线 = 8", crossCount() == 8, crossCount())
+  do
+    -- 完整档右侧也是 20.5 行：格子顶从 boardY+cell/2 开始；预测格中心必须跟着 ROW0_Y。
+    local bp = BF.botPred()
+    local D = BF.duelLayout()
+    local bc = D.botCell or 48
+    local centers = {}
+    for _, c in ipairs(controls) do
+      if c.active and c.visible and c.prefabIndex == PREFAB_IMG and isColor(c, 255, 64, 86)
+        and (c.rotZ or 0) ~= 0 then
+        local x, y, w, h = rectOf(c)
+        centers[#centers + 1] = { x + w / 2, y + h / 2 }
+      end
+    end
+    local matched = 0
+    for _, q in ipairs((bp and bp.cells) or {}) do
+      local ex = D.botBoardX + q.c * bc + bc / 2
+      local ey = D.botRow0Y + (q.r - 20) * bc + bc / 2
+      local hits = 0
+      for _, p in ipairs(centers) do
+        if math.abs(p[1] - ex) < 1 and math.abs(p[2] - ey) < 1 then hits = hits + 1 end
+      end
+      if hits == 2 then matched = matched + 1 end
+    end
+    check("对手：20.5 行高度下抬高2格，❌ 每格中心仍对准预测格（4格×2条）",
+      D.botRows == 20.5 and matched == 4 and #centers == 8,
+      string.format("rows=%s row0Y=%s matched=%d centers=%d", tostring(D.botRows),
+        tostring(D.botRow0Y), matched, #centers))
+  end
   check("对手：还没到顶出 → 不亮红框", warnCount() == 0, warnCount())
   -- 对手面板也有垃圾预览线（engine.js 对右场地同样调用 drawGarbagePreview）：
-  -- 40px 格 → 每列 5 段水平（4/4）= 50；第 9 列是空洞（h=0）→ 该列顶部下坠，
-  -- 竖向按 4/4 铺满（15 行 = 600px → 75 段），预算 96 段够用
-  check("对手：垃圾预览线画在面板里（50 水平 + 75 竖向）", lineCount() == 125, lineCount())
+-- 电脑端完整单挑布局的对手棋盘格子=48px（六列：对手 HOLD | 棋盘 | NEXT）→
+-- 每列 6 段水平（8px 周期）=60；第 9 列空洞（h=0）下坠 15 行=720px → 竖向 floor(720/8)=90 段，预算 128 够
+check("对手：垃圾预览线画在面板里（60 水平 + 90 竖向）", lineCount() == 150, lineCount())
   BF.tune.garbagePreview = false
   BF.syncWarn()
   check("对手：关掉预览 → 对手线也没了", lineCount() == 0, lineCount())

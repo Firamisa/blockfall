@@ -77,12 +77,16 @@ _G.CANVAS_W, _G.CANVAS_H = 1920, 1080
 
 -- 记录所有 ServerSignal（名称 + 整数参数）
 local signals = {}
+local seatValue = 4     -- 模拟服务端在「关卡开始时」写入玩家实体的 BF_Seat
 _G.game = {
   InstantiateClientUIControl = function(p) return newControl(p) end,
   GetUICanvasSize = function() return _G.CANVAS_W, _G.CANVAS_H end,
   GetClientUIRoots = function() return { root } end,
   GetDevice = function() return nil end,
-  GetGlobalCustomVariableValue = function() return nil end,
+  GetGlobalCustomVariableValue = function(_, name)
+    if name == "BF_Seat" then return seatValue end
+    return nil
+  end,
   ServerSignal = function(name)
     local rec = { name = name, ints = {}, strings = {} }
     signals[#signals + 1] = rec
@@ -146,7 +150,8 @@ do
   check("结算：单人顶出会发一次 BF_Settle（记录胜场）", #s == 1, #s)
   if #s == 1 then
     local p = s[1].ints
-    check("结算：载荷是 6 个整数（动作/分数/消行/等级/用时/胜场）", #p == 6, #p)
+    check("结算：载荷是 7 个整数（动作/分数/消行/等级/用时/胜场/玩家序号）", #p == 7, #p)
+    check("结算：第7参数带上本机玩家序号（BF_Seat=4）", p[7] == 4, p[7])
     check("结算：顶出只发「记录胜场」（动作=0）", p[1] == 0, p[1])
     check("结算：分数/消行/等级/用时/胜场都带上了",
       p[2] >= 0 and p[3] == 0 and p[4] == 1 and p[5] >= 0 and p[6] == 1,
