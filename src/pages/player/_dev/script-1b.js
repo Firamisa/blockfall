@@ -680,7 +680,8 @@ function drawBotBoard(){
 
 /* SECTION: 对战攻击（攻击条 / 垃圾行）
    攻击表（与试听页一致）：单行 0、双行 1、三行 2、Quad 4；
-   T-Spin Single / Double / Triple = 2 / 4 / 6；Mini T-Spin Single / Double = 0 / 1；
+   T-Spin Single / Double / Triple = 2 / 4 / 6；
+   Mini Spin（含 Mini T-Spin 与 All-Mini 的不可动 Mini Spin）= 0 / 0 / 2 / 3（0/1/2/3 行）；
    B2B +1；全消 = 消行类型 + 5。
    每次消行算一波攻击，压到对手攻击条的最上方；攻击条可超过场地高度。
    消行时不结算待受攻击：先用本次攻击抵消自己攻击条最下方的一波，剩下的才发给对手。
@@ -688,7 +689,7 @@ function drawBotBoard(){
 function attackLines(n, spin, isB2B, perfect, comboAtk){
   let a = 0;
   if(spin && spin.spin){
-    if(spin.mini) a = n === 0 ? 0 : (n >= 2 ? 1 : 0);
+    if(spin.mini) a = n <= 0 ? 0 : (n === 1 ? 0 : (n === 2 ? 2 : 3));
     else a = n === 0 ? 0 : (n === 1 ? 2 : (n === 2 ? 4 : 6));
   } else {
     a = [0, 0, 1, 2, 4][n] || 0;
@@ -3118,6 +3119,9 @@ function syncTuneUI(){
     ovResIn.style.cursor = overflowViewOn() ? "pointer" : "not-allowed";
   }
   el("swSrsPlus").classList.toggle("on", tune.srsPlus !== false);
+  /* All-Mini：默认关（旧存档缺这个键 → false，保留原 T-Spin-only 行为）。 */
+  const allMiniSw = el("swAllMini");
+  if(allMiniSw) allMiniSw.classList.toggle("on", tune.allMini === true);
   el("swSeams").classList.toggle("on", tune.pieceSeams !== false);
   /* 垃圾行抬升预览：默认开；旧存档没有这个键 → 视为开（只有明确存成 false 才关闭） */
   const gpIn = el("inGarbagePreview");
@@ -3228,6 +3232,8 @@ function syncTuneUI(){
   if(el("swBfTraining")) sw("swBfTraining","bfTrainingPressure",520);
   preSel("inPreRot","preRotMode",660); preSel("inPreHold","preHoldMode",560);
   sw("swSrsPlus","srsPlus",720);
+  /* All-Mini：立即生效，下一次锁定就按新规则判 Spin；同时作用于右侧 BOT 场地。 */
+  sw("swAllMini","allMini",680);
   sw("swSeams","pieceSeams",640);
   /* 超屏视野：默认开启。改完立即重排 + 重绘（关闭后外侧 overlay 隐藏；开启后按场地 rect 定位），
      刷新后由存档保持。 */
@@ -3371,7 +3377,7 @@ function syncTuneUI(){
     ["T-Spin 单行","800 × 等级","困难线"],
     ["T-Spin 双行","1200 × 等级","困难线"],
     ["T-Spin 三行","1600 × 等级","困难线"],
-    ["T-Spin Mini","100 / 200 × 等级","仅背面两角满足时判 Mini"],
+    ["Mini T-Spin / Mini Spin","100 / 200 / 400 / 800 × 等级","0 / 1 / 2 / 3 行：T 三角规则判 Mini T-Spin；All-Mini 不可动规则判 Mini Spin"],
     ["Combo 连消","50 × 连击数 × 等级","每次有消除则连击 +1，落块无消除归零"],
     ["Perfect Clear","1000 ~ 8000 × 等级","消行后全场清空"],
     ["软降","+1 / 格","按住加速下落"],

@@ -329,6 +329,10 @@
           <div class="switch" id="swSrsPlus" role="switch" tabindex="0"></div>
         </div>
         <div class="field">
+          <label>All-Mini 全旋判定<i>默认关闭。开启：T 块先按三角规则判 T-Spin / Mini T-Spin；三角规则不成立时，所有方块（含 T、O）旋转后若上、下、左、右都移不动，判为 Mini Spin。关闭：只保留原 T-Spin 判定。Mini Spin 基础攻击：1 行 0、2 行 2、3 行 3；立即生效</i></label>
+          <div class="switch" id="swAllMini" role="switch" tabindex="0"></div>
+        </div>
+        <div class="field">
           <label>拼块接缝<i>把同一块四连方的格子连成一个整体，不同方块之间画浅缝；被消行从中间截断后会断开成两段</i></label>
           <div class="switch" id="swSeams" role="switch" tabindex="0"></div>
         </div>
@@ -387,7 +391,8 @@
         <div class="rule"><b>Lock Delay</b><span>方块触地后仍保留可操作窗口，移动或旋转会重置计时，重置次数有上限。次数用尽时不会直接锁死：先以最高重力把方块下压，逐格检测碰撞、不会穿过已有方块，落到重置高度以下后刷新重置次数与重置高度；下方连一格空间都没有才原地立即锁定。</span></div>
         <div class="rule"><b>DAS / ARR</b><span>按住方向键先等待首次重复延迟，之后按间隔连续移动，间隔为 0 时一步到边。按下那一刻的那 1 格如果被墙 / 方块挡住，不会丢：只要局面重新有空间（下落一格、旋转、左右移动、出块都会触发），立刻补上这 1 格，不必等 DAS 充满；补上之后 DAS 的计时不变，后续仍按原来节奏续移。</span></div>
         <div class="rule"><b>软降 / 硬降</b><span>软降加速下落并逐格加分，SDF 设为 0 时按住即一步到底（速度封顶 20G = 1200 格/秒，逐格检测、不会穿模）；硬降立即落底并锁定，两者优先级高于重力。</span></div>
-        <div class="rule"><b>T-Spin 判定</b><span>由旋转造成的落位（最后一步是旋转）+ T 中心四角至少 3 格被占据；两个"正面角"都占为完整 T-Spin，否则为 Mini，使用末段大偏移踢墙时按完整计。</span></div>
+        <div class="rule"><b>T-Spin 判定</b><span>由旋转造成的落位（最后一步是旋转）+ T 中心四角至少 3 格被占据；两个"正面角"都占为完整 T-Spin，否则为 Mini T-Spin，使用末段大偏移踢墙时按完整计。</span></div>
+        <div class="rule"><b>All-Mini 全旋判定</b><span>默认关闭（关闭时只判 T-Spin，保持原行为）。开启后判定顺序：① T 块先走三角规则，得到 T-Spin / Mini T-Spin；② 三角规则不成立时，对任意方块（包括 T、O）使用不可动规则——旋转后若向上、下、左、右都移不动，就判为 Mini Spin。四向平移包括向上，只检查平移、不检查旋转；最后一步不是旋转则不算。Mini Spin（含 Mini T-Spin）基础攻击：0 行 0、1 行 0、2 行 2、3 行 3；Mini T-Spin Double 的旧攻击 1 已更正为 2。</span></div>
         <div class="rule"><b>Back-to-Back</b><span>四行消除、T-Spin 消除与全消（Perfect Clear）视为"困难线"，连续出现时后续困难线得分 ×1.5 并额外响一记镲声，普通单双三行消除会中断连击。</span></div>
         <div class="rule"><b>Combo 连消</b><span>每次落块只要有消除，连击数 +1，按 50 × 连击 × 等级追加奖励，未消除则连击归零。</span></div>
         <div class="rule"><b>Clutch 抬升</b><span>刚消过行时，如果下一块在标准生成位（含向上 2 格）放不下，不会直接判负：方块会被强制抬到最近的可生成高度并照常出现，抬升格数没有上限，抬到矩阵顶端仍放不下才算结束。抬升时会提示「CLUTCH · 抬升 N 格」。</span></div>

@@ -1,8 +1,8 @@
-﻿/* 服务端规则加载器：直接从 src/shared/engine.js **抽取源码**在 Node vm 里跑，
+/* 服务端规则加载器：直接从 src/shared/engine.js **抽取源码**在 Node vm 里跑，
    保证「服务器 / 玩家 / BOT」用的是同一份规则实现（同一份 spawn/lock/下落/攻击代码），
    不另写一套 Node 版规则。
    ----------------------------------------------------------------------------
-   · 只取纯规则部分：常量 / 形状 / 碰撞 / 生成位 / T-Spin 判定 / 写块 / 抬垃圾 /
+   · 只取纯规则部分：常量 / 形状 / 碰撞 / 生成位 / Spin 判定（T 三角 + All-Mini）/ 写块 / 抬垃圾 /
      攻击表 / fieldStepFall / makeBotField（非 legacy 实例）。
    · 一切 DOM / 音效 / 日志都关掉（sound:false, clearInfo:false, log:false）。
    · 和 tools/sim/sandbox.mjs 同一套 grabDecl/grabFn 抽取方式。 */
@@ -16,7 +16,7 @@ const ENG_PATH = path.join(ROOT, "src/shared/engine.js");
 export function loadFieldRules(enginePath = ENG_PATH) {
   const ENG = fs.readFileSync(enginePath, "utf8");
   const parts = [];
-  for (const d of ["COLS", "FIELD_ROWS", "BUF", "TOT", "SPAWN_UP", "TYPES", "BASE_MATRIX",
+  for (const d of ["COLS", "FIELD_ROWS", "BUF", "TOT", "SPAWN_UP", "TYPES", "BASE_MATRIX", "COLOR",
     "KICK_JLSTZ", "KICK_I", "KICK_I_PLUS", "KICK_180", "CLEAR_WORD", "garbSeedState"]) {
     parts.push(grabDecl(ENG, d));
   }
@@ -26,7 +26,8 @@ export function loadFieldRules(enginePath = ENG_PATH) {
     parts.push(ENG.slice(k, ENG.indexOf("function occupied(", k)));
   }
   for (const f of ["rotateMatrix", "kickTable", "occupied", "boardFitsOn", "fitsSpawnOn",
-    "findSpawnSpotOn", "findSpawnClutchOn", "tSpinCornersOn", "writePieceCellsOn",
+    "findSpawnSpotOn", "findSpawnClutchOn", "tSpinCornersOn", "isImmobileOn", "detectSpinOn",
+    "spinDisplayText", "spinColorOf", "writePieceCellsOn",
     "riseGarbageRowsOn", "liftPieceOnRise", "attackLines", "sfxComboAttack", "atkTotal", "cancelAtk",
     "stackHeight", "garbRand", "fieldStepFall", "makeBotField", "fieldTakePreRot",
     "fieldFlushPreToPlan"]) {
@@ -37,7 +38,7 @@ export function loadFieldRules(enginePath = ENG_PATH) {
     isFinite, parseInt, parseFloat,
     window: {},                              // F.lock 里的 __dig/__atkClear 等钩子都不存在
     document: { createElement: () => ({ textContent: "", appendChild() {} }), createTextNode: () => ({}) },
-    tune: { sound: false, spawnWait: 0, srsPlus: true },
+    tune: { sound: false, spawnWait: 0, srsPlus: true, allMini: false },
     versusMode: () => true,
     vsStats: { P: { clear: [] }, B: { clear: [], pieces: 0, lines: 0, atk: 0, taken: 0, spin: 0, maxH: 0 } },
     playerAtk: [], botAtk: [],

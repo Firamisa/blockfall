@@ -31,7 +31,7 @@ function chk(name, cond, extra) {
 /* ---------- 1) 右侧 B2B：抓 BotField.lock 的音效调用 ---------- */
 function makeBotFieldCtx() {
   const parts = [];
-  for (const d of ["COLS", "FIELD_ROWS", "BUF", "TOT", "TYPES", "BASE_MATRIX",
+  for (const d of ["COLS", "FIELD_ROWS", "BUF", "TOT", "TYPES", "BASE_MATRIX", "COLOR",
     "KICK_JLSTZ", "KICK_I", "KICK_I_PLUS", "KICK_180", "CLEAR_WORD"]) parts.push(grabDecl(ENG, d));
   {
     /* SHAPES 是「声明 + for 循环填充」，整段取过来（和 tools/sim/sandbox.mjs 同一做法） */
@@ -40,6 +40,7 @@ function makeBotFieldCtx() {
     parts.push(ENG.slice(k, ENG.indexOf("function occupied(", k)));
   }
   for (const f of ["rotateMatrix", "kickTable", "occupied", "boardFitsOn", "tSpinCornersOn",
+    "isImmobileOn", "detectSpinOn", "spinDisplayText", "spinColorOf",
     "writePieceCellsOn", "sfxComboAttack", "attackLines", "atkTotal", "stackHeight",
     /* BotField 现在是工厂：1v1 的单例由 makeBotField({legacy:true}) 建出来（状态代理到全局变量） */
     "makeBotField", "fieldTakePreRot", "fieldFlushPreToPlan", "fieldStepFall"]) parts.push(grabFn(ENG, f));

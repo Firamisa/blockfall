@@ -100,7 +100,7 @@ const ACTIONS = [
   ["undo","撤销","练习模式：撤回上一次落块（Ctrl+Z）"],
   ["redo","重做","练习模式：恢复被撤销的落块（Ctrl+Y）"]
 ];
-const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, fxMove:true, fxGarbage:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2, hardGuard:true, hardGuardMs:50, versusPreset:"lead", versusPps:1.2 };
+const DEFAULT_TUNE = { mode:"marathon", das:150, arr:40, sdf:30, lock:500, resets:15, dcd:0, dasClock:"precise", spawnWait:80, clearWait:220, volume:0.80, music:true, musicVolume:0.55, bgmDynamic:true, ghost:true, overflowView:true, overflowReserve:false, garbagePreview:true, blockWarn:true, sound:true, fx:true, fxMove:true, fxGarbage:true, preRotate:true, preHold:true, srsPlus:true, pieceSeams:true, skin:"outline", skinVersion:2, bfCap:14, bfTrainingPressure:false, bfStartWaves:2, hardGuard:true, hardGuardMs:50, versusPreset:"lead", versusPps:1.2, allMini:false };
 
 /* 游戏模式：马拉松（标准规则）、练习（无重力、锁定与重置无限、可撤销重做）、
    人机对战、单人反噬练习（Backfire：只玩自己一块场地，自己打出的攻击下一块出场前抬回自己）。 */
@@ -233,7 +233,7 @@ let board, bag = [], queue = [], cur = null, curState = null, curSpawn = null; /
 let holdType = null, canHold = true;
 let score = 0, lines = 0, level = 1, combo = -1, b2b = false, tspins = 0;
 let b2bChain = 0;            // 连续 B2B 的次数（HOLD 下方的 “B2B ×N”）
-let lastClear = { spin:"", lines:0, b2b:0, combo:0 }; // HOLD 下方显示的消行信息
+let lastClear = { spin:"", piece:"", lines:0, b2b:0, combo:0 }; // HOLD 下方显示的消行信息（piece 决定 Spin 栏颜色）
 let clearInfoMs = 1e9;       // 距上次显示消行信息过了多久（用于 1 秒常显 + 1 秒淡出）
 let botClearInfoMs = 1e9;    // 同上，BOT 侧独立计时
 const CLEAR_WORD = { 1:"SINGLE", 2:"DOUBLE", 3:"TRIPLE", 4:"QUAD" };
@@ -929,6 +929,44 @@ function tSpinCornersOn(boardRef, rot, x, y){
   else frontBoth = f00 && f10;
   return { filled: filled, frontBoth: frontBoth };
 }
+/* All-Mini 的不可移动判定：旋转后的方块向上 / 下 / 左 / 右都移不动。
+   只检查四向平移，不检查旋转；越界、墙、地板按实心处理（与三角规则相同）。
+   T 块仍先用三角规则；三角不成立、或非 T 块时，才使用这条规则判 Mini Spin。 */
+function isImmobileOn(boardRef, type, rot, x, y){
+  return !boardFitsOn(boardRef, type, rot, x - 1, y) &&
+         !boardFitsOn(boardRef, type, rot, x + 1, y) &&
+         !boardFitsOn(boardRef, type, rot, x, y - 1) &&
+         !boardFitsOn(boardRef, type, rot, x, y + 1);
+}
+/* 玩家 / BOT 共用的 Spin 判定（纯规则，便于离线回归）：
+   1) 最后一步必须是旋转；
+   2) T 块优先走原三角规则：3 角成立 → T-Spin / Mini T-Spin（末段大偏移仍按完整计）；
+   3) 三角不成立且 All-Mini 开启 → 任意方块（含 T、O）四向不可移动 → Mini Spin；
+   4) All-Mini 关闭 → 非 T 块与三角不成立的 T 块都不算 Spin（原行为）。 */
+function detectSpinOn(boardRef, type, rot, x, y, lastAction, lastKick, allMini){
+  if(lastAction !== "rotate") return { spin:false, mini:false };
+  if(type === "T"){
+    const cs = tSpinCornersOn(boardRef, rot, x, y);
+    if(cs.filled >= 3){
+      const mini = !cs.frontBoth && lastKick !== 4;
+      return { spin:true, mini:mini, kind:mini ? "mini-tspin" : "tspin", piece:type };
+    }
+  }
+  if(allMini === true && isImmobileOn(boardRef, type, rot, x, y)){
+    return { spin:true, mini:true, kind:"mini-spin", piece:type };
+  }
+  return { spin:false, mini:false };
+}
+/* Spin 文案与颜色：显示为 (MINI) {方块类型}-SPIN，例如 T-SPIN、MINI T-SPIN、MINI L-SPIN、MINI O-SPIN。
+   MINI 前缀只在 mini 成立时出现；颜色由造成本次 Spin 的方块决定（调用方只在 spin.spin 时取用）。 */
+function spinDisplayText(spin){
+  if(!spin || !spin.spin) return "";
+  return (spin.mini ? "MINI " : "") + (spin.piece || "T") + "-SPIN";
+}
+function spinColorOf(spin){
+  if(!spin || !spin.spin) return "";
+  return COLOR[spin.piece] || "";
+}
 /* 写方块并扫描满行（玩家 / BOT 共用）。返回满行下标数组（升序）。 */
 function writePieceCellsOn(boardRef, type, rot, x, y, makeCell){
   for(const p of occupied(type, rot, x, y)){
@@ -1293,13 +1331,9 @@ function cellState(r, c){
   return board[r][c] ? 1 : 0;
 }
 function detectSpin(){
-  if(!cur || cur.type !== "T" || lastAction !== "rotate") return { spin:false, mini:false };
-  /* 角判定走共享实现（BOT / 模拟器同一份口径） */
-  const cs = tSpinCornersOn(board, cur.rot, cur.x, cur.y);
-  if(cs.filled < 3) return { spin:false, mini:false };
-  let mini = !cs.frontBoth;
-  if(lastKick === 4) mini = false; // 末段大偏移（TST 类踢墙）按完整 T-Spin 计
-  return { spin:true, mini:mini };
+  if(!cur) return { spin:false, mini:false };
+  /* 三角规则 → All-Mini 不可动回退；与 BOT 共用 detectSpinOn（纯规则层）。 */
+  return detectSpinOn(board, cur.type, cur.rot, cur.x, cur.y, lastAction, lastKick, tune.allMini === true);
 }
 /* BOT 的 T-Spin 判定与玩家侧走同一份共享实现 tSpinCornersOn（见 spawn & hold 段）。
    规划器 bundle 里也有一个 botTCorners 供规划器内部评估用；引擎不再依赖它。 */
@@ -1344,7 +1378,7 @@ function snapState(useSpawn){
     bagSeedState: (typeof bagSeedState === "number") ? bagSeedState : 0,
     score: score, lines: lines, level: level, combo: combo, b2b: b2b, tspins: tspins,
     b2bChain: b2bChain,
-    lastClear: { spin: lastClear.spin, lines: lastClear.lines, b2b: lastClear.b2b, combo: lastClear.combo },
+    lastClear: { spin: lastClear.spin, piece: lastClear.piece || "", lines: lastClear.lines, b2b: lastClear.b2b, combo: lastClear.combo },
     clearInfoMs: clearInfoMs,
     pieces: pieces, pieceUid: pieceUid, clutchPending: clutchPending,
     playerAtk: (typeof playerAtk !== "undefined") ? playerAtk.slice() : [],
@@ -1377,8 +1411,8 @@ function restoreState(s){
   score = s.score; lines = s.lines; level = s.level; combo = s.combo; b2b = s.b2b; tspins = s.tspins;
   b2bChain = s.b2bChain || 0;
   clearInfoMs = s.clearInfoMs == null ? 1e9 : s.clearInfoMs;
-  lastClear = s.lastClear ? { spin: s.lastClear.spin, lines: s.lastClear.lines, b2b: s.lastClear.b2b, combo: s.lastClear.combo }
-                          : { spin:"", lines:0, b2b:0, combo:0 };
+  lastClear = s.lastClear ? { spin: s.lastClear.spin, piece: s.lastClear.piece || "", lines: s.lastClear.lines, b2b: s.lastClear.b2b, combo: s.lastClear.combo }
+                          : { spin:"", piece:"", lines:0, b2b:0, combo:0 };
   renderClearInfo();
   hideAllClear();
   pieces = s.pieces; pieceUid = s.pieceUid; clutchPending = s.clutchPending;
@@ -1591,7 +1625,7 @@ function lockPiece(){
   }
   // 硬降锁定只播硬降音；自然落底锁定只播锁定音。两者互斥，不叠在一起
   ilog("LOCK", cur.type + " x" + cur.x + " y" + cur.y + " r" + cur.rot + " 消" + full.length +
-    (spin.spin ? (spin.mini ? " mini" : " T-Spin") : "") + (viaHardDrop ? " 硬降" : "") + "  " + inHeldText());
+    (spin.spin ? (spin.kind === "mini-spin" ? " mini spin" : (spin.mini ? " mini" : " T-Spin")) : "") + (viaHardDrop ? " 硬降" : "") + "  " + inHeldText());
   inLogX = null;
   if(viaHardDrop && tune.fxMove) shakeImpulse(0, 1, 2.6);
   if(viaHardDrop) sfxHardDrop();
@@ -1641,8 +1675,8 @@ function applyScore(n, spin, fullRows){
   let base = 0, tag = "";
   if(spin.spin){
     if(spin.mini){
-      base = n === 0 ? 100 : (n === 1 ? 200 : 400);
-      tag = "T-Spin Mini" + (n ? " " + cnLines(n) : "");
+      base = n === 0 ? 100 : (n === 1 ? 200 : (n === 2 ? 400 : 800));
+      tag = (spin.kind === "mini-spin" ? "Mini Spin" : "T-Spin Mini") + (n ? " " + cnLines(n) : "");
     } else {
       base = n === 0 ? 400 : (n === 1 ? 800 : (n === 2 ? 1200 : 1600));
       tag = "T-Spin" + (n ? " " + cnLines(n) : "");
@@ -1684,13 +1718,14 @@ function applyScore(n, spin, fullRows){
     if(hard) b2bChain = isB2B ? (b2bChain + 1) : 0; // 0 = 本条 B2B 链刚起步，还没有“连续”次数
     else b2bChain = 0;
     lastClear = {
-      spin: spin.spin ? (spin.mini ? "MINI T-SPIN" : "T-SPIN") : "",
+      spin: spinDisplayText(spin),
+      piece: spin.spin ? (spin.piece || (cur ? cur.type : "") || "") : "",
       lines: n,
       b2b: isB2B ? b2bChain : 0,
       combo: combo > 0 ? combo : 0
     };
   } else if(spin.spin){
-    lastClear = { spin: spin.mini ? "MINI T-SPIN" : "T-SPIN", lines: 0, b2b: 0, combo: 0 };
+    lastClear = { spin: spinDisplayText(spin), piece: spin.piece || (cur ? cur.type : "") || "", lines: 0, b2b: 0, combo: 0 };
   }
   if(n > 0 || spin.spin) clearInfoMs = 0; // 有新信息就重新计时（常显 1 秒 + 淡出 1 秒）
   renderClearInfo();
@@ -1731,7 +1766,7 @@ function applyScore(n, spin, fullRows){
           b2b:!!isB2B, pc:!!perfect, combo:combo, chain:isB2B ? b2bChain + 1 : 0,
           atk:atk, comboAtk:extraAtk }); }catch(e){}
       }
-      vsLogEvent("P", "消" + n + "行（" + (cur ? cur.type : "?") + (spin.spin ? "/T-Spin" : "") + (perfect ? "/全消" : "") +
+      vsLogEvent("P", "消" + n + "行（" + (cur ? cur.type : "?") + (spin.spin ? "/" + spinDisplayText(spin) : "") + (perfect ? "/全消" : "") +
         "）攻" + atk + " 待受" + atkTotal(playerAtk));
     } else if(playerAtk.length){
       const g = playerAtk.shift();
@@ -1788,7 +1823,7 @@ function reset(spawnFirst){
   try{ if(window.__updateSeedUI) window.__updateSeedUI(); }catch(e){}
   if(labSameSeq) seqReset();   // 新局：两侧游标归零，从同一条 bag 序列重新开始
   score = 0; lines = 0; level = masterMode() ? 20 : 1; combo = -1; b2b = false; tspins = 0;
-  b2bChain = 0; lastClear = { spin:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
+  b2bChain = 0; lastClear = { spin:"", piece:"", lines:0, b2b:0, combo:0 }; clearInfoMs = 1e9; renderClearInfo(); hideAllClear();
   try{ window.__resetN = (window.__resetN || 0) + 1; }catch(e){}
   if(versusMode()){ versusPresetReset(); BotField.gravityOn = versusPpsFieldRules(); vsBotPlan = []; vsBotPrePlan = []; playerAtk = []; botAtk = []; playerAtkStaged = []; botAtkStaged = []; playerGarbagePending = 0; botGarbagePending = 0; BotField.reset(); botBeginLearning(); }
   else if(soloBackfireMode() || soloNukeMode()){ playerAtk = []; botAtk = []; playerGarbagePending = 0; botGarbagePending = 0; backfirePending = 0; window.__bfPush = 0; window.__bfApplied = 0; }
@@ -3439,16 +3474,33 @@ function sfxMiniSingle(b2b, t, extra){
   sfxHiss(t, 0.035, SFX_CLEAR.hiss);
 }
 
-/* Mini T-Spin Double：G4 起的三音上行，攻击 1 行 */
-function sfxMiniDouble(b2b, t, extra){
-  const base = 1, tr = sfxClearTr(base, b2b, extra);
-  const notes = [0, 1, 2].map(o => sfxNote(base + o) * tr);
+/* Mini T-Spin Double 与 Mini Spin Triple 共用的乐音音色 / 节奏模板：
+   单层干声三角波 + SFX_CLEAR 的同一低通（1800→800、Q1、wet:false）+ 起音一次 4.2kHz 点击。
+   每个音间隔 72ms；非末音 126ms、末音 198ms；增益从 0.085 起每个音递减 0.01（0.085 / 0.075 / 0.065 / 0.055）。
+   两套音效只传不同的旋律音高，确保波形、滤波、增益包络与末音处理逐项相同。 */
+function sfxMiniSeq(notes, t){
   sfxHiss(t, 0.035, SFX_CLEAR.hiss);
   notes.forEach((f, i) => {
     const st = t + i * 0.072;
-    const d = i === 2 ? 0.198 : 0.126;
+    const d = i === notes.length - 1 ? 0.198 : 0.126;
     sfxTone(f, st, d, { type:"triangle", gain:0.085 - i * 0.01, filter:SFX_CLEAR.filter, filterTo:SFX_CLEAR.filterTo, q:SFX_CLEAR.q, wet:false });
   });
+}
+
+/* Mini T-Spin Double / Mini Spin Double：A4 起的三音上行，攻击 2 行（与试听页一致） */
+function sfxMiniDouble(b2b, t, extra){
+  const base = 2, tr = sfxClearTr(base, b2b, extra);
+  const notes = [0, 1, 2].map(o => sfxNote(base + o) * tr);
+  sfxMiniSeq(notes, t);
+}
+
+/* Mini Spin Triple：保留既定旋律 B4→E5→G5→B5（0/3/5/7，E 小调琶音）四音上行，攻击 3 行。
+   与 Mini T-Spin Double 共用 sfxMiniSeq：同样的干声三角波、低通、增益包络与每音时值；
+   前三音 126ms、末音 B5 198ms（共 0.414s），末音不叠八度 / 高频闪光层。 */
+function sfxMiniTriple(b2b, t, extra){
+  const base = 3, tr = sfxClearTr(base, b2b, extra);
+  const notes = [0, 3, 5, 7].map(o => sfxNote(base + o) * tr);
+  sfxMiniSeq(notes, t);
 }
 
 /* T-Spin 全家族：初版 T-Spin Single 的三角波 + 轻八度泛音；B2B / 附加攻击时整段按音级上移 */
@@ -3535,7 +3587,8 @@ function sfxClear(n, spin, isB2B, extraDeg){
       if(sp.mini){
         if(n <= 0) sfxTSpinZero(t); // Mini 空转与 T-Spin 空转同音效
         else if(n === 1) sfxMiniSingle(b2b, t, extra);
-        else sfxMiniDouble(b2b, t, extra);
+        else if(n === 2) sfxMiniDouble(b2b, t, extra);
+        else sfxMiniTriple(b2b, t, extra);
       } else {
         if(n <= 0) sfxTSpinZero(t);
         else if(n === 1) sfxTSpinSingle(b2b, t, extra);
@@ -3838,7 +3891,10 @@ function renderB2b(){
 function renderClearInfo(){
   const linesEl = el("clrLines");
   if(!linesEl) return;
-  el("clrSpin").textContent = lastClear.spin || "";
+  const spinEl = el("clrSpin");
+  spinEl.textContent = lastClear.spin || "";
+  /* Spin 栏颜色跟随造成本次 Spin 的方块；普通消行 / 清空后恢复默认色。 */
+  spinEl.style.color = lastClear.spin && lastClear.piece && COLOR[lastClear.piece] ? COLOR[lastClear.piece] : "";
   linesEl.textContent = lastClear.lines ? (CLEAR_WORD[lastClear.lines] || (lastClear.lines + " LINES")) : "";
   const comboEl = el("clrCombo");
   comboEl.textContent = "";
@@ -4205,12 +4261,9 @@ function makeBotField(cfg){
     }
     const badLock = botCheckLock(F.board, cells);
     if(badLock.overlap || badLock.float || badLock.oob) botLogLock(F.board, F.cur, cells, badLock);
-    // T-Spin 判定：最后一次动作是旋转，且落点满足 3 角（共享实现，和玩家侧同口径）
-    let spin = null;
-    if(F.cur.type === "T" && F.lastAction === "rotate"){
-      const cs = tSpinCornersOn(F.board, F.cur.rot, F.cur.x, F.cur.y);
-      if(cs.filled >= 3) spin = { spin: true, mini: !cs.frontBoth && F.lastKick !== 4 };
-    }
+    // Spin 判定：T 先走三角规则；All-Mini 开启时再用不可动规则判所有块的 Mini Spin（共享实现，和玩家侧同口径）
+    const spinDetected = detectSpinOn(F.board, F.cur.type, F.cur.rot, F.cur.x, F.cur.y, F.lastAction, F.lastKick, tune.allMini === true);
+    const spin = spinDetected.spin ? spinDetected : null;
     const id = F.nextUid();
     /* 写方块 + 扫满行：和玩家侧共用同一份实现 */
     const full = writePieceCellsOn(F.board, F.cur.type, F.cur.rot, F.cur.x, F.cur.y, function(){ return { t: F.cur.type, id: id }; });
@@ -4259,7 +4312,7 @@ function makeBotField(cfg){
             b2b:isB2Bbot, pc:perfectAfter, combo:comboNow, chain:isB2Bbot ? F.b2bChain + 1 : 0,
             atk:atk, comboAtk:extraAtkBot }); }catch(e){}
         }
-        if(F.log) F.logEvent("消" + full.length + "行（" + F.cur.type + (spin ? (spin.mini ? "/Mini T-Spin" : "/T-Spin") : "") + (isB2Bbot ? "/B2B" : "") + (comboNow > 1 ? "/C" + comboNow : "") + (perfectAfter ? "/PC" : "") + "）攻" + atk + " 待受" + atkTotal(F.atk));
+        if(F.log) F.logEvent("消" + full.length + "行（" + F.cur.type + (spin ? "/" + spinDisplayText(spin) : "") + (isB2Bbot ? "/B2B" : "") + (comboNow > 1 ? "/C" + comboNow : "") + (perfectAfter ? "/PC" : "") + "）攻" + atk + " 待受" + atkTotal(F.atk));
         if(F.onClear){
           try{ F.onClear({ n: full.length, spin: !!(spin && spin.spin), mini: !!(spin && spin.mini),
             b2b: isB2Bbot, pc: perfectAfter, combo: comboNow, chain: isB2Bbot ? F.b2bChain + 1 : 0,
@@ -4299,7 +4352,8 @@ function makeBotField(cfg){
          否则 BOT 每 ~300ms 落一块就会把文字立刻抹掉，而左侧是保留 1 秒再淡出 —— 这就是看起来不一致的原因。 */
       if(ls && full.length){
         botClearInfoMs = 0;   // 重新开始「常显 1 秒 → 淡出 1 秒」
-        sp.textContent = (spin && spin.spin) ? (spin.mini ? "MINI T-SPIN" : "T-SPIN") : "";
+        sp.textContent = spinDisplayText(spin);
+        sp.style.color = spinColorOf(spin);
         ls.textContent = CLEAR_WORD[full.length] || (full.length + " LINES");
         bb.textContent = (isB2Bbot && F.b2bChain >= 1) ? ("B2B ×" + F.b2bChain) : "";
         /* 每次「消行」都重置 Combo 槽：Combo 0（新一串的第一消）就清空。

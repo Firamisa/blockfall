@@ -247,8 +247,8 @@ td.dim{color:var(--dim)}
 <main class="wrap">
   <section class="hero">
     <div>
-      <h1>九种消行，两次空转</h1>
-      <p>普通消一 / 消二 / 消三不可续 <b>B2B</b>，音效保持单音短促；Quad（四行）与全部 T-Spin 消行可以续 B2B，起手音按攻击行数递增。所有攻击 0 行的音效（单行消行、Mini T-Spin Single、两种空转）统一用更低的 F3，其余起手音都在 C 大调音阶上。B2B 接续把起手音换到 C 大调音阶的下一级（半音或全音，攻击 0 行是 F3→G4），整段按同一比例移动，音程关系和普通版完全一致，也不添加尾音。</p>
+      <h1>十种消行，两次空转</h1>
+      <p>普通消一 / 消二 / 消三不可续 <b>B2B</b>，音效保持单音短促；Quad（四行）与全部 T-Spin / Mini Spin 消行可以续 B2B，起手音按攻击行数递增。所有攻击 0 行的音效（单行消行、Mini T-Spin Single、Mini Spin Single 与两种空转）统一用更低的 F3，其余起手音都在 C 大调音阶上。B2B 接续把起手音换到 C 大调音阶的下一级（半音或全音，攻击 0 行是 F3→G4），整段按同一比例移动，音程关系和普通版完全一致，也不添加尾音。</p>
       <div class="status" id="status">点击任意播放键启用音频。建议先调低音量，再戴耳机试听。</div>
     </div>
     <div class="legend">
@@ -330,11 +330,12 @@ td.dim{color:var(--dim)}
     <p class="hint">
       <b>消一 / 消二 / 消三</b>：攻击 0 / 1 / 2 行，属于普通消行，不能开启或延续 B2B，所以只有单音短版。
       <b>T-Spin（空转）/ Mini T-Spin（空转）</b>：空转无攻击，与单行消行、Mini T-Spin Single 同属攻击 0 行，起手音统一为 F3；两种空转共用同一个音效（T-Spin Single 的三角波 + 八度泛音 + 气声 + 混响），均无 B2B 版本。
-      <b>Quad（四行）</b>：4 行，可续 B2B；<b>T-Spin Single / Double / Triple</b>：2 / 4 / 6 行；<b>Mini T-Spin Single / Double</b>：0 / 1 行（部分规则按 1 / 2 行计）。<br>
+      <b>Quad（四行）</b>：4 行，可续 B2B；<b>T-Spin Single / Double / Triple</b>：2 / 4 / 6 行；<b>Mini T-Spin Single / Double</b>：0 / 2 行；<b>Mini Spin Triple</b>：3 行。Mini Spin 的 0 / 1 / 2 / 3 行基础攻击为 0 / 0 / 2 / 3（Mini T-Spin Double 原 1 行已更正为 2）。<br>
       <b>B2B：</b>攻击 +1 行；起手音换成 C 大调音阶的下一级（半音或全音），整段按同一比例移动，各音之间的音程大小与普通版完全一致，不添加尾音，普通版与 B2B 版时长相同。全消（Perfect Clear）同样算困难线，可以开启 / 延续 B2B，B2B 成立时额外叠一记镲声。<br>
       <b>起手音算法：</b>先算攻击行数（普通取基础值），攻击 0 行统一用 F3，其余按 C 大调音阶取第 N 级：
       1=G4、2=A4、3=B4、4=C5、5=D5、6=E5、7=F5（单行消行、Mini T-Spin Single 与两种空转都是 F3）。<br>
-      <b>音色：</b>普通消行与 Mini T-Spin 交换了音色：普通消行改用原 Mini 的暗色三角波 + 1.2→0.6kHz 低通；Mini T-Spin 改用原普通消行的 1.8→0.8kHz 低通 + 4.2kHz 高频点击。T-Spin 全家族（含 T-Spin 空转与 Mini T-Spin 空转）统一使用初版 T-Spin Single 的三角波 + 8.5→7kHz 低通 + 轻八度泛音。Quad 改为 C5 → G5 → C6 先后播放根音、五度、八度，并使用 T-Spin 音色。<br>
+      <b>音色：</b>普通消行使用暗色三角波 + 1.2→0.6kHz 低通；Mini 家族（Mini T-Spin Single / Double、Mini Spin Triple）使用 1.8→0.8kHz 低通 + 4.2kHz 高频点击，保持干声与明亮感。T-Spin 全家族（含 T-Spin 空转与 Mini T-Spin 空转）统一使用初版 T-Spin Single 的三角波 + 8.5→7kHz 低通 + 轻八度泛音。Quad 改为 C5 → G5 → C6 先后播放根音、五度、八度，并使用 T-Spin 音色。<br>
+      <b>Mini Spin Triple（新增）：</b>B4 → E5 → G5 → B5（0 / 3 / 5 / 7 的 E 小调琶音）四音上行，比 T-Spin Triple 的五音走句短一音、落点更高。<b>乐音音色与 Mini T-Spin Double 完全相同</b>：两者共用同一套单层干声三角波、低通、起音点击、增益包络与末音处理，只是传入的旋律不同。四音间隔 72ms，前三音 126ms、末音 198ms，共 0.414s；增益 0.085 / 0.075 / 0.065 / 0.055 逐音递减 0.01，末音不叠八度或高频闪光层。基础攻击 3 行，可续 B2B。<br>
       <b>和声：</b>消行的旋律音之间不重叠；需要同时发声时只叠同度、五度或八度，避免不协和音程。<br>
       <b>全消：</b>根音 F4 + 五音 C5 + 八度 F5 同时发声，时值 0.75s（三层 0.75 / 0.73 / 0.71），三角波 + 6–9kHz 起始低通 + 5.2→7.6kHz 音头颗粒；声像居中，随消行同刻进入。全消属于困难线，可开启 / 延续 B2B，B2B 成立时额外叠一记镲声。<br>
       <b>连击低音：</b>C 大调单音，Combo 1 = C3，每多一连击升一度，Combo 20 = A5；同一个音高叠五层：① 0.13s 音头冲击（三角波 + 1.5→0.38kHz、Q2.4 的谐振低通，负责“咚”的力度）；② 0.46s 低八度主体（f/2 三角波，低通 0.48→0.18kHz，负责体量）；③ 0.46s 正弦垫底（f 上补基频重量）；④ 0.42s 方波咬字（低通 0.9→0.38kHz、Q1.8，小喇叭上也听得清）；⑤ 0.46s 低八度垫音（再一层更暗的 f/2 三角波，低通 0.32→0.16kHz，把地基压实——基频会被 140Hz 高通削掉一部分，但它的三次谐波 1.5×f 能穿过去）。声像居中。附加攻击 0–3 行不再加层次，改为把消除类型的音级上推同样级数，所以连击越长，同一个消除的起手音越高。<br>
@@ -377,7 +378,7 @@ function tecComboAttack(combo){
   return 3;
 }
 
-/* 布局顺序：普通 → Quad → T-Spin（空转/Single/Double/Triple）→ Mini T-Spin（空转/Single/Double） */
+/* 布局顺序：普通 → Quad → T-Spin（空转/Single/Double/Triple）→ Mini T-Spin（空转/Single/Double）→ Mini Spin Triple */
 const TYPES = [
   { id:"s1",   name:"消 1",              en:"Single",  family:"normal", n:1, attack:0, b2b:false, color:"#8f9ac4" },
   { id:"s2",   name:"消 2",              en:"Double",  family:"normal", n:2, attack:1, b2b:false, color:"#3ddc84" },
@@ -389,7 +390,8 @@ const TYPES = [
   { id:"tst",  name:"T-Spin Triple",     en:"TST",     family:"tspin3", n:3, attack:6, b2b:true,  color:"#ffd93d" },
   { id:"mts0", name:"Mini T-Spin",       en:"MTS",     family:"mts0",   n:0, attack:0, b2b:false, badge:"Mini 空转 · 无攻击", color:"#b8a6f0" },
   { id:"mtss", name:"Mini T-Spin Single", en:"MTSS",   family:"mini1",  n:1, attack:0, b2b:true,  color:"#c05cff" },
-  { id:"mtsd", name:"Mini T-Spin Double", en:"MTSD",   family:"mini2",  n:2, attack:1, b2b:true,  color:"#ff5c7a" }
+  { id:"mtsd", name:"Mini T-Spin Double", en:"MTSD",   family:"mini2",  n:2, attack:2, b2b:true,  color:"#ff5c7a" },
+  { id:"mst",  name:"Mini Spin Triple",   en:"MST",    family:"mini3",  n:3, attack:3, b2b:true,  color:"#ff9a62" }
 ];
 const TYPE_MAP = Object.fromEntries(TYPES.map(t => [t.id, t]));
 
@@ -412,7 +414,7 @@ function pitchText(type){
   if(!type.b2b) return noteName(root);
   return noteName(root) + " / " + noteName(rootFor(type.attack + 1));
 }
-const BASE_DURATION = { normal:0.09, tspin0:0.126, mts0:0.126, mini1:0.126, mini2:0.342, tspin1:0.342, quad:0.38, tspin2:0.414, tspin3:0.486 };
+const BASE_DURATION = { normal:0.09, tspin0:0.126, mts0:0.126, mini1:0.126, mini2:0.342, mini3:0.414, tspin1:0.342, quad:0.38, tspin2:0.414, tspin3:0.486 };
 function estimateDuration(type){
   return BASE_DURATION[type.family] || 0.2;
 }
@@ -622,17 +624,30 @@ const lab = (() => {
     return 0.126;
   }
 
-  function miniDouble(a, tr, t){
-    const notes = [0, 1, 2].map(o => sf(a + o) * tr);
+  /* Mini T-Spin Double 与 Mini Spin Triple 共用的乐音模板（与游戏内 sfxMiniSeq 同一套参数）：
+     单层干声三角波 + CLEAR 低通（1800→800、Q1、wet:false）+ 起音一次 4.2kHz 点击；
+     每音间隔 72ms，非末音 126ms、末音 198ms，增益 0.085 起逐音 -0.01。只有旋律音高不同。 */
+  function miniSeq(notes, t){
     hiss(t, 0.035, CLEAR.hiss);
     let end = t;
     notes.forEach((f, i) => {
       const st = t + i * 0.072;
-      const d = i === 2 ? 0.198 : 0.126;
+      const d = i === notes.length - 1 ? 0.198 : 0.126;
       tone(f, st, d, { type:"triangle", gain:0.085 - i * 0.01, filter:CLEAR.filter, filterTo:CLEAR.filterTo, q:CLEAR.q, wet:false });
       end = st + d;
     });
     return end - t;
+  }
+
+  function miniDouble(a, tr, t){
+    return miniSeq([0, 1, 2].map(o => sf(a + o) * tr), t);
+  }
+
+  /* Mini Spin Triple：保留 B4→E5→G5→B5（0/3/5/7）四音 E 小调琶音。
+     与 Mini T-Spin Double 共用 miniSeq：乐音波形、低通、起音点击、增益包络、每音时值完全相同；
+     前三音 126ms、末音 B5 198ms（共 0.414s），末音不叠八度 / 高频闪光层。 */
+  function miniTriple(a, tr, t){
+    return miniSeq([0, 3, 5, 7].map(o => sf(a + o) * tr), t);
   }
 
   function tspinSingle(a, tr, t){
@@ -772,6 +787,7 @@ const lab = (() => {
     else if(type.family === "mts0") dur = tspinZero(t); // 与 T-Spin 空转同音效
     else if(type.family === "mini1") dur = miniSingle(root, t);
     else if(type.family === "mini2") dur = miniDouble(a, tr, t);
+    else if(type.family === "mini3") dur = miniTriple(a, tr, t);
     else if(type.family === "tspin1") dur = tspinSingle(a, tr, t);
     else if(type.family === "quad") dur = quad(a, tr, t);
     else if(type.family === "tspin2") dur = tspinDouble(a, tr, t);
@@ -1171,7 +1187,7 @@ async function runSequence(list, label){
 }
 
 document.getElementById("btnSeq").addEventListener("click", () => {
-  runSequence(TYPES.map(t => ({ id:t.id })), "顺序试听 · 九种消行 + 两次空转");
+  runSequence(TYPES.map(t => ({ id:t.id })), "顺序试听 · 十种消行 + 两次空转");
 });
 
 document.getElementById("btnDemo").addEventListener("click", () => {

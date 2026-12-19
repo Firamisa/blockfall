@@ -2,6 +2,12 @@
 
 > 给"压缩上下文 / 换会话"后恢复用。所有数值以 `src/shared/bot-planner.js` 为准。
 
+## 2026-12-19 · Mini Spin 攻击表更正（All-Mini）
+
+- `src/shared/engine.js` 的 `attackLines()` 将 Mini Spin（含 Mini T-Spin）基础攻击从 0/0/1/1 改为 **0/0/2/3**（0/1/2/3 行）；B2B / 全消 / Combo 照旧叠加。
+- 规划器评估调用真实 `attackLines`，因此旧规划器对 Mini T-Spin Double 的攻击估值从 1 升到 2；`solo-fast.json`、`solo-standard.json` 中对应的规划路径 / `maxH` 变化，已按有意行为改动更新这两份 golden，其余 golden 不变。
+- 新规则回归：`tests/all-mini.test.mjs`（91 断言）、`tests/all-mini-browser.test.mjs`（24 断言）；`tests/run.mjs --full` 25/25 通过。详见 `docs/交接/HANDOFF-20261219-All-Mini与Mini Spin音效.md`。同日微调：Mini Spin Triple 保留既定四音，与 Mini T-Spin Double 共用 `sfxMiniSeq` 乐音模板（0.414s，末音不叠八度 / 高频闪光层）；Spin 栏显示 `(MINI) {方块类型}-SPIN`。
+
 ## 结构
 
 - `src/shared/engine.js` — 两页共用引擎（Worker 客户端、`wx` 诊断、0G 规则、**序列种子**）
