@@ -88,8 +88,19 @@ export function grabDecl(src, decl) {
 /* 和 Worker 沙箱同一套依赖（engine.js botBuildWorkerSource 的 head + extra 列表）。
    注意 ROWS 和 COLS 是同一条声明（const COLS = 10, ROWS = 20），grabDecl("COLS") 已带上。 */
 const DECLS = ["COLS", "FIELD_ROWS", "BUF", "TOT", "SPAWN_UP", "TYPES", "BASE_MATRIX",
-  "KICK_JLSTZ", "KICK_I", "KICK_I_PLUS", "KICK_180", "BOT_GENE_DEFAULT"];
-const FNS = ["rotateMatrix", "kickTable", "occupied", "sfxComboAttack", "attackLines", "atkTotal", "stackHeight"];
+  "KICK_JLSTZ", "KICK_I", "KICK_I_PLUS", "KICK_180", "BOT_GENE_DEFAULT",
+  /* 离线场地规则：直接读当前引擎的配置/节拍，不复制硬编码值。 */
+  "DEFAULT_TUNE", "VERSUS_PPS_ATK_DELAY_MS", "VS_BOT_TICK_MS", "MAX_FALL", "MIN_FALL_MS"];
+const FNS = ["rotateMatrix", "kickTable", "occupied", "sfxComboAttack", "attackLines", "atkTotal", "stackHeight",
+  /* 生成位 / Clutch / Spin / 下落锁定与动作节拍：供 tools/sim/lib.mjs 的 Field 复用。 */
+  "boardFitsOn", "fitsSpawnOn", "findSpawnSpotOn", "findSpawnClutchOn",
+  "tSpinCornersOn", "isImmobileOn", "detectSpinOn", "fieldStepFall", "fieldStepSpawnWindow", "botActionTickMs",
+  "softDropIntervalMs", "softFallIntervalMs",
+  /* staged 攻击的纯队列原语：引擎与离线虚拟时钟用同一份入队 / 到期搬运 / 抵消实现。 */
+  "atkStageWave", "atkMatureQueue", "cancelStagedAtk",
+  /* 玩家 / BOT 共用落块状态机：离线 Field 直接调用，避免模拟器再维护一份重置 / 强制下落规则。 */
+  "fieldLowestRow", "fieldResetLockState", "fieldAfterDescend", "fieldSoftDropAction", "fieldTouchLockReset",
+  "fieldExhaustLockResets", "fieldStepForcedFall", "fieldMoveHorizontal", "fieldTryRotate"];
 
 /* 与 engine.js botBuildWorkerSource 的 head 完全一致的环境补齐：
    规划器读的 vsStats / b2b / combo / lines / pieces / botGene / versusMode 在这里补上。 */
@@ -226,7 +237,7 @@ export function makeBotSandbox(opt = {}) {
 
   const parts = [];
   for (const d of DECLS) parts.push(grabDecl(ENG, d));
-  parts.push("const tune={ srsPlus:true };");
+  parts.push("const tune={ srsPlus:true, sdf:30 };"); // 与 DEFAULT_TUNE.sdf 默认软降间隔一致（只供纯函数节拍读取）
   for (const f of FNS) parts.push(grabFn(ENG, f));
   /* SHAPES 在 engine.js 里是「声明 + for 循环填充」，整段取过来 */
   {
