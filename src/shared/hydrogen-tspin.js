@@ -54,6 +54,7 @@
   var BEAM_WIDTH = 18;
   var ROOT_KEEP = 32;
   var CLUTCH_PEN = 180;
+  var SPAWN_GROUND_PEN = 520;
   var DYN_THREAT = 0;
   var DYN_OPP_PRESS = 0;
 
@@ -95,10 +96,16 @@
   /* Precomputed piece geometry & kicks */
   var GEO = new Array(7);
   var KICKS = new Array(7);
+  var KICKS_180 = new Array(4);
   var GEO_READY = false;
 
   function initGeo() {
     if (GEO_READY) return;
+    var k180Src = typeof KICK_180 !== "undefined" ? KICK_180 : null;
+    for (var r180 = 0; r180 < 4; r180++) {
+      var kKey = String(r180) + String((r180 + 2) & 3);
+      KICKS_180[r180] = (k180Src && k180Src[kKey]) ? k180Src[kKey] : [[0, 0]];
+    }
     for (var ti = 0; ti < 7; ti++) {
       var name = P_NAMES[ti];
       var rots = new Array(4);
@@ -428,7 +435,7 @@
         }
       }
 
-      if (qTail + 5 >= Q_MAX) continue;
+      if (qTail + 6 >= Q_MAX) continue;
 
       if (fitsBit(g, ti, rot, x - 1, y)) {
         var yl = y + 4;
@@ -489,6 +496,26 @@
                 SEEN_BUF[kccw] = stamp;
                 Q_ROT[qTail] = toCCW; Q_X[qTail] = nx2; Q_Y[qTail] = ny2;
                 Q_PAR[qTail] = idx; Q_ACT[qTail] = "ccw"; Q_LROT[qTail] = isT ? 1 : 0; Q_LKICK[qTail] = j;
+                qTail++;
+              }
+            }
+            break;
+          }
+        }
+        var to180 = (rot + 2) & 3;
+        var tab180 = KICKS_180[rot];
+        for (var k = 0; k < tab180.length; k++) {
+          var nx3 = x + tab180[k][0], ny3 = y + tab180[k][1];
+          if (fitsBit(g, ti, to180, nx3, ny3)) {
+            var y180 = ny3 + 4;
+            if (y180 >= 0 && y180 < 64) {
+              var k180 = isT
+                ? (to180 | ((nx3 + 4) << 2) | (y180 << 6) | (1 << 12))
+                : (to180 | ((nx3 + 4) << 2) | (y180 << 6));
+              if (SEEN_BUF[k180] !== stamp) {
+                SEEN_BUF[k180] = stamp;
+                Q_ROT[qTail] = to180; Q_X[qTail] = nx3; Q_Y[qTail] = ny3;
+                Q_PAR[qTail] = idx; Q_ACT[qTail] = "180"; Q_LROT[qTail] = isT ? 1 : 0; Q_LKICK[qTail] = 0;
                 qTail++;
               }
             }
@@ -564,7 +591,7 @@
             }
           }
         }
-        if (qTailH + 5 >= Q_MAX) continue;
+        if (qTailH + 6 >= Q_MAX) continue;
         if (fitsBit(g, ti, rH, xH - 1, yH)) {
           var yhl = yH + 4;
           if (yhl >= 0 && yhl < 64) {
@@ -615,6 +642,23 @@
                 if (SEEN_BUF[kccwH] !== stampH) {
                   SEEN_BUF[kccwH] = stampH;
                   Q_ROT[qTailH] = toCCWH; Q_X[qTailH] = nx2H; Q_Y[qTailH] = ny2H; Q_LROT[qTailH] = isTH ? 1 : 0; Q_LKICK[qTailH] = jcH; qTailH++;
+                }
+              }
+              break;
+            }
+          }
+          var to180H = (rH + 2) & 3, tab180H = KICKS_180[rH];
+          for (var kcH = 0; kcH < tab180H.length; kcH++) {
+            var nx3H = xH + tab180H[kcH][0], ny3H = yH + tab180H[kcH][1];
+            if (fitsBit(g, ti, to180H, nx3H, ny3H)) {
+              var yh180 = ny3H + 4;
+              if (yh180 >= 0 && yh180 < 64) {
+                var k180H = isTH
+                  ? (to180H | ((nx3H + 4) << 2) | (yh180 << 6) | (1 << 12))
+                  : (to180H | ((nx3H + 4) << 2) | (yh180 << 6));
+                if (SEEN_BUF[k180H] !== stampH) {
+                  SEEN_BUF[k180H] = stampH;
+                  Q_ROT[qTailH] = to180H; Q_X[qTailH] = nx3H; Q_Y[qTailH] = ny3H; Q_LROT[qTailH] = isTH ? 1 : 0; Q_LKICK[qTailH] = 0; qTailH++;
                 }
               }
               break;
@@ -701,7 +745,7 @@
             }
           }
         }
-        if (qTail + 5 >= Q_MAX) continue;
+        if (qTail + 6 >= Q_MAX) continue;
         if (fitsBit(g, T_IDX, rotT, xT - 1, yT)) {
           var ytL = yT + 4;
           if (ytL >= 0 && ytL < 64) {
@@ -870,7 +914,7 @@
     }
 
     /* Height penalties (continuous even above 19) */
-    var heavy = DYN_THREAT >= 7;
+    var heavy = (DYN_THREAT >= 7) || (DYN_THREAT >= 6 && effMaxH >= 13);
     var avgWNow = heavy ? 5.2 : W_AVG_H;
     var hLim = heavy ? 10 : 13;
     var avgEffH = sumH / 10 + risenOffset;
@@ -1049,6 +1093,18 @@
     return sim.lines === 1 ? -55 : (sim.lines === 2 ? -45 : -35);
   }
 
+  function spawnGroundPen(grid, ti, allowClutch) {
+    if (ti < 0) return 0;
+    /* Fast exit unless center spawn columns are high enough to threaten auto-lock */
+    var x0 = (ti === O_IDX) ? 4 : 3;
+    var gd = GEO[ti][0];
+    var sp = spawnPoseBit(grid, ti, allowClutch);
+    if (!sp.ok) return 0;
+    if (!fitsBit(grid, ti, 0, sp.x, sp.y + 1)) return SPAWN_GROUND_PEN;
+    if (!fitsBit(grid, ti, 0, sp.x, sp.y + 2)) return (SPAWN_GROUND_PEN >> 2);
+    return 0;
+  }
+
   /* Apply garbage waves physically, evaluate lifted board, and check next spawn */
   function stepWavesPhys(gridIn, garbIn, wavesIn, risenIn, lines, atk, nextPiece, b2b, combo, hold, tSoon, iSoon) {
     var waves = wavesIn.length ? wavesIn.slice() : [];
@@ -1080,6 +1136,7 @@
         var spStatus0 = canSpawnBit(grid, nextPiece, true);
         if (spStatus0 === 0) return { dead: true, grid: grid, garb: garb, waves: waves, risen: risen, bonus: -2000000, ev: ev0 };
         if (spStatus0 === 2) stepBonus -= CLUTCH_PEN;
+        if (ev0.effMaxH >= 16) stepBonus -= spawnGroundPen(grid, nextPiece, true);
       }
       return { dead: false, grid: grid, garb: garb, waves: waves, risen: risen, bonus: stepBonus, ev: ev0 };
     } else if (waves.length > 0) {
@@ -1103,6 +1160,7 @@
       if (nextPiece >= 0) {
         var spStatus1 = canSpawnBit(grid, nextPiece, false);
         if (spStatus1 === 0) return { dead: true, grid: grid, garb: garb, waves: waves, risen: risen, bonus: -2000000, ev: evLift };
+        if (evLift.effMaxH >= 16) stepBonus -= spawnGroundPen(grid, nextPiece, false);
       }
       return { dead: false, grid: grid, garb: garb, waves: waves, risen: risen, bonus: stepBonus, ev: evLift };
     } else {
@@ -1110,6 +1168,7 @@
       if (nextPiece >= 0) {
         var spStatus2 = canSpawnBit(grid, nextPiece, false);
         if (spStatus2 === 0) return { dead: true, grid: grid, garb: garb, waves: waves, risen: risen, bonus: -2000000, ev: evSame };
+        if (evSame.effMaxH >= 16) stepBonus -= spawnGroundPen(grid, nextPiece, false);
       }
       return { dead: false, grid: grid, garb: garb, waves: waves, risen: risen, bonus: 0, ev: evSame };
     }
@@ -1212,7 +1271,8 @@
         var usePiece = holdType >= 0 ? holdType : (nextArr.length ? nextArr[0] : -1);
         if (usePiece >= 0 && usePiece !== curType) {
           var qShift = holdType >= 0 ? 0 : 1;
-          var spH = spawnPoseBit(g0, usePiece, false);
+          var rootClutch = !!state.clutchPending || ((state.cur.y | 0) < (BUF_R - SPAWN_U));
+          var spH = spawnPoseBit(g0, usePiece, rootClutch);
           if (spH.ok) {
             var reachHold = reachSetBit(g0, usePiece, spH.rot, spH.x, spH.y);
             var nextAfterHold = qShift < nextArr.length ? nextArr[qShift] : -1;
