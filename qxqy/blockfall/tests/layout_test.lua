@@ -24,6 +24,7 @@ local function newControl(prefab)
     visible = true,
     px = 0, py = 0, w = 0, h = 0,          -- 由 Set* 方法记录（设备像素，相对画布中心）
     fontSize = nil, text = nil, keyFns = {}, cursorFns = {},
+    children = {}, parent = nil,
   }
   function c:SetPivot() end
   function c:SetAnchorMin() end
@@ -41,7 +42,7 @@ local function newControl(prefab)
   function c:RemoveKeyEventListener() end
   function c:RemoveAllKeyEventListeners() self.keyFns = {} end
   function c:GetChild() return nil end
-  function c:GetChildren() return {} end
+  function c:GetChildren() return self.children or {} end
   function c:AddCursorEventListener() end
   controls[#controls + 1] = c
   return c
@@ -108,7 +109,26 @@ _G.Enum = {
 -- 真机画布实测 1920×1080（SCALE=1.0）：按真实尺寸跑，字号/宽度才和真机一致
 _G.CANVAS_W, _G.CANVAS_H = 1920, 1080
 _G.game = {
-  InstantiateClientUIControl = function(prefab, parent) return newControl(prefab) end,
+  InstantiateClientUIControl = function(prefab, parent)
+    local c = newControl(prefab)
+    if parent ~= nil then
+      parent.children = parent.children or {}
+      parent.children[#parent.children + 1] = c
+      c.parent = parent
+    end
+    return c
+  end,
+  DestroyClientUIControl = function(c)
+    c._destroyed = true
+    c.active = false
+    c.visible = false
+    local p = c.parent
+    if p ~= nil and p.children ~= nil then
+      for i = #p.children, 1, -1 do
+        if p.children[i] == c then table.remove(p.children, i) end
+      end
+    end
+  end,
   GetUICanvasSize = function() return _G.CANVAS_W, _G.CANVAS_H end,
   GetClientUIRoots = function() return { root } end,
   ServerSignal = function()
@@ -416,6 +436,47 @@ check("连消后消行卡显示完整的「N COMBO」", tCombo ~= nil and tCombo
   tCombo and tCombo.text)
 check("「N COMBO」没被截断（有数字 + 完整 COMBO 五个字母）",
   tCombo ~= nil and tCombo.text:match("^%d+ COMBO$") ~= nil, tCombo and tCombo.text)
+
+-- ---------- 6c. All-Mini：设置项存在且默认关；Spin 栏 `(MINI) X-SPIN` 文案 + 实际方块色 ----------
+do
+  BF.nav("settings")
+  local rowMini = BF.settingsRow("allMini")
+  check("设置项：All-Mini 全旋判定行存在且默认关（旧配置缺键按关）",
+    rowMini ~= nil and BF.settingText(rowMini) == "关" and BF.tune.allMini == false,
+    tostring(rowMini) .. "/" .. tostring(rowMini and BF.settingText(rowMini)))
+  local exported = BF.exportTune()
+  check("导出默认：包含 allMini 字段", type(exported) == "string" and exported:find("allMini = false", 1, true) ~= nil, exported)
+  BF.nav("playing")                          -- 回到对局画面：后续 OnUpdate 才会推进消行动画
+  BF.tune.mode = "practice"
+  BF.tune.allMini = true
+  BF.reset(true)
+  BF.setCell(12, 0, "J")
+  BF.setCell(17, 4, "J"); BF.setCell(17, 5, "J")
+  for _, r in ipairs({ 18, 19 }) do
+    for c = 0, 9 do if c ~= 4 and c ~= 5 then BF.setCell(r, c, "J") end end
+  end
+  BF.spawn("O", false, 0)
+  BF.setCur("O", 0, 4, 38)
+  BF.rotate(1)
+  BF.hardDrop()
+  OnUpdate(1 / 60)
+  local tSpinCtl = findText("MINI O-SPIN")
+  local fc = tSpinCtl and tSpinCtl.fontColor
+  check("Spin 栏：All-Mini 通用 Mini Spin 显示 MINI O-SPIN", tSpinCtl ~= nil and tSpinCtl.visible == true)
+  check("Spin 栏：颜色跟随实际方块 O（ffd93d → rgb 255,217,61），不再固定粉色",
+    fc ~= nil and fc.r == 255 and fc.g == 217 and fc.b == 61,
+    fc and (tostring(fc.r) .. "," .. tostring(fc.g) .. "," .. tostring(fc.b)))
+  -- 普通消行清掉 Spin 文案与行内颜色（先把上一手的消行动画走完，避免 clearing 挡住下一次硬降）
+  BF.tune.allMini = false
+  for i = 1, 30 do OnUpdate(1 / 30) end
+  clearBottomRow()
+  OnUpdate(1 / 60)
+  check("Spin 栏：普通消行后 MINI O-SPIN 清空、颜色恢复默认（不残留方块色）",
+    tSpinCtl ~= nil and tSpinCtl.text == "" and tSpinCtl.fontColor ~= nil
+    and tSpinCtl.fontColor.r == 255 and tSpinCtl.fontColor.g == 111 and tSpinCtl.fontColor.b == 181,
+    tSpinCtl and (tostring(tSpinCtl.text) .. "/" .. tostring(tSpinCtl.fontColor and tSpinCtl.fontColor.g)))
+  BF.tune.mode = "marathon"
+end
 
 -- ---------- 7. 运行过一轮后，字号 / 高度仍然全部合规 ----------
 local badFont2, badH2 = {}, {}
@@ -902,6 +963,94 @@ check("游戏内：设置→键位→返回→返回 回到游戏（不是主菜
 local s3, s4 = navCycle("menu")
 check("主菜单：设置页能打开", s3 == "settings", s3)
 check("主菜单：设置→键位→返回→返回 回到主菜单", s4 == "menu", s4)
+
+-- ---------- 8.5 真机像素网格（2026-12-22）：画布 1600×900 + 1920×1080 真机 = 引擎 ×1.2 ----------
+-- 旧实现吸附到画布整数 px（如 496 设计 → 413 画布 → 495.6 真机）；现在先吸附 1920×1080
+-- 物理像素网格、再换回画布坐标（413.333 → 496 真机），所有边都落在真机像素边界上。
+do
+  _G.CANVAS_W, _G.CANVAS_H = 1600, 900
+  controls = {}
+  local okA, errA = pcall(dofile, "qxqy/blockfall/blockfall-real.lua")
+  local okB, errB = pcall(OnStart)
+  check("真机像素网格 1600×900：重载 + OnStart 成功", okA and okB, tostring(errA) .. " / " .. tostring(errB))
+  if okA and okB then
+    local li = BF.layoutInfo()
+    check("真机像素网格：1600×900 画布 → physK=1.2（对应 1920×1080），格 40 画布px = 48 真机px",
+      math.abs((li.physK or 0) - 1.2) < 0.001 and math.abs(li.cell * li.scale * (li.physK or 0) - 48) < 0.01,
+      string.format("physK=%.3f cellPhys=%.3f", li.physK or 0, li.cell * li.scale * (li.physK or 0)))
+    local k = li.physK or 1
+    local function nearInt(v) return math.abs(v - math.floor(v + 0.5)) < 1e-3 end
+    local nImg, badImg, nTxt, badTxt = 0, 0, 0, 0
+    for _, c in ipairs(controls) do
+      if c.name ~= "__probe" and c.active and c.visible and (c.w or 0) > 0 and (c.h or 0) > 0 then
+        local isImg, isTxt = c.prefabIndex == PREFAB_IMG, c.prefabIndex == PREFAB_TXT
+        if isImg or isTxt then
+          local l = _G.CANVAS_W / 2 + c.px - c.w / 2
+          local r = _G.CANVAS_W / 2 + c.px + c.w / 2
+          local t = _G.CANVAS_H / 2 - c.py - c.h / 2
+          local b = _G.CANVAS_H / 2 - c.py + c.h / 2
+          local good = nearInt(l * k) and nearInt(r * k) and nearInt(t * k) and nearInt(b * k)
+          if isImg then nImg = nImg + 1; if not good then badImg = badImg + 1 end
+          else nTxt = nTxt + 1; if not good then badTxt = badTxt + 1 end end
+        end
+      end
+    end
+    check("真机像素网格：可见图片 / 文本框四条边 ×1.2 全是整数（真机像素对齐）",
+      nImg > 100 and nTxt > 20 and badImg == 0 and badTxt == 0,
+      string.format("img %d/%d txt %d/%d", badImg, nImg, badTxt, nTxt))
+  end
+end
+
+-- ---------- 8.6 实机像素分辨率选项：设置页手动切换 → 立即整屏重建 + 物理网格重吸附 ----------
+do
+  local function checkGrid(k)
+    local bad, n = 0, 0
+    for _, c in ipairs(controls) do
+      if c.name ~= "__probe" and c.active and c.visible and (c.w or 0) > 0 and (c.h or 0) > 0
+         and (c.prefabIndex == PREFAB_IMG or c.prefabIndex == PREFAB_TXT) then
+        n = n + 1
+        local l = _G.CANVAS_W / 2 + c.px - c.w / 2
+        local r = _G.CANVAS_W / 2 + c.px + c.w / 2
+        local t = _G.CANVAS_H / 2 - c.py - c.h / 2
+        local b = _G.CANVAS_H / 2 - c.py + c.h / 2
+        local function ni(v) return math.abs(v - math.floor(v + 0.5)) < 1e-3 end
+        if not (ni(l * k) and ni(r * k) and ni(t * k) and ni(b * k)) then bad = bad + 1 end
+      end
+    end
+    return n, bad
+  end
+  local scoreBefore, piecesBefore = BF.state().score, BF.state().pieces
+  BF.nav("settings")
+  local row0 = BF.settingsRow("physRes")
+  check("实机像素分辨率：设置行存在、默认 1920×1080",
+    row0 ~= nil and BF.settingText(row0) == "1920×1080",
+    tostring(row0) .. "/" .. tostring(row0 and BF.settingText(row0)))
+  local nBefore = #controls
+  local ok = BF.adjustSetting("physRes", 1)          -- 1920 → 2560
+  OnUpdate(1 / 60)                                   -- 切换推迟到下一帧开头重建
+  local li = BF.layoutInfo()
+  check("切换 1920×1080 → 2560×1440：设置页仍在、physK=1.6（2560/1600）",
+    ok and BF.ui() == "settings" and math.abs((li.physK or 0) - 1.6) < 1e-6,
+    string.format("ui=%s physK=%.4f", tostring(BF.ui()), li.physK or 0))
+  local row = BF.settingsRow("physRes")
+  check("切换后设置页显示值 = 2560×1440（重建后的新控件）",
+    row ~= nil and BF.settingText(row) == "2560×1440", tostring(row and BF.settingText(row)))
+  local nAfter, badAfter = checkGrid(1.6)
+  check("切换后可见图片 / 文本框四边 ×1.6 全是整数（新网格生效）",
+    nAfter > 100 and badAfter == 0, string.format("n=%d bad=%d", nAfter, badAfter))
+  check("重建保留对局状态（score/pieces），且确实创建了新控件",
+    BF.state().score == scoreBefore and BF.state().pieces == piecesBefore and #controls > nBefore)
+  BF.adjustSetting("physRes", -1)                    -- 2560 → 1920
+  OnUpdate(1 / 60)
+  li = BF.layoutInfo()
+  check("切回 1920×1080：physK=1.2", math.abs((li.physK or 0) - 1.2) < 1e-6, li.physK or 0)
+  local nBack, badBack = checkGrid(1.2)
+  check("切回 1920×1080：四边 ×1.2 重新全部整数",
+    nBack > 100 and badBack == 0, string.format("n=%d bad=%d", nBack, badBack))
+  local exported = BF.exportTune()
+  check("导出默认包含 physRes", type(exported) == "string"
+    and exported:find('physRes = "1920"', 1, true) ~= nil, exported)
+end
 
 -- ---------- 9. 宽屏手机（19.5:9 等）：逻辑设计宽随画布扩展，用满宽度且不拉伸方块/字号 ----------
 do

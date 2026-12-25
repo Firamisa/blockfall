@@ -125,7 +125,9 @@ def fail(msg: str) -> None:
 
 
 def read_text(p: Path) -> str:
-    return p.read_text(encoding="utf-8", newline="\n")
+    # Path.read_text(newline=...) 仅 Python 3.13+ 支持；用 open 保持跨版本一致。
+    with p.open("r", encoding="utf-8", newline="\n") as f:
+        return f.read()
 
 
 def assemble() -> str:

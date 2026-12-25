@@ -102,7 +102,9 @@ local tune = {
   garbagePreview = true,   -- 垃圾行抬升预览（阶梯虚线）
   blockWarn = true,        -- 方块阻挡预警（生成位 ❌ / HOLD 红框 / 场地红框）
   outline = true,          -- 方块描边皮肤（开关；关掉=纯色平面）
-  garbageOutline = "wave", -- 垃圾行描边：none=无 / wave=每波左右两大块 / row=每行左右各一块
+  garbageOutline = "cell", -- 垃圾行描边：none=无 / cell=每格（默认）/ wave=每波左右两大块 / row=每行左右各一块
+  allMini = false,     -- All-Mini 全旋判定（engine.js tune.allMini，默认关闭；旧存档缺键按关）
+  physRes = "1920",    -- 实机像素分辨率（真机渲染宽度）：1280/1600/1920/2560/3440/3840；"auto"=按画布吸附
   vsPreset = "lead",   -- 人机对战规则预设：lead（领先 2 块）/ pps（PPS 控速）/ alt（玩家先放）
   vsPps = 1.2,         -- pps 预设下对手每秒放下的块数（engine.js versusPps）
 }
@@ -365,6 +367,7 @@ local function riseGarbageRows(lines, hole)
     table.remove(board, 1)
     local row = {}
     -- 描边皮肤的分组（用户 2026-12-14）：
+    --   cell（每格，默认）：每个垃圾格独立 id → 每格各自一圈描边；
     --   wave（每波）：一波里洞口左右各一个 id → 整波两个外框；
     --   row（每行）：每一行洞口左右各一个 id → 每行两个外框（玩家能数一行一行）；
     --   none：id = -99，描边皮肤跳过 → 不描边。
@@ -378,6 +381,9 @@ local function riseGarbageRows(lines, hole)
         row[c] = 0
       elseif go == "none" then
         row[c] = { t = "G", id = -99 }
+      elseif go == "cell" then
+        pieceUid = pieceUid + 1
+        row[c] = { t = "G", id = pieceUid }
       else
         row[c] = { t = "G", id = ((c - 1) < hole) and rowL or rowR }
       end
@@ -784,13 +790,49 @@ local function tSpinCornersOn(boardRef, rot, x, y)
   return { filled = filled, frontBoth = frontBoth }
 end
 
+-- All-Mini 的不可移动判定（engine.js isImmobileOn）：旋转后的方块向上 / 下 / 左 / 右都移不动。
+-- 只检查四向平移，不检查旋转；越界、墙、地板按实心处理（boardFitsOn 已如此）。
+function isImmobileOn(boardRef, type, rot, x, y)
+  return (not boardFitsOn(boardRef, type, rot, x - 1, y))
+     and (not boardFitsOn(boardRef, type, rot, x + 1, y))
+     and (not boardFitsOn(boardRef, type, rot, x, y - 1))
+     and (not boardFitsOn(boardRef, type, rot, x, y + 1))
+end
+
+-- 玩家 / BOT 共用的 Spin 判定（engine.js detectSpinOn）：
+--   1) 最后一步必须是旋转；
+--   2) T 块优先走三角规则：≥3 角 → T-Spin / Mini T-Spin（lastKick==4 仍升级为完整）；
+--   3) 三角不成立且 All-Mini 开启 → 任意方块（含 T、O）四向不可动 → Mini Spin；
+--   4) All-Mini 关闭 → 非 T 块与三角不成立的 T 块都不算 Spin。
+function detectSpinOn(boardRef, type, rot, x, y, lastAction, lastKick, allMini)
+  if lastAction ~= "rotate" then return { spin = false, mini = false } end
+  if type == "T" then
+    local cs = tSpinCornersOn(boardRef, rot, x, y)
+    if cs.filled >= 3 then
+      local mini = (not cs.frontBoth) and lastKick ~= 4
+      return { spin = true, mini = mini, kind = mini and "mini-tspin" or "tspin", piece = type }
+    end
+  end
+  if allMini == true and isImmobileOn(boardRef, type, rot, x, y) then
+    return { spin = true, mini = true, kind = "mini-spin", piece = type }
+  end
+  return { spin = false, mini = false }
+end
+
+-- Spin 文案与颜色（engine.js spinDisplayText / spinColorOf）：`(MINI) {方块类型}-SPIN`，
+-- 颜色跟随造成本次 Spin 的方块（T 固定紫 c05cff；通用 Mini Spin 取实际方块色）。
+function spinDisplayText(spin)
+  if not spin or not spin.spin then return "" end
+  return (spin.mini and "MINI " or "") .. tostring(spin.piece or "T") .. "-SPIN"
+end
+function spinColorOf(spin)
+  if not spin or not spin.spin then return "" end
+  return COLOR_HEX[spin.piece] or ""
+end
+
 local function detectSpin()
-  if not cur or cur.type ~= "T" or lastAction ~= "rotate" then return { spin = false, mini = false } end
-  local cs = tSpinCornersOn(board, cur.rot, cur.x, cur.y)
-  if cs.filled < 3 then return { spin = false, mini = false } end
-  local mini = not cs.frontBoth
-  if lastKick == 4 then mini = false end
-  return { spin = true, mini = mini }
+  if not cur then return { spin = false, mini = false } end
+  return detectSpinOn(board, cur.type, cur.rot, cur.x, cur.y, lastAction, lastKick, tune.allMini == true)
 end
 
 -- Zone Battle 式连击附加攻击表（engine.js:3182 sfxComboAttack）：连击 1→0，2–3→1，4–11→2，12+→3 行
@@ -809,7 +851,8 @@ local function attackLines(n, spin, isB2B, perfect, comboAtk)
   local a = 0
   if spin.spin then
     if spin.mini then
-      a = (n == 0) and 0 or ((n >= 2) and 1 or 0)
+      -- Mini 家族（Mini T-Spin 与 All-Mini 通用 Mini Spin）：0/1/2/3 行 = 0/0/2/3
+      a = (n <= 0) and 0 or ((n == 1) and 0 or ((n == 2) and 2 or 3))
     else
       a = (n == 0) and 0 or ((n == 1) and 2 or ((n == 2) and 4 or 6))
     end
@@ -871,14 +914,18 @@ applyScore = function(n, spin, fullRows)
     lci = { seq = clearInfoSeq, n = n, rows = n,
             spin = (spin.spin and true or false),
             mini = (spin.spin and spin.mini) and true or false,
+            -- kind：tspin / mini-tspin / mini-spin；piece：本次 Spin 的实际方块（视图文案/颜色用）
+            kind = spin.spin and (spin.kind or (spin.mini and "mini-tspin" or "tspin")) or nil,
+            piece = spin.spin and (spin.piece or (cur and cur.type) or "") or "",
             hard = hard, chain = isB2B, perfect = perfect,
             combo = 0, b2bChain = 0, extraAtk = extraAtk }
   end
   local base, tag = 0, ""
   if spin.spin then
     if spin.mini then
-      base = (n == 0) and 100 or ((n == 1) and 200 or 400)
-      tag = "T-Spin Mini"
+      -- Mini T-Spin / Mini Spin：0/1/2/3 行基础分 100/200/400/800（三行不再与两行同为 400）
+      base = (n == 0) and 100 or ((n == 1) and 200 or ((n == 2) and 400 or 800))
+      tag = (spin.kind == "mini-spin") and "Mini Spin" or "T-Spin Mini"
     else
       base = (n == 0) and 400 or ((n == 1) and 800 or ((n == 2) and 1200 or 1600))
       tag = "T-Spin"
@@ -1021,6 +1068,15 @@ local function undoSnapshot(useSpawn)
     playerAtk = { table.unpack(playerAtk) },
     playerGarbagePending = playerGarbagePending,
     backfirePending = backfirePending,
+    -- 消行信息卡快照（engine.js undo 快照同样携带 lastClear.piece）：撤销 / 重做后 Spin 文案与颜色跟着回来
+    lastClearInfo = lastClearInfo and {
+      n = lastClearInfo.n, rows = lastClearInfo.rows, spin = lastClearInfo.spin, mini = lastClearInfo.mini,
+      kind = lastClearInfo.kind, piece = lastClearInfo.piece, hard = lastClearInfo.hard, chain = lastClearInfo.chain,
+      perfect = lastClearInfo.perfect, combo = lastClearInfo.combo, b2bChain = lastClearInfo.b2bChain,
+      extraAtk = lastClearInfo.extraAtk,
+    } or nil,
+    lastClearText = lastClearText,
+    b2bShown = b2bShown, b2bChainShown = b2bChainShown,
   }
 end
 
@@ -1039,6 +1095,19 @@ local function undoRestore(s)
   pieces, tspins = s.pieces, s.tspins
   gtWaves, gtNextAt = s.gtWaves, s.gtNextAt
   playerAtk, playerGarbagePending, backfirePending = { table.unpack(s.playerAtk) }, s.playerGarbagePending, s.backfirePending
+  -- 消行信息卡随快照恢复（含 spin.kind / piece 颜色依据）；换新 seq 让视图按新内容重画并重新计时常显。
+  if s.lastClearInfo ~= nil then
+    clearInfoSeq = (clearInfoSeq or 0) + 1
+    local ci = s.lastClearInfo
+    lastClearInfo = {
+      seq = clearInfoSeq, n = ci.n, rows = ci.rows, spin = ci.spin, mini = ci.mini, kind = ci.kind, piece = ci.piece,
+      hard = ci.hard, chain = ci.chain, perfect = ci.perfect, combo = ci.combo, b2bChain = ci.b2bChain, extraAtk = ci.extraAtk,
+    }
+  else
+    lastClearInfo = nil
+  end
+  lastClearText = s.lastClearText or ""
+  b2bShown, b2bChainShown = s.b2bShown and true or false, s.b2bChainShown or 0
   -- 手牌回到「落下前」：当前块恢复原姿态，重力/锁定计时清零
   clearing, spawnWait, spawnHold = nil, nil, false
   forceLock, forcedFall, hardDropLock = false, false, false
@@ -1211,6 +1280,54 @@ local function fieldStepFall(dt, fallMs, lockMs)
   end
 end
 
+-- 玩家按住软降时的单格间隔（engine.js softDropIntervalMs）：封顶 20G，不会比 MIN_FALL_MS 更快。
+function softDropIntervalMs()
+  local softMs = math.max(0, tonumber(tune.sdf) or 0)
+  return math.max(softMs, MIN_FALL_MS)
+end
+-- 实际生效的单格软降间隔（engine.js softFallIntervalMs）：0G/无限规则用 SDF；
+-- 有重力时取自然重力与 SDF 中更快者。仅玩家按住软降时使用；BOT 的动作节拍统一由
+-- botActionTickMs / BOT_ACT_MS 决定，不再读这一份（engine.js botActionTickMs 不区分动作）。
+function softFallIntervalMs()
+  local softIv = softDropIntervalMs()
+  if endlessRules() then return softIv end
+  return math.min(speedMs(), softIv)
+end
+
+-- 任意方块的当前最低行（0 基矩阵行；engine.js fieldLowestRow）。
+function fieldLowestRowOn(piece)
+  if not piece then return 0 end
+  local low = 0
+  for _, p in ipairs(occupied(piece.type, piece.rot, piece.x, piece.y)) do
+    if p[2] > low then low = p[2] end
+  end
+  return low
+end
+-- 只给 BOT 场地表用的共享状态机（engine.js fieldAfterDescend）：
+-- 每次成功下移一格（自然重力或 soft）都置 lastAction="fall"、grounded=false；
+-- 只有落到新的历史最低行才刷新 lockFloorRow / 补满 lockResets / 清 lockAcc。
+function fieldAfterDescendOn(f)
+  if not f.cur then return end
+  f.lastAction = "fall"
+  f.grounded = false
+  local low = fieldLowestRowOn(f.cur)
+  if low > f.lockFloorRow then
+    f.lockFloorRow = low
+    f.lockResets = 0
+    f.lockAcc = 0
+  end
+end
+-- BOT 的一次 soft = 玩家软降一格（engine.js fieldSoftDropAction）：
+-- 本帧自然重力已经让本块下移过 → 由那次重力满足，不再追加第二格；否则 dropOne 恰好一格；
+-- 成功（或由重力满足）都把重力累加器清零，避免自然重力与软降两条计时叠加。
+function fieldSoftDropActionOn(f)
+  if not f.cur then return false end
+  if f.gravityDroppedTick then f.gravityDroppedTick = false; f.gravityAcc = 0; return true end
+  local moved = f.dropOne()
+  if moved then f.gravityAcc = 0 end
+  return moved
+end
+
 local function retryTapBuffer()
   if not cur or clearing or forceLock then return end
   for _, k in ipairs({ "L", "R" }) do
@@ -1357,9 +1474,9 @@ local function playerSpawnBlocked()
 end
 
 resolvePreInput = function()
-  -- 被规则预设挡住：先不结算预输入，等下一拍重试（视觉上就是「等对手」）
+  -- 被规则预设挡住：进入 spawnHold，不消耗预输入；对手追平/轮到我方时当帧立即出块（不重走 spawnWait）
   if playerSpawnBlocked() then
-    spawnWait = 0
+    spawnHold = true
     return
   end
   local wantHold = pre.hold and preMode("hold") ~= "off"
@@ -1402,11 +1519,21 @@ Bot = {
   holdType = nil, canHold = true,
   score = 0, lines = 0, level = 1, combo = -1, b2b = false, b2bChain = 0, pieces = 0, tspins = 0,
   over = false,
-  plan = nil, planIdx = 1, actAcc = 0,
-  spawnWait = nil, clearing = nil, clearAcc = 0,
+  plan = nil, planIdx = 1, actAcc = 0, actWaitMs = 0,
+  spawnWait = nil, clearing = nil, clearAcc = 0, spawnHold = false, clutchPending = false,
+  -- 与玩家侧同一套落块状态机（engine.js makeBotField 的字段；重力累加器沿用历史名 gravityAcc）
+  gravityAcc = 0, lockAcc = 0, lockResets = 0, lockFloorRow = 0, grounded = false,
+  forcedFall = false, forceLock = false, gravityDroppedTick = false, gravityActive = false,
+  lastAction = "spawn", lastKick = 0, seenPieces = 0, actLockMs = 0,
   pending = 0, atkQueue = {},
 }
-BOT_ACT_MS, BOT_SOFT_MS = 30, 20   -- 每步动作节拍（engine.js 对战预设：软降 20ms / 其它 30ms）
+BOT_ACT_MS = 30   -- BOT 所有动作（含 soft）统一的基础节拍（engine.js VS_BOT_TICK_MS / botActionTickMs）
+-- BOT 动作间隔（engine.js botActionTickMs）：所有动作（含 soft）统一使用基础节拍，默认 30ms；
+-- 不再按动作区分，也不再跟随玩家侧软降间隔 / 自然重力。baseMs 为页面级基础节拍（Web 挖掘页 60ms）。
+function botActionTickMs(act, baseMs)
+  if type(baseMs) == "number" and baseMs >= 1 then return baseMs end
+  return BOT_ACT_MS
+end
 -- 规划分片（不依赖时钟）：
 -- · 有 planBegin/planStep 的规划器走分层路径：每帧片数由 botTick 的 Bot.stepsPerFrame 决定。
 --   Quad 2026-12-15：每片粒度 = 根 BFS ≤96 节点 / 根落点 ≤4 / HOLD 根 BFS / seedLayer /
@@ -1502,14 +1629,20 @@ local function botReset(seed)
   Bot.combo, Bot.b2b, Bot.b2bChain = -1, false, 0
   Bot.pieces, Bot.tspins = 0, 0
   Bot.spawned = 0   -- 出块计数（只用于格子 id，不显示）
-  Bot.lastSpawnMs = nil   -- 新局第一次出块不受 PPS 节流
-  Bot.gravityAcc, Bot.lockAcc = 0, 0
+  Bot.lastSpawnMs = nil   -- 历史字段（PPS 已改为平均输入锁，保留不计）
+  Bot.gravityAcc, Bot.lockAcc, Bot.lockResets = 0, 0, 0
+  Bot.lockFloorRow, Bot.grounded = 0, false
+  Bot.forcedFall, Bot.forceLock = false, false
+  Bot.gravityDroppedTick, Bot.gravityActive = false, false
+  Bot.lastAction, Bot.lastKick = "spawn", 0
+  Bot.actWaitMs, Bot.seenPieces, Bot.actLockMs, Bot.clockMs = 0, 0, 0, 0
   Bot.over = false
   Bot.atkQueue, Bot.pending, Bot.staged = {}, 0, {}   -- 攻击条 / 待抬行 / 混战待生效
   Bot.plan, Bot.planIdx, Bot.actAcc = nil, 1, 0
   Bot.planCo = nil   -- 丢弃上一步未算完的分片计划
   Bot.stepped = nil  -- 丢弃未算完的分层计划
   Bot.spawnWait, Bot.clearing, Bot.clearAcc = nil, nil, 0
+  Bot.spawnHold, Bot.clutchPending = false, false
   Bot.pending, Bot.atkQueue = 0, {}
   botEnsureQueue()
 end
@@ -1551,6 +1684,9 @@ local function botRiseGarbage(lines, hole)
         row[c] = 0
       elseif go == "none" then
         row[c] = { t = "G", id = -99 }
+      elseif go == "cell" then
+        pieceUid = pieceUid + 1
+        row[c] = { t = "G", id = pieceUid }
       else
         row[c] = { t = "G", id = ((c - 1) < hole) and rowL or rowR }
       end
@@ -1560,16 +1696,94 @@ local function botRiseGarbage(lines, hole)
   return false
 end
 
-botSpawn = function(type, fromHold)
-  -- 规则预设的出块门控（只挡「从队列出新块」，hold 换牌不受限）
-  if not fromHold and Bot.on then
-    if tune.vsPreset == "lead" and Bot.pieces >= pieces + 2 then return end
-    if tune.vsPreset == "alt" and Bot.pieces >= pieces then return end
+-- 规则预设的出块门控（engine.js turnSpawnBlockedFor("B")；只挡 BOT 从队列出新块）：
+--   lead = BOT 已锁块数比玩家多 ≥2 → 延迟出块；alt = 只在自己的回合出块（玩家已锁块数 > BOT）。
+Bot.turnBlocked = function()
+  if not Bot.on or tune.vsPreset == "pps" then return false end
+  if tune.vsPreset == "lead" then return (Bot.pieces - pieces) >= 2 end
+  if tune.vsPreset == "alt" then return Bot.pieces >= pieces end
+  return false
+end
+-- 下移一格：与玩家 tryMove(0,1) / fieldAfterDescend 同口径（置 fall、抬到新最低行才补满重置）。
+Bot.dropOne = function()
+  local c = Bot.cur
+  if not c then return false end
+  if not botFits(c.type, c.rot, c.x, c.y + 1) then return false end
+  c.y = c.y + 1
+  fieldAfterDescendOn(Bot)
+  if Bot.gravityActive then Bot.gravityDroppedTick = true end   -- 本帧自然重力已经消耗了软降额度
+  return true
+end
+Bot.drop = function() return fieldSoftDropActionOn(Bot) end
+-- 成功的横移 / 旋转消耗一次锁定重置并清 lockAcc；耗尽时按最高重力在当前列逐格下压
+-- （一帧最多 20 格、不穿模）；落到新的最低行补满重置，完全堵住写 forceLock 等下次 update 开头原地锁。
+Bot.exhaustLockReset = function(lockMs)
+  if not Bot.cur or Bot.clearing then return true end
+  local c = Bot.cur
+  local steps = 0
+  while steps < 20 and fieldLowestRowOn(c) <= Bot.lockFloorRow and botFits(c.type, c.rot, c.x, c.y + 1) do
+    c.y = c.y + 1; steps = steps + 1
   end
+  Bot.gravityAcc = 0
+  Bot.lockAcc = 0
+  local low = fieldLowestRowOn(c)
+  if low > Bot.lockFloorRow then
+    Bot.forcedFall = false
+    Bot.lockFloorRow = low
+    Bot.lockResets = 0
+    return true
+  end
+  if botFits(c.type, c.rot, c.x, c.y + 1) then Bot.forcedFall = true; return true end
+  Bot.forcedFall = false
+  Bot.lockAcc = lockMs or lockDelayMs()
+  Bot.forceLock = true
+  return false
+end
+Bot.touchLockReset = function(lockMs)
+  if not Bot.cur then return true end
+  local lim = resetLimit()
+  if Bot.lockResets < lim then Bot.lockAcc = 0; Bot.lockResets = Bot.lockResets + 1 end
+  if Bot.lockResets >= lim then return Bot.exhaustLockReset(lockMs) end
+  return true
+end
+-- 成功旋转（±1 为 SRS/SRS+，dir==2/-2 为 KICK_180 六段；O 块原地成功且姿态不变）。
+-- 与玩家 tryRotate / tryRotate180 / engine fieldTryRotate 共用同一批踢墙表。
+Bot.rotate = function(dir)
+  local c = Bot.cur
+  if not c or Bot.clearing then return false end
+  local lockMs = lockDelayMs()
+  if c.type == "O" then
+    Bot.lastAction, Bot.lastKick = "rotate", 0
+    Bot.touchLockReset(lockMs)
+    return true
+  end
+  local turn180 = (dir == 2 or dir == -2 or dir == 180)
+  local from = c.rot
+  local to = turn180 and ((from + 2) % 4) or ((from + dir + 4) % 4)
+  local tbl
+  if turn180 then tbl = KICK_180[tostring(from) .. tostring(to)] or KICK_180["02"]
+  else tbl = kickTable(c.type)[tostring(from) .. tostring(to)] end
+  for i, k in ipairs(tbl or {}) do
+    if botFits(c.type, to, c.x + k[1], c.y + k[2]) then
+      c.x, c.y, c.rot = c.x + k[1], c.y + k[2], to
+      Bot.lastAction = "rotate"
+      Bot.lastKick = turn180 and 0 or (i - 1)
+      Bot.touchLockReset(lockMs)
+      return true
+    end
+  end
+  return false
+end
+
+botSpawn = function(type, fromHold)
+  -- 规则预设的出块门控：只挡「从队列出新块」；被挡进入 spawnHold，解除当帧立即出块（不重走出块间隔）。
+  if not fromHold and type == nil and Bot.turnBlocked() then Bot.spawnHold = true; return end
+  Bot.spawnHold = false
   if not fromHold and Bot.pending > 0 then
     local g = Bot.pending
     Bot.pending = 0
     if botRiseGarbage(g, math.floor(garbRand() * COLS)) then return end
+    if Bot.over then return end
   end
   botEnsureQueue()
   local t = type
@@ -1578,16 +1792,22 @@ botSpawn = function(type, fromHold)
     table.remove(Bot.queueEnd, 1)
   end
   local spot = findSpawnSpotOn(Bot.board, t, 0)
-  if not spot then Bot.over = true; return end
+  -- 与玩家侧同口径：clutchPending 表示上一次锁定消了行，Hold 换出的块生成区被堵时同样可以继续上抬。
+  if not spot and Bot.clutchPending then spot = findSpawnClutchOn(Bot.board, t, 0) end
+  if not spot then Bot.over = true; Bot.cur = nil; return end
   -- ★ 落块数只统计「已经落下的块」（和玩家侧 pieces 同口径、也和面板显示一致）；
   --   出块计数单独用 Bot.spawned（只用来给格子发唯一 id，不显示）。
   Bot.spawned = (Bot.spawned or 0) + 1
   Bot.lastSpawnMs = Bot.clockMs or 0
   Bot.cur = { type = t, rot = spot.rot, x = spot.x, y = spot.y, uid = Bot.spawned }
   Bot.curSpawn = { rot = spot.rot, x = spot.x, y = spot.y }
-  Bot.lastAction, Bot.lastKick = "spawn", spot.kick or 0   -- engine.js:1073
-  -- 出块时重置下落 / 锁定累计（和玩家侧 spawn 一致：engine.js spawn 里 gravityAcc/lockAcc 清零）
-  Bot.gravityAcc, Bot.lockAcc = 0, 0
+  Bot.lastAction, Bot.lastKick = "spawn", spot.kick or 0
+  -- 出块时重置整块落块状态（engine fieldResetLockState）：重力/锁定累计、重置次数、最低行、
+  -- 贴地/强制下落/待原地锁定全部清零；动作冷却 actWaitMs 不因出块清零（与 engine vsBotTickAt 一致）。
+  Bot.gravityAcc, Bot.lockAcc, Bot.lockResets = 0, 0, 0
+  Bot.lockFloorRow = fieldLowestRowOn(Bot.cur)
+  Bot.grounded, Bot.forcedFall, Bot.forceLock = false, false, false
+  Bot.gravityDroppedTick = false
   if not fromHold then Bot.canHold = true end
   Bot.plan, Bot.planIdx, Bot.actAcc = nil, 1, 0
   Bot.planCo = nil   -- 丢弃上一步未算完的分片计划
@@ -1599,15 +1819,8 @@ botLock = function()
   local c0 = Bot.cur
   -- ★ T-Spin 必须在写入方块**之前**判定（engine.js:1559 先 detectSpin 再写盘）：
   -- 否则 T 朝下时它自己的两个上角会被算成"已填"，判定就错了。
-  local spin = { spin = false, mini = false }
-  if c0.type == "T" and Bot.lastAction == "rotate" then
-    local cs = tSpinCornersOn(Bot.board, c0.rot, c0.x, c0.y)
-    if cs.filled >= 3 then
-      local mini = not cs.frontBoth
-      if Bot.lastKick == 4 then mini = false end
-      spin = { spin = true, mini = mini }
-    end
-  end
+  -- 与玩家 detectSpin() 共用同一份 detectSpinOn：T 三角优先 → All-Mini 不可动回退。
+  local spin = detectSpinOn(Bot.board, c0.type, c0.rot, c0.x, c0.y, Bot.lastAction, Bot.lastKick, tune.allMini == true)
   Bot.spinLast = spin
   Bot.pieces = Bot.pieces + 1      -- 落块数 = 已落下的块（面板显示的就是这个）
   for _, p in ipairs(occupied(c0.type, c0.rot, c0.x, c0.y)) do
@@ -1660,6 +1873,9 @@ botLock = function()
   end
   Bot.cur = nil
   Bot.sinceLockMs = 0
+  Bot.grounded, Bot.forcedFall, Bot.forceLock, Bot.gravityDroppedTick = false, false, false, false
+  -- clutchPending 只在锁定时按本次是否消行刷新；消行后到下一次锁定前，正常出块与 Hold 换牌被堵都可 Clutch。
+  Bot.clutchPending = (n > 0)
   if n > 0 then
     Bot.clearing, Bot.clearAcc = full, 0
   else
@@ -1671,7 +1887,7 @@ botLock = function()
     Bot.staged = Bot.staged or {}
     local left = resolveAttack(Bot.atkQueue, Bot.staged, playerAtk, playerAtkStaged, atk)
     print(string.format("BOT ATK %d%s → 玩家待受 %d", left,
-      (spin.spin and (spin.mini and " (T-Spin Mini)" or " (T-Spin)") or "")
+      (spin.spin and (" (" .. spinDisplayText(spin) .. ")") or "")
         .. (ppsAtkStagedMode() and " [500ms 待生效]" or ""), #playerAtk))
   elseif n == 0 and #Bot.atkQueue > 0 then
     local g = table.remove(Bot.atkQueue, 1)
@@ -1703,33 +1919,28 @@ end
 local function botDo(act)
   local c = Bot.cur
   if c == nil then return end
-  if act == "left" then
-    if botFits(c.type, c.rot, c.x - 1, c.y) then c.x = c.x - 1; Bot.lastAction = "move" end
-  elseif act == "right" then
-    if botFits(c.type, c.rot, c.x + 1, c.y) then c.x = c.x + 1; Bot.lastAction = "move" end
-  elseif act == "soft" then
-    if botFits(c.type, c.rot, c.x, c.y + 1) then c.y = c.y + 1; Bot.lastAction = "move" end
-  elseif act == "cw" or act == "ccw" then
-    local dir = (act == "cw") and 1 or -1
-    local from = c.rot
-    local to = (from + dir + 4) % 4
-    local tbl = kickTable(c.type)[tostring(from) .. tostring(to)]
-    for ki, k in ipairs(tbl or {}) do
-      if botFits(c.type, to, c.x + k[1], c.y + k[2]) then
-        c.x, c.y, c.rot = c.x + k[1], c.y + k[2], to
-        -- T-Spin 判定要用「最后一次动作是旋转」+「第几号踢墙」（engine.js lastAction/lastKick）。
-        -- 引擎 BOT 侧 lastKick 是 indexOf 的 0 基结果，所以这里 ki-1（Mini 规则比的是 ==4）。
-        Bot.lastAction, Bot.lastKick = "rotate", ki - 1
-        break
-      end
+  if act == "left" or act == "right" then
+    local dx = (act == "left") and -1 or 1
+    if botFits(c.type, c.rot, c.x + dx, c.y) then
+      c.x = c.x + dx
+      Bot.lastAction = "move"
+      Bot.touchLockReset(lockDelayMs())   -- 成功横移消耗一次重置；耗尽转强制下压/原地锁定
     end
+  elseif act == "soft" then
+    -- 与玩家按住软降一格同义：走 fieldSoftDropActionOn（不叠加自然重力、不置 move）
+    Bot.drop()
+  elseif act == "cw" or act == "ccw" then
+    Bot.rotate((act == "cw") and 1 or -1)
+  elseif act == "180" or act == "flip" then
+    -- BOT 与玩家 flip 共用 KICK_180 六段踢墙；成功 lastKick 固定 0、消耗一次锁定重置。
+    Bot.rotate(2)
   elseif act == "hold" then
     if Bot.canHold then
       local prev = Bot.holdType
       Bot.holdType = c.type
       Bot.canHold = false
       Bot.cur = nil
-      botSpawn(prev, true)
+      botSpawn(prev, true)   -- Hold 换牌只重新生成块（可 Clutch），不抬垃圾
     end
   elseif act == "hard" then
     -- 和 engine.js 一致：硬降真的移动了才把 lastAction 改成 "drop"
@@ -1743,70 +1954,121 @@ local function botDo(act)
   end
 end
 
+Bot.doAction = botDo   -- 测试/诊断出口：与 botTick 执行单步动作同一函数
 -- 对手每帧推进（消行等待 → 出块间隔 → 按节拍执行规划动作）
 -- PPS 控速：相邻两次**出块**之间至少 1000/pps 毫秒。
 -- 注意必须是「出块→出块」：如果按「落锁→出块」算，BOT 规划+执行动作的时间会叠加在
 -- 等待之外，实际速度就掉到设定值的一半（实测 1.2 只有 0.85）。这里 PPS 是**上限**。
-local function botPpsWaitOk()
-  if tune.vsPreset ~= "pps" then return true end
-  local pps = math.max(0.2, math.min(8, tonumber(tune.vsPps) or 1.2))
-  local gap = (Bot.clockMs or 0) - (Bot.lastSpawnMs or -1e9)
-  return gap >= (1000 / pps)
-end
-
-function botTick(dt)
-  if not Bot.on or Bot.over or over then return end
-  -- 两个时钟：sinceLockMs（距上次落锁）/ clockMs（全局累计，用于出块节拍）
-  Bot.sinceLockMs = (Bot.sinceLockMs or 0) + dt
-  Bot.clockMs = (Bot.clockMs or 0) + dt
+-- 对手场地每帧推进（移植 engine.js makeBotField F.update，与玩家主循环同一套共享规则）：
+--   开头处理 forceLock（重置耗尽且下方完全堵住 → 原地锁定）；
+--   消行 220ms 动画 → 塌陷 → 进入 spawnWait → 满 80ms → 被 lead/alt 挡则 spawnHold，否则出块；
+--   spawnHold 解除当帧立即出块、不重走出块间隔；
+--   强制下落每帧最多 20 格，落到新最低补满重置，还需继续才提前结束本帧；
+--   PPS/混战 1G：与玩家同一份 fieldStepFall（同一 gravityAcc/lockAcc、同一速度与锁定延迟）。
+Bot.update = function(dt)
+  if not Bot.on or Bot.over then return end
+  Bot.gravityDroppedTick = false
+  if Bot.forceLock then
+    Bot.forceLock = false
+    if Bot.cur and not Bot.clearing then botLock() end
+    return
+  end
   if Bot.clearing ~= nil then
     Bot.clearAcc = Bot.clearAcc + dt
     if Bot.clearAcc >= tune.clearWait then
       botCollapse()
-      Bot.clearing = nil
-      Bot.spawnWait = 0
+      Bot.clearing, Bot.clearAcc, Bot.spawnWait = nil, 0, 0
     end
     return
   end
   if Bot.spawnWait ~= nil then
     Bot.spawnWait = Bot.spawnWait + dt
     if Bot.spawnWait >= math.max(0, tune.spawnWait) then
-      if not botPpsWaitOk() then return end   -- 出块间隔没到：继续等（消行/出块等待已走完）
       Bot.spawnWait = nil
-      botSpawn(nil)
+      if Bot.turnBlocked() then Bot.spawnHold = true else botSpawn(nil) end
     end
     return
   end
+  if Bot.spawnHold then
+    if not Bot.turnBlocked() then Bot.spawnHold = false; botSpawn(nil) end
+    return
+  end
+  -- 空场（开局 / 上一块已锁定且窗口走完）：直接出下一块；被 lead/alt 挡则进 spawnHold。
   if Bot.cur == nil then
-    -- ★ PPS 控速只限制「每块之间的最小间隔」，等价于 engine.js 的「下一块不早于 …」。
-    -- 之前把节流放在动作/规划之前，等于每块额外多等 1000/pps，实际速度只有设定值的一半。
-    if not botPpsWaitOk() then return end
-    botSpawn(nil)
+    if Bot.turnBlocked() then Bot.spawnHold = true else botSpawn(nil) end
     return
   end
-  -- ★ 混战场地规则（PPS 控速）下对手也有重力：engine.js BotField.gravityOn = versusPpsFieldRules()
-  -- 即「1 级重力 1000ms/格 + 锁定 500ms」，对手的块会自己往下掉、落地后自动锁定。
-  if not endlessRules() and Bot.cur ~= nil then
-    Bot.gravityAcc = (Bot.gravityAcc or 0) + dt
-    local iv = speedMs()
-    if Bot.gravityAcc >= iv then
-      Bot.gravityAcc = 0
-      if botFits(Bot.cur.type, Bot.cur.rot, Bot.cur.x, Bot.cur.y + 1) then
-        Bot.cur.y = Bot.cur.y + 1
-        Bot.lockAcc = 0
-        Bot.lastAction = "fall"
-      end
+  if Bot.forcedFall and Bot.cur then
+    local c = Bot.cur
+    local steps = 0
+    while steps < 20 and fieldLowestRowOn(c) <= Bot.lockFloorRow and botFits(c.type, c.rot, c.x, c.y + 1) do
+      c.y = c.y + 1; steps = steps + 1
     end
-    if not botFits(Bot.cur.type, Bot.cur.rot, Bot.cur.x, Bot.cur.y + 1) then
-      Bot.lockAcc = (Bot.lockAcc or 0) + dt
-      if Bot.lockAcc >= tune.lock then
-        botLock()
-        return
-      end
+    Bot.gravityAcc = 0
+    Bot.lockAcc = 0
+    local low = fieldLowestRowOn(c)
+    if low > Bot.lockFloorRow then
+      Bot.forcedFall = false
+      Bot.lockFloorRow = low
+      Bot.lockResets = 0
+    elseif botFits(c.type, c.rot, c.x, c.y + 1) then
+      Bot.forcedFall = true
+      return
     else
-      Bot.lockAcc = 0
+      Bot.forcedFall = false
+      Bot.lockAcc = lockDelayMs()
+      Bot.forceLock = true
     end
   end
+  -- PPS / 混战规则下对手也有重力（lead/alt 的 0G 无限锁定不进入）：与玩家共用同一套下落与锁定参数。
+  if (not endlessRules()) and Bot.cur ~= nil then
+    local iv, lockMs = speedMs(), lockDelayMs()
+    if iv > 0 and iv < math.huge then
+      Bot.gravityActive = true
+      Bot.gravityAcc = math.min(Bot.gravityAcc, iv)
+      Bot.gravityAcc = Bot.gravityAcc + dt
+      local maxSteps = math.max(1, math.ceil(dt / iv) + 2)
+      local steps = 0
+      while Bot.gravityAcc >= iv and steps < maxSteps do
+        Bot.gravityAcc = Bot.gravityAcc - iv
+        if not Bot.dropOne() then Bot.gravityAcc = 0; break end
+        steps = steps + 1
+      end
+      if Bot.gravityAcc >= iv and steps >= maxSteps then Bot.gravityAcc = 0 end
+      Bot.grounded = not (Bot.cur ~= nil and botFits(Bot.cur.type, Bot.cur.rot, Bot.cur.x, Bot.cur.y + 1))
+      if Bot.grounded then
+        Bot.gravityAcc = 0
+        Bot.lockAcc = Bot.lockAcc + dt
+        if Bot.lockAcc >= lockMs then botLock() end
+      end
+      Bot.gravityActive = false
+    end
+  end
+end
+
+function botTick(dt)
+  if not Bot.on or Bot.over or over then return end
+  -- sinceLockMs / clockMs 仅为历史统计保留；规则时钟统一读 playMs（与玩家同帧同一时刻）。
+  Bot.sinceLockMs = (Bot.sinceLockMs or 0) + dt
+  Bot.clockMs = (Bot.clockMs or 0) + dt
+  Bot.update(dt)
+  if Bot.over or over then return end
+  -- PPS 平均输入锁（engine.js versusBotPpsLocked）：每落下一块按「本局已锁块数 / 活动秒」对比目标 PPS，
+  -- 超速只推后下一次输入解锁时刻；冻结的只是动作，重力 / 出块 / 成熟 / 锁定照常。
+  if Bot.pieces ~= Bot.seenPieces then
+    Bot.seenPieces = Bot.pieces
+    local pps = math.max(0.2, math.min(8, tonumber(tune.vsPps) or 1.2))
+    local sec = math.max(0.001, playMs / 1000)
+    if Bot.seenPieces / sec > pps then
+      Bot.actLockMs = playMs + math.max(0, (Bot.seenPieces / pps - sec) * 1000)
+    end
+  end
+  if tune.vsPreset == "pps" and playMs < (Bot.actLockMs or 0) then return end
+  if Bot.cur == nil then return end
+  if tune.vsPreset == "lead" and Bot.pieces - pieces >= 2 then return end
+  -- 每帧最多执行一个动作（engine tickBot：先按动作冷却倒计时；到点才出手）。
+  Bot.actWaitMs = (Bot.actWaitMs or 0) - dt
+  if Bot.actWaitMs > 0 then return end
   -- ------------------------------------------------------------------ 规划（时间分片）
   -- 千星只有客户端 Lua（服务端只有节点图），规划器搬不到服务端，只能在这里跑。
   -- 为避免「一次 plan 卡住整帧」，把 plan 放进协程，每帧只给 BOT_PLAN_BUDGET_MS 毫秒预算，
@@ -1946,18 +2208,20 @@ function botTick(dt)
     end
   end
   if Bot.plan == nil then return end   -- 还在算（对手原地等待）
-  Bot.actAcc = Bot.actAcc + dt
-  local plan = Bot.plan   -- 固定这一块的计划：hold 换牌会把它置 nil（新块要重新规划）
-  while Bot.cur ~= nil and Bot.plan == plan and Bot.planIdx <= #plan do
-    local act = plan[Bot.planIdx]
-    local cost = (act == "soft") and BOT_SOFT_MS or BOT_ACT_MS
-    if Bot.actAcc < cost then break end
-    Bot.actAcc = Bot.actAcc - cost
+  -- 每帧最多执行一个动作（engine tickBot）：计划按顺序逐条应用；旧计划在换块 / hold 换牌后已由
+  -- botSpawn 置 nil，本帧不会拿旧动作或兜底硬降去操作新块。
+  local act = nil
+  if Bot.planIdx <= #Bot.plan then
+    act = Bot.plan[Bot.planIdx]
     Bot.planIdx = Bot.planIdx + 1
-    botDo(act)
+  else
+    act = "hard"   -- 规划用完了还没落块：兜底硬降（规划器本来就会以 hard 结尾）
   end
-  -- 规划用完了还没落块：补一次硬降（规划器本来就会以 hard 结尾，这里只是兜底）
-  if Bot.cur ~= nil and Bot.plan == plan and Bot.planIdx > #plan then botDo("hard") end
+  Bot.actAcc = 0
+  botDo(act)
+  -- 动作节拍（engine.js botActionTickMs）：所有动作（含 soft）统一基础节拍 30ms，
+  -- 不再跟随玩家 SDF / 自然重力（旧实现 soft 读 softFallIntervalMs()）。
+  Bot.actWaitMs = botActionTickMs(act)
 end
 
 function botStart(kind, seed)
@@ -2103,10 +2367,9 @@ DBG.lastLogSec = -1
 local function update(dt)
   -- 千星 OnUpdate(dt) 是「秒」；engine.js 全部按毫秒，这里统一换成毫秒
   dt = (dt or 0) * 1000
-  -- engine.js:2148：单帧最多按 100ms 结算。卡顿 / 切后台回来时不会把一大段时间
+  -- engine.js：单帧最多按 100ms 结算。卡顿 / 切后台回来时不会把一大段时间
   -- 一次性灌进重力与 DAS，否则会「一下掉好几格 / 一次滑好几格」。
   if dt > 100 then dt = 100 end
-  matureAtkStaged()   -- 混战规则：把到点的 500ms 待生效攻击转成真攻击
   DBG.frame = DBG.frame + 1
   local secNow = math.floor(playMs / 1000)
   if secNow ~= DBG.lastLogSec then
@@ -2115,9 +2378,22 @@ local function update(dt)
       cur and (cur.type .. "@" .. cur.x .. "," .. cur.y) or "-", gravityAcc, lockAcc, tostring(spawnWait), tostring(over)))
   end
   if not running or paused or over then refreshView(); return end
-  -- 对手场地：与 engine.js 一致 —— 倒计时期间整个循环在 playMs/tickBot 之前就 return 了
-  -- （engine.js:2151 `if(countdownActive){ updateHud(); draw(); drawMini(); return; }`）
-  if Bot.on and not countdownActive then
+  -- 倒计时：只推进倒计时本身与 DAS 充能；playMs 不涨（用时不含这 3 秒），对手也不动。
+  if countdownActive then
+    countdownMs = countdownMs + dt
+    updateHeldClock(dt)
+    local n = 3 - math.floor(countdownMs / 1000)
+    if n ~= countdownN then countdownN = n end
+    if countdownMs >= COUNT_MS then
+      countdownActive = false
+      spawnFirstAfterCountdown()
+    end
+    refreshView()
+    return
+  end
+  -- 与 engine.js loop 一致：每帧先玩家（A）后 BOT（B），所有提前 return 的帧也要让对手推进。
+  local function frameBot()
+    if not Bot.on then return end
     -- 包一层 pcall：BOT 内部任何异常都不该让对手「悄悄冻住」——
     -- 第一次出错就把原因打进日志（真机上这是唯一能看到的线索）
     local okB, errB = pcall(botTick, dt)
@@ -2129,63 +2405,65 @@ local function update(dt)
       over = true; running = false; vsResult = "win"
       print("VS WIN（对手顶出）")
       if view.setOver then view.setOver(true) end
-      refreshView()
-      return
     end
   end
-  if countdownActive then
-    -- 倒计时只推进倒计时本身：playMs 不涨（「用时」不含这 3 秒），对手也不动
-    countdownMs = countdownMs + dt
-    -- ★ 倒计时里也要蓄 DAS（按住方向键就在充能；原版 updateHeldClock 按时间算，倒计时自然会计入）
-    updateHeldClock(dt)
-    local n = 3 - math.floor(countdownMs / 1000)
-    if n ~= countdownN then countdownN = n end
-    if countdownMs >= COUNT_MS then
-      countdownActive = false
-      spawnFirstAfterCountdown()
-    end
-    refreshView()
-    return
-  end
+  -- 重置耗尽且无法下压：本帧开头原地锁定（玩家与 BOT 同规则；Web 在此分支不推进 playMs）。
   if forceLock then
     forceLock = false
     if cur and not clearing then lockPiece() end
-    return
-  end
-  playMs = playMs + dt
-  if clearing or spawnWait ~= nil or spawnHold then
-    if clearing then clearAcc = clearAcc + dt
-    elseif spawnWait ~= nil then spawnWait = spawnWait + dt end
-    if clearing and clearAcc >= tune.clearWait then
-      collapseRows()
-      clearing = nil
-      resolvePreInput()
-    elseif (not clearing) and spawnWait ~= nil and spawnWait >= math.max(0, tune.spawnWait) then
-      spawnWait = nil
-      resolvePreInput()
-    end
+    frameBot()
     refreshView()
     return
   end
-  if not cur then forcedFall = false; refreshView(); return end
+  -- 统一活动时钟：本帧玩家与 BOT 的所有操作 / 到期结算看到同一个 playMs（不再 BOT 先用上一帧时间）。
+  playMs = playMs + dt
+  -- 到点即结算：玩家与 BOT 的所有 at <= playMs 的待生效波搬入各自真攻击条（同一截止时刻）。
+  matureAtkStaged()
+  -- 出块窗口（玩家与 BOT 同一顺序）：消行动画 clearWait → 塌陷并进入 spawnWait → 满 spawnWait →
+  -- 被 lead/alt 挡住则 spawnHold，否则出块/预结算。消行后也必须等完整 spawnWait，不再塌陷当帧立即出块。
+  if clearing or spawnWait ~= nil or spawnHold then
+    if clearing then
+      clearAcc = clearAcc + dt
+      if clearAcc >= tune.clearWait then
+        collapseRows()
+        clearing, clearAcc, spawnWait = nil, 0, 0
+      end
+    elseif spawnWait ~= nil then
+      spawnWait = spawnWait + dt
+      if spawnWait >= math.max(0, tune.spawnWait) then
+        spawnWait = nil
+        if playerSpawnBlocked() then spawnHold = true else resolvePreInput() end
+      end
+    elseif spawnHold then
+      if not playerSpawnBlocked() then spawnHold = false; resolvePreInput() end
+    end
+    frameBot()
+    refreshView()
+    return
+  end
+  if not cur then forcedFall = false; frameBot(); refreshView(); return end
 
+  -- 强制下落（与 BOT fieldStepForcedFall 同规则）：一帧最多 20 格；落到新最低补满重置，
+  -- 仍需继续才提前结束本帧；完全堵住写 forceLock 并由下一次 update 开头原地锁定。
   if forcedFall then
     local steps = 0
     while steps < 20 and pieceLowestRow() <= lockFloorRow and fits(cur.type, cur.rot, cur.x, cur.y + 1) do
       cur.y = cur.y + 1; steps = steps + 1
     end
-    gravityAcc = 0
-    lockAcc = 0
+    gravityAcc, lockAcc = 0, 0
     releaseWallBlock()
-    if pieceLowestRow() > lockFloorRow then
+    local low = pieceLowestRow()
+    if low > lockFloorRow then
       forcedFall = false
-      lockFloorRow = pieceLowestRow()
+      lockFloorRow = low
       lockResets = 0
     elseif fits(cur.type, cur.rot, cur.x, cur.y + 1) then
+      forcedFall = true
+      frameBot()
       refreshView(); return
     else
       forcedFall = false
-      lockAcc = tune.lock
+      lockAcc = lockDelayMs()
       forceLock = true
     end
   end
@@ -2209,6 +2487,7 @@ local function update(dt)
   else
     fieldStepFall(softCatchUpFrame and 0 or dt, fallInterval(), lockDelayMs())
   end
+  frameBot()
   refreshView()
 end
 
@@ -2635,6 +2914,16 @@ _G.BF = {
   -- 纯函数（回归用）：攻击表 / Combo 附加攻击表 / 直接改等级
   attack = attackLines,
   comboAttack = comboAttack,
+  -- 计分入口（回归用：直接喂消行数 + spin 对象核对计分表 / lastClearInfo）
+  applyScore = applyScore,
+  -- 共享 Spin 规则 / 软降节拍 / 文案颜色（engine.js 同名纯函数）
+  isImmobileOn = isImmobileOn,
+  detectSpinOn = detectSpinOn,
+  spinDisplayText = spinDisplayText,
+  spinColorOf = spinColorOf,
+  softDropIntervalMs = softDropIntervalMs,
+  softFallIntervalMs = softFallIntervalMs,
+  botActionTickMs = botActionTickMs,
   setLevel = function(v) level = v end,
   raiseGarbage = function(n)
     playerGarbagePending = playerGarbagePending + math.max(1, math.floor(n or 1))

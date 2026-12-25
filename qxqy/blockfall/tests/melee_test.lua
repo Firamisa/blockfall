@@ -246,6 +246,14 @@ check("联机大厅：名字+胜场在各自场地下方；准备状态在对手
   and string.find(ov.body or "", "你 ·", 1, true) == nil,
   tostring(ov.body) .. " | " .. tostring(ni0.botCenterText) .. " | " .. tostring(ni0.myWinsText))
 check("联机大厅：未准备时还没有发 R 信号", findSignal(0, "R|") == nil)
+do
+  local keepSeat = playerVars.BF_Seat
+  playerVars.BF_Seat = nil
+  local sp = BF.settlePayload(0)
+  check("联机未读到 BF_Seat 时不再把所有客户端都当成玩家1（结算第7参数送0暴露配置问题）",
+    sp[7] == 0, tostring(sp[7]))
+  playerVars.BF_Seat = keepSeat
+end
 BF.tickFrame(0.016)
 local tbLobby = BF.topButtons()
 check("多人联机大厅：顶栏「暂停」按钮整组隐藏（底色/文字/热区），菜单/设置仍可见",
@@ -513,6 +521,10 @@ do
   clearSignals()
   BF.reset(true)                              -- 保留联机状态，只重开场地
   fire("BF_Hit", { 1, "A|" .. peerTok .. "|" .. myTok })   -- 先来 1 行 → 等它成熟进攻击条
+  local fl = BF.panelFlashInfo()
+  check("受击高亮：只亮对手场地外框，内部底板与棋盘保持深色",
+    fl.outer == "a89a2e" and fl.inner == "12172e" and fl.board == "080b18",
+    tostring(fl.outer) .. "/" .. tostring(fl.inner) .. "/" .. tostring(fl.board))
   for i = 1, 12 do BF.update(0.05) end
   check("抵消：先有已生效攻击 1 行", #BF.atkQueue() == 1 and BF.atkQueue()[1] == 1)
   fire("BF_Hit", { 2, "A|" .. peerTok .. "|" .. myTok })   -- 再有 2 行待生效
@@ -647,6 +659,22 @@ do
   finishCountdown()
   local wins0 = BF.wins()
   clearSignals()
+  -- 回归：对手面板的 botCells 是差分显隐。结束回大厅 showBotPanel(true) 统一显示所有格后，
+  -- 旧的 view.botKey 不能让其重新露出以前已经隐藏的块（真机反馈“结束时对手场地显示不对”）。
+  do
+    local e10 = string.rep(".", 10)
+    local eRows = {}
+    for i = 1, 22 do eRows[i] = e10 end
+    local emptyB = table.concat(eRows, "/")
+    fire("BF_Hit", { 0, string.format("S|%s|70001|%s|T,0,3,20|11|2|900|0", peerTok, emptyB) })
+    BF.syncNetPanel()
+    local withCur = BF.botCellsVisible()
+    fire("BF_Hit", { 0, string.format("S|%s|70002|%s|-|11|2|900|0", peerTok, emptyB) })
+    BF.syncNetPanel()
+    local cleared = BF.botCellsVisible()
+    check("对手面板残留回归：先显示当前块、清空后显隐缓存一致（4 格→0 格）",
+      withCur == 4 and cleared == 0, tostring(withCur) .. "→" .. tostring(cleared))
+  end
   BF.setCell(19, 0, "J")
   BF.setCell(18, 9, "J")
   fire("BF_Hit", { 0, "O|" .. peerTok })
@@ -657,6 +685,9 @@ do
     and BF.ui() == "playing", tostring(info.lastResult) .. "/" .. tostring(info.lastPlace))
   check("结束后场地保留：对手顶出判胜后自己的最终场地还在", filledCount() > 0, tostring(filledCount()))
   BF.netSync()
+  BF.syncNetPanel()
+  check("对局结束回大厅：showBotPanel(true) 不会把先前隐藏的对手当前块重新露出",
+    BF.botCellsVisible() == 0, tostring(BF.botCellsVisible()))
   local ovWin = BF.overlayInfo()
   local niWin = BF.netInfo()
   check("自动回大厅：自己中央只显示「胜利」；对手中央只显示「第2名」；下方胜场更新",

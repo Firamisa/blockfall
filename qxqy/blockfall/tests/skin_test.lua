@@ -153,106 +153,165 @@ local function setupO()
   BF.refresh()
 end
 
+-- ------------------------------------------------------------ 新双层描边测试工具
+local PALETTE = { "2ee6f6", "4b7bff", "ffab3d", "ffd93d", "3ddc84", "c05cff", "ff5c7a", "7c8698" }
+local function near(a, b, tol) return math.abs(a - b) <= (tol or 0.01) end
+local function hitRGB(h, r, g, b, a)
+  return h ~= nil and h.r == r and h.g == g and h.b == b and (a == nil or h.a == a)
+end
+local function hitHex(h, hex, a)
+  local r, g, b = hex2rgb(hex)
+  return hitRGB(h, r, g, b, a)
+end
+local function topAt(px, py)
+  local hit = nil
+  for idx, c in ipairs(controls) do
+    if c.active and c.visible and type(c.imageColor) == "table" then
+      local x = c.px + _G.CANVAS_W / 2 - c.w / 2
+      local y = _G.CANVAS_H / 2 - c.py - c.h / 2
+      if px >= x and px < x + c.w and py >= y and py < y + c.h then
+        local col = c.imageColor
+        hit = { idx = idx, c = c, x = x, y = y, w = c.w, h = c.h,
+          r = col.r, g = col.g, b = col.b, a = col.a or 255 }
+      end
+    end
+  end
+  return hit
+end
+local function boardBases(hex, filter)
+  local out = {}
+  local r0, g0, b0 = shade(hex, 0.52)
+  for _, r in ipairs(rects()) do
+    if r.r == r0 and r.g == g0 and r.b == b0 and r.a == 255
+      and near(r.w, 49) and near(r.h, 49) and (filter == nil or filter(r)) then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+local function miniBases(hex, filter)
+  local out = {}
+  local r0, g0, b0 = shade(hex, 0.52)
+  for _, r in ipairs(rects()) do
+    if r.r == r0 and r.g == g0 and r.b == b0 and r.a == 255
+      and near(r.w, 48) and near(r.h, 48) and (filter == nil or filter(r)) then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+local function allBases(filter)
+  local out = {}
+  for _, hex in ipairs(PALETTE) do
+    for _, r in ipairs(boardBases(hex, filter)) do out[#out + 1] = r end
+  end
+  return out
+end
+local function allMiniBases(filter)
+  local out = {}
+  for _, hex in ipairs(PALETTE) do
+    for _, r in ipairs(miniBases(hex, filter)) do out[#out + 1] = r end
+  end
+  return out
+end
+local function fills(hex, alpha, filter)
+  local out = {}
+  local r0, g0, b0 = hex2rgb(hex)
+  for _, r in ipairs(rects()) do
+    if r.r == r0 and r.g == g0 and r.b == b0 and r.a == alpha
+      and r.w >= 35 and r.h >= 35 and r.w <= 48.5 and r.h <= 48.5
+      and (filter == nil or filter(r)) then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+local function minXY(list)
+  local x, y = 1e9, 1e9
+  for _, r in ipairs(list) do
+    if r.x < x then x = r.x end
+    if r.y < y then y = r.y end
+  end
+  return x, y
+end
+local function maxIndex(list)
+  local n = 0
+  for _, r in ipairs(list) do if r.c.id > n then n = r.c.id end end
+  return n
+end
+local function minIndex(list)
+  local n = 1e9
+  for _, r in ipairs(list) do if r.c.id < n then n = r.c.id end end
+  return n
+end
+local function trimmedFills(filter)
+  local n = 0
+  for _, hex in ipairs(PALETTE) do
+    for _, r in ipairs(fills(hex, 255, filter)) do
+      if r.w < 47.9 or r.h < 47.9 then n = n + 1 end
+    end
+  end
+  return n
+end
+
+-- 先核对预分配预算：桌面 1920 的 mock 完整构建后 4161 个控件（旧描边方案 4847；
+-- 双层描边 4153，2026-12-23 设置页新增「实机像素分辨率」一行 +8）。
+do
+check("控件预算：桌面布局 4161 个控件（旧描边方案同口径 4847；双层描边 + 新设置行）", #controls == 4161, #controls)
+  local oldBlackThin = 0
+  for _, c in ipairs(controls) do
+    if type(c.imageColor) == "table" then
+      local col = c.imageColor
+      if col.r == 0 and col.g == 0 and col.b == 0 and (c.w <= 4 or c.h <= 4) then
+        oldBlackThin = oldBlackThin + 1
+      end
+    end
+  end
+  check("旧方案 520 段棋盘池 / 84 段预览池 / 110+24 亮线池已移除", oldBlackThin == 0, oldBlackThin)
+  check("垃圾行描边：默认档为「每格」(cell)", BF.tune.garbageOutline == "cell",
+    tostring(BF.tune.garbageOutline))
+  BF.nav("settings")
+  local grayRow = BF.settingsRow("garbageOutline")
+  local grayTx = grayRow ~= nil and BF.settingText(grayRow) or nil
+  check("设置页：垃圾行描边默认显示「每格」", grayTx == "每格", tostring(grayTx))
+  BF.nav("menu")
+end
+
+-- ⑪ 一组 O 块：底层 4 个 49×49 描边方块，上层 4 个纯色格，外露边 2px
 do
   setupO()
-  local rs = rects()
-  local cellsN, byRows = 0, {}
-  for _, r in ipairs(rs) do
-    if isCell(r) and inBoard(r) then
-      cellsN = cellsN + 1
-      byRows[math.floor(r.y)] = r
-    end
-  end
-  check("描边：盘面上 4 个格子都画出来了", cellsN >= 4, cellsN)
+  local basesO = boardBases("ffd93d", inBoard)
+  local fillsO = fills("ffd93d", 255, inBoard)
+  check("O 块：底层 4 个描边正方形", #basesO == 4, #basesO)
+  check("O 块：上层 4 个纯色格（几何缩放但颜色不变）", #fillsO == 4, #fillsO)
+  local x0, y0 = minXY(basesO)
+  local br, bg, bb = shade("ffd93d", 0.52)
+  local function edge(px, py) return hitRGB(topAt(px, py), br, bg, bb, 255) end
+  local function col(px, py) return hitHex(topAt(px, py), "ffd93d", 255) end
+  check("外露左/上沿各 2px 描边，第三像素回到纯色",
+    edge(x0 + 0.5, y0 + 20) and edge(x0 + 1.5, y0 + 20) and col(x0 + 2.5, y0 + 20)
+    and edge(x0 + 20, y0 + 0.5) and edge(x0 + 20, y0 + 1.5) and col(x0 + 20, y0 + 2.5))
+  check("外露右/下沿各 2px 描边（含跨边界的 1px），回退后回到纯色",
+    edge(x0 + 95.5, y0 + 20) and edge(x0 + 96.5, y0 + 20) and col(x0 + 94.5, y0 + 20)
+    and edge(x0 + 20, y0 + 95.5) and edge(x0 + 20, y0 + 96.5) and col(x0 + 20, y0 + 94.5))
+  check("同组内部没有四宫格线（横/纵格缝仍是纯色）",
+    col(x0 + 48.5, y0 + 20) and col(x0 + 20, y0 + 48.5))
+  check("底层索引全部早于上层纯色格（后创建在上，纯色盖住描边内部）",
+    maxIndex(basesO) < minIndex(fillsO), string.format("base#%d fill#%d", minIndex(fillsO), maxIndex(basesO)))
+end
 
-  -- ① 纵向渐变：同一块上面一行比下面一行亮
-  local rowTop, rowBot
-  for y, r in pairs(byRows) do
-    if r.r > 200 and r.b < 120 then           -- O 块是黄色系
-      if rowTop == nil or y < rowTop.y then rowTop = r end
-      if rowBot == nil or y > rowBot.y then rowBot = r end
-    end
-  end
-  check("描边：找到了 O 块的两行格子", rowTop ~= nil and rowBot ~= nil and rowTop.y ~= rowBot.y)
-  if rowTop and rowBot then
-  -- 用户 2026-12-14 反馈「块内不要渐变」→ 现在整块纯色（K.OL_GRADIENT = false）
-  check("描边：块内是纯色，不做纵向渐变（两行同色）", rowTop.r == rowBot.r,
-      string.format("top=%d bot=%d", rowTop.r, rowBot.r))
-  end
-
-  -- ② 外轮廓：颜色 = O 色 × 0.52、2px 厚；一个 2×2 块 = 4 段（上/下/左/右）
-  local er, eg, eb = shade("ffd93d", 0.52)
-  local border = {}
-  for _, r in ipairs(rs) do
-    if inBoard(r) and r.r == er and r.g == eg and r.b == eb and (r.w <= 3 or r.h <= 3) then
-      border[#border + 1] = r
-    end
-  end
-  check("描边：外轮廓段数是 4（2×2 块 = 上/下/左/右各一段）", #border == 4, #border)
-  local thickOk = true
-  for _, r in ipairs(border) do
-    if (r.h <= 3 and math.abs(r.h - 2) > 0.6) or (r.w <= 3 and math.abs(r.w - 2) > 0.6) then thickOk = false end
-  end
-  check("描边：线宽 2px", thickOk)
-  -- 四条边必须紧贴格子边界、厚 2px（用户报过「顶 1px / 底 3px」）
-  if #border == 4 then
-    local top, bot, left, right
-    for _, r in ipairs(border) do
-      if r.w > 3 then
-        if top == nil or r.y < top.y then top = r end
-        if bot == nil or r.y > bot.y then bot = r end
-      else
-        if left == nil or r.x < left.x then left = r end
-        if right == nil or r.x > right.x then right = r end
-      end
-    end
-    -- 格子自己的像素边界（用格子控件算，不能用描边控件算，否则是自证）
-    local cellRight, cellBot = -1e9, -1e9
-    for _, r in ipairs(rs) do
-      if isCell(r) and inBoard(r) then
-        if r.x + r.w > cellRight then cellRight = r.x + r.w end
-        if r.y + r.h > cellBot then cellBot = r.y + r.h end
-      end
-    end
-    check("描边：上下左右四边都正好 2px",
-      top.h == 2 and bot.h == 2 and left.w == 2 and right.w == 2,
-      string.format("top=%.0f bot=%.0f left=%.0f right=%.0f", top.h, bot.h, left.w, right.w))
-    -- 下沿/右沿跨过边界 1px：把边界上的 1px 网格线一起盖住（否则看着是 3px）
-    check("描边：下沿/右沿跨过格子边界 1px（盖住网格线）",
-      math.abs((bot.y + bot.h) - (cellBot + 1)) < 0.6
-        and math.abs((right.x + right.w) - (cellRight + 1)) < 0.6,
-      string.format("cellBot=%.0f botBottom=%.0f cellRight=%.0f rightRight=%.0f",
-        cellBot, bot.y + bot.h, cellRight, right.x + right.w))
-  end
-
-  -- ③ 上沿亮线：K.OL_TOPHL = false 时应该一条都没有
-  local hi = {}
-  for _, r in ipairs(rs) do
-    if inBoard(r) and r.r == 255 and r.g == 255 and r.b == 255 and r.a == 56
-      and math.abs(r.h - 2) < 0.6 then
-      hi[#hi + 1] = r
-    end
-  end
-  local hiDbg = {}
-  for i = 1, math.min(#hi, 4) do
-    hiDbg[#hiDbg + 1] = string.format("(%.0f,%.0f %.0fx%.0f)", hi[i].x, hi[i].y, hi[i].w, hi[i].h)
-  end
-  check("描边：上沿亮线已关闭（只留外圈描边）", #hi == 0, table.concat(hiDbg, " "))
-
-  -- ④ 幽灵块不描边：打开 ghost 后，幽灵格不该产生新的描边段
-  do
-    local before = #border
-    BF.tune.ghost = true
-    BF.setCurRaw("I", 0, 0, 22)
-    BF.refresh()
-    local n2 = 0
-    for _, r in ipairs(rects()) do
-      if inBoard(r) and r.r == er and r.g == eg and r.b == eb and (r.w <= 3 or r.h <= 3) then
-        n2 = n2 + 1
-      end
-    end
-    check("描边：幽灵块不参与描边（段数不变）", n2 == before, string.format("%d → %d", before, n2))
-  end
+-- 幽灵不画描边底层：原来的 8% 填充 + 16 条 1px 描边保持不变
+do
+  BF.tune.ghost = false
+  BF.refresh()
+  local before = #boardBases("2ee6f6")
+  BF.tune.ghost = true
+  BF.refresh()
+  local after = #boardBases("2ee6f6")
+  check("幽灵不增加描边底层（当前 I 仍为 4 个底层）", before == 4 and after == 4,
+    string.format("%d → %d", before, after))
+  BF.tune.ghost = false
+  BF.refresh()
 end
 
 -- ④b 幽灵块（engine.js ghostBlock）：8% 填充 + 1px（设备像素）50% 内描边
@@ -278,13 +337,17 @@ do
   end
   check("幽灵块：4 格 8% 填充（alpha 20）", fills == 4, fills)
   check("幽灵块：每格 4 条描边，共 16 条", #edges == 16, #edges)
-  local thinOk, longOk = true, true
+  local thinOk, longOk, hCount, vCount = true, true, 0, 0
   for _, r in ipairs(edges) do
     if math.abs(math.min(r.w, r.h) - 1) > 0.01 then thinOk = false end
-    if math.abs(math.max(r.w, r.h) - 47) > 0.01 then longOk = false end
+    local mx = math.max(r.w, r.h)
+    if math.abs(mx - 48) <= 0.01 then hCount = hCount + 1
+    elseif math.abs(mx - 46) <= 0.01 then vCount = vCount + 1
+    else longOk = false end
   end
   check("幽灵块：描边线宽 1px", thinOk)
-  check("幽灵块：描边长度与 strokeRect 内框同几何（47px）", longOk)
+  check("幽灵块：上下边整格宽 48px、左右边 46px（避开上下边角，不叠半透明）",
+    longOk and hCount == 8 and vCount == 8, string.format("h=%d v=%d", hCount, vCount))
   local perCellOk = #fillRects == 4
   for _, cell in ipairs(fillRects) do
     local n = 0
@@ -328,28 +391,50 @@ do
   check("幽灵块：关掉幽灵后填充和描边都不留残影", left == 0, left)
 end
 
--- ⑤ 空盘面（只剩当前块）：只有当前块自己的 4 段描边 + 1 段亮线
+
+-- 空盘面：仅当前 I，4 个底层正方形
 do
   BF.loadBoard(nil)
   BF.setCurRaw("I", 0, 0, 22)
   BF.tune.ghost = false
   BF.refresh()
-  local n, hi = 0, 0
-  for _, r in ipairs(rects()) do
-    if inBoard(r) and (r.w <= 3 or r.h <= 3) and not isGrid(r) then
-      if r.r == 255 and r.g == 255 and r.b == 255 and r.a == 56 then
-        hi = hi + 1
-      else
-        n = n + 1
-      end
-    end
-  end
-  check("描边：空盘面只剩当前块自己的 4 段描边（亮线已关闭）", n == 4 and hi == 0,
-    string.format("border=%d hi=%d", n, hi))
+  local ib = boardBases("2ee6f6", inBoard)
+  local ic = fills("2ee6f6", 255, inBoard)
+  check("空盘面：当前 I 为 4 个底层 + 4 个上层纯色格", #ib == 4 and #ic == 4,
+    string.format("base=%d fill=%d", #ib, #ic))
+  local x0, y0 = minXY(ib)
+  local br, bg, bb = shade("2ee6f6", 0.52)
+  check("空盘面：当前块顶边也由底层露出 2px",
+    hitRGB(topAt(x0 + 10, y0 + 0.5), br, bg, bb, 255)
+    and hitRGB(topAt(x0 + 10, y0 + 1.5), br, bg, bb, 255)
+    and hitHex(topAt(x0 + 10, y0 + 2.5), "2ee6f6", 255))
 end
 
--- ⑤b NEXT / HOLD 预览也有描边（原版 drawPieceInBox → drawPieceGroup，同一套皮肤）
+-- 相邻但属于不同组的同色 O：必须保留组间边界；同组内部仍无缝
 do
+  BF.loadBoard(nil)
+  BF.setCurRaw("I", 0, 0, 22)
+  BF.tune.ghost = false
+  for r = 18, 19 do
+    for c = 0, 1 do BF.setCell(r, c, "O"); BF.boardAt(r, c).id = 101 end
+    for c = 2, 3 do BF.setCell(r, c, "O"); BF.boardAt(r, c).id = 102 end
+  end
+  BF.refresh()
+  local ob = boardBases("ffd93d", inBoard)
+  check("两个相邻同色 O 组：各自 4 个底层（共 8）", #ob == 8, #ob)
+  local x0, y0 = minXY(ob)
+  local br, bg, bb = shade("ffd93d", 0.52)
+  check("不同组之间的边界保留描边像素", hitRGB(topAt(x0 + 96.5, y0 + 20), br, bg, bb, 255),
+    "缺少组间描边")
+  check("组内格缝仍为纯色（不是每格独立四边框）", hitHex(topAt(x0 + 48.5, y0 + 20), "ffd93d", 255))
+  BF.loadBoard(nil)
+  BF.refresh()
+end
+
+-- HOLD / NEXT：每块 4 个 48×48 描边底层（预览无跨边界 1px），上层格在轮廓处缩进
+do
+  local holdFilter = function(r) return r.x >= 440 and r.x < 700 and r.y > 60 and r.y < 300 end
+  local nextFilter = function(r) return r.x > 1200 and r.y > 60 and r.y < 1000 end
   BF.setMode("marathon")
   BF.loadBoard(nil)
   BF.setQueue({ "T", "L", "S", "Z", "I", "J", "O", "T" })
@@ -358,174 +443,155 @@ do
   BF.setCurRaw("I", 0, 3, 22)
   BF.tune.ghost = false
   BF.refresh()
-  local function countIn(fn)
-    local n = 0
-    for _, r in ipairs(rects()) do
-      if fn(r) and (r.w <= 3 or r.h <= 3) and not isGrid(r) then
-        if not (r.r == 255 and r.g == 255 and r.b == 255) then n = n + 1 end
-      end
-    end
-    return n
-  end
-  local nNext = countIn(function(r) return r.x > 1200 end)
-  local nHold = countIn(function(r) return r.x < 700 end)
-  check("描边：NEXT 预览有描边（每格一边，≥ 8 段）", nNext >= 8, nNext)
-  check("描边：HOLD 预览有描边（≥ 4 段）", nHold >= 4, nHold)
+  local hb = miniBases("ffd93d", holdFilter)
+  local hf = fills("ffd93d", 255, holdFilter)
+  check("HOLD O：4 个底层正方形 + 4 个上层纯色格", #hb == 4 and #hf == 4,
+    string.format("base=%d fill=%d", #hb, #hf))
+  local x0, y0 = minXY(hb)
+  local br, bg, bb = shade("ffd93d", 0.52)
+  local function edge(px, py) return hitRGB(topAt(px, py), br, bg, bb, 255) end
+  local function col(px, py) return hitHex(topAt(px, py), "ffd93d", 255) end
+  check("HOLD 预览四边各 2px 内描边，同组内部无缝",
+    edge(x0 + 0.5, y0 + 20) and col(x0 + 2.5, y0 + 20)
+    and edge(x0 + 95.5, y0 + 20) and col(x0 + 93.5, y0 + 20)
+    and edge(x0 + 20, y0 + 0.5) and col(x0 + 20, y0 + 2.5)
+    and edge(x0 + 20, y0 + 95.5) and col(x0 + 20, y0 + 93.5)
+    and col(x0 + 48.5, y0 + 20))
+  local nb = allMiniBases(nextFilter)
+  check("NEXT 五个槽：每槽 4 个底层，共 20 个", #nb == 20, #nb)
+  local tb = miniBases("c05cff", nextFilter)
+  check("NEXT 首槽 T：4 个底层", #tb == 4, #tb)
+  local tx0, ty0 = minXY(tb)
+  local tbr, tbg, tbb = shade("c05cff", 0.52)
+  check("NEXT 的 T 块：中心上格仍是 2px 顶边，上层缩进不破坏轮廓",
+    hitRGB(topAt(tx0 + 48 + 20, ty0 + 0.5), tbr, tbg, tbb, 255)
+    and hitHex(topAt(tx0 + 48 + 20, ty0 + 2.5), "c05cff", 255))
+  check("预览 z 序：底座在纯色格之前创建",
+    maxIndex(hb) < minIndex(hf) and maxIndex(tb) < minIndex(fills("c05cff", 255, nextFilter)),
+    string.format("HOLD base#%d fill#%d", maxIndex(hb), minIndex(hf)))
 
-  -- z 序：描边控件必须比预览格子**后创建**（后创建的盖在上面），否则会被卡片/格子盖住
-  local PALETTE = { "2ee6f6", "4b7bff", "ffab3d", "ffd93d", "3ddc84", "c05cff", "ff5c7a", "7c8698" }
-  local function isBorderCol(c)
-    for _, h in ipairs(PALETTE) do
-      local r, g, b = shade(h, 0.52)
-      if c.r == r and c.g == g and c.b == b then return true end
-    end
-    return false
-  end
-  local function zCheck(fn)
-    local maxCell, minEdge = 0, 1e9
-    for idx, c in ipairs(controls) do
-      if c.active and c.visible and type(c.imageColor) == "table" then
-        local x = c.px + _G.CANVAS_W / 2 - c.w / 2
-        local y = _G.CANVAS_H / 2 - c.py - c.h / 2
-        if fn(x, y) then
-          if isCell({ w = c.w, h = c.h }) and maxCell < idx then maxCell = idx end
-          if (c.w <= 3 or c.h <= 3) and minEdge > idx
-            and isBorderCol({ r = c.imageColor.r, g = c.imageColor.g, b = c.imageColor.b }) then
-            minEdge = idx
-          end
-        end
-      end
-    end
-    return maxCell, minEdge
-  end
-  local nc, ne = zCheck(function(x) return x > 1200 end)
-  local hc, he = zCheck(function(x) return x < 700 end)
-  check("描边：NEXT 描边在预览格子之后创建（z 序在上）", ne > nc and nc > 0,
-    string.format("cell#%d edge#%d", nc, ne))
-  check("描边：HOLD 描边在预览格子之后创建（z 序在上）", he > hc and hc > 0,
-    string.format("cell#%d edge#%d", hc, he))
-
-  -- 重开（hold 清空）后，HOLD 的描边必须跟着清掉（用户 2026-12-14：重开时 Hold 描边没清空）
+  -- HOLD 清空后底座也必须跟着隐藏
   BF.setHoldRaw(nil)
   BF.refresh()
-  local nHold2, leftDbg = 0, ""
-  for _, r in ipairs(rects()) do
-    if r.x >= 440 and r.x < 700 and r.y > 60 and r.y < 300   -- 只在 HOLD 卡片范围内找
-      and (r.w <= 3 or r.h <= 3) and not isGrid(r) then
-      if not (r.r == 255 and r.g == 255 and r.b == 255) then
-        nHold2 = nHold2 + 1
-        leftDbg = string.format("(%.0f,%.0f %.0fx%.0f %d,%d,%d)", r.x, r.y, r.w, r.h, r.r, r.g, r.b)
-      end
-    end
-  end
-  check("描边：重开清空 hold 后 HOLD 描边也清空", nHold2 == 0, leftDbg)
+  local leftBases = allMiniBases(holdFilter)
+  local leftFills = 0
+  for _, hex in ipairs(PALETTE) do leftFills = leftFills + #fills(hex, 255, holdFilter) end
+  check("重开清空 HOLD 后，底层描边方块与纯色格都不残留",
+    #leftBases == 0 and leftFills == 0, string.format("base=%d fill=%d", #leftBases, leftFills))
 end
 
--- ⑤c 垃圾行：原版每格独立 id → 每格各自一圈描边（不是整片一个大框）
-do
+-- 垃圾行：cell=每格独立四边框（默认）；wave 跨行/横向同组无缝；row 只在行间露边
+local function setupGarbage(mode)
   BF.setMode("backfire")
   BF.nav("playing")
   BF.reset(true)
   BF.loadBoard(nil)
-  BF.setBackfire(2)                 -- 下次出块抬 2 行垃圾
+  BF.tune.garbageOutline = mode
+  BF.setBackfire(2)
   BF.setPendingRaw(0)
   BF.setAtkRaw({})
   BF.setCurRaw("I", 0, 3, 21)
   BF.update(0.12)
-  BF.hardDrop()                     -- 锁定 → 出块时抬垃圾
+  BF.hardDrop()
   BF.update(0.12)
   BF.update(0.12)
-  local gr, gg, gb = shade("7c8698", 0.52)
-  local nG, cellsG = 0, 0
-  for _, r in ipairs(rects()) do
-    if inBoard(r) and r.r == gr and r.g == gg and r.b == gb and (r.w <= 3 or r.h <= 3) then
-      nG = nG + 1
+  BF.refresh()
+end
+local function garbageBoundaryPixel(bs)
+  local ys = {}
+  for _, r in ipairs(bs) do ys[math.floor(r.y + 0.5)] = true end
+  local keys = {}
+  for y in pairs(ys) do keys[#keys + 1] = y end
+  table.sort(keys)
+  local topY = keys[1]
+  for _, r in ipairs(bs) do
+    if near(r.y, topY) then
+      for _, r2 in ipairs(bs) do
+        if near(r2.x, r.x) and near(r2.y, topY + 48) then
+          return topAt(r.x + 10, topY + 48.5)
+        end
+      end
     end
   end
-  for _, r in ipairs(rects()) do
-    if isCell(r) and inBoard(r) and math.abs(r.r - 124) < 3 and math.abs(r.g - 134) < 3 then cellsG = cellsG + 1 end
+end
+local function garbageColumnBoundaryPixel(bs)
+  local ys = {}
+  for _, r in ipairs(bs) do ys[math.floor(r.y + 0.5)] = true end
+  local keys = {}
+  for y in pairs(ys) do keys[#keys + 1] = y end
+  table.sort(keys)
+  local topY = keys[1]
+  for _, r in ipairs(bs) do
+    if near(r.y, topY) then
+      for _, r2 in ipairs(bs) do
+        if near(r2.y, r.y) and near(r2.x, r.x + 48) then
+          return topAt(r.x + 48.5, r.y + 10)
+        end
+      end
+    end
   end
-  -- 用户 2026-12-14：「垃圾行描边太多就每波只画左右两大块」→ 一波 2 个外框 ≈ 8 段，
-  -- 而逐格会是 cellsG*4（2 行 9 格 = 72 段）
-  check("描边：垃圾行按「每波左右两大块」画（远少于逐格）",
-    nG >= 4 and nG <= cellsG * 2 and cellsG >= 12,
-    string.format("seg=%d cells=%d", nG, cellsG))
+end
+local function garbageData(mode)
+  setupGarbage(mode)
+  local bs = boardBases("7c8698", inBoard)
+  local fs = fills("7c8698", 255, inBoard)
+  -- 必须在当前 mode 的画面还没被下一个 mode 覆盖前采样
+  return bs, fs, garbageBoundaryPixel(bs), garbageColumnBoundaryPixel(bs)
+end
+do
+  local bNone, fNone = garbageData("none")
+  local bCell, fCell, hCell, vCell = garbageData("cell")
+  local bWave, fWave, hWave, vWave = garbageData("wave")
+  local bRow, fRow, hRow, vRow = garbageData("row")
+  check("垃圾描边「无」：0 个底层，纯色格仍存在", #bNone == 0 and #fNone >= 12,
+    string.format("base=%d fill=%d", #bNone, #fNone))
+  check("垃圾描边「每格」：每格 1 个独立底层", #bCell == #fCell and #bCell >= 12,
+    string.format("base=%d fill=%d", #bCell, #fCell))
+  check("垃圾描边「每波」：每格 1 个底层", #bWave == #fWave and #bWave >= 12,
+    string.format("base=%d fill=%d", #bWave, #fWave))
+  check("垃圾描边「每行」：同样是每格 1 个底层", #bRow == #fRow and #bRow >= 12,
+    string.format("base=%d fill=%d", #bRow, #fRow))
+  check("垃圾行「每格」：行缝露出描边", hCell ~= nil and not hitRGB(hCell, 124, 134, 152, 255))
+  check("垃圾行「每格」：横向相邻格之间也露出描边",
+    vCell ~= nil and not hitRGB(vCell, 124, 134, 152, 255))
+  check("垃圾行「每波」：同组跨行不露描边（行缝仍是垃圾灰）",
+    hitRGB(hWave, 124, 134, 152, 255))
+  check("垃圾行「每波」：同组横向相邻格之间不露描边",
+    hitRGB(vWave, 124, 134, 152, 255))
+  check("垃圾行「每行」：行组边界露出描边",
+    hRow ~= nil and not hitRGB(hRow, 124, 134, 152, 255))
+  check("垃圾行「每行」：同排横向相邻格之间不露描边",
+    hitRGB(vRow, 124, 134, 152, 255))
+  BF.tune.garbageOutline = "cell"
+  BF.refresh()
 end
 
--- ⑤d 设置项：方块描边开/关
+-- 设置项：关掉方块描边后底座全部隐藏，上层恢复完整 48×48 纯色格
 do
   BF.setMode("marathon")
   BF.loadBoard(nil)
   BF.setCurRaw("I", 0, 3, 22)
-  BF.tune.garbageOutline = "wave"
+  BF.tune.garbageOutline = "cell"
   BF.tune.outline = true
   BF.refresh()
-  local function countBorders()
-    local n = 0
-    local PAL = { "2ee6f6", "4b7bff", "ffab3d", "ffd93d", "3ddc84", "c05cff", "ff5c7a", "7c8698" }
-    for _, r in ipairs(rects()) do
-      if inBoard(r) and (r.w <= 3 or r.h <= 3) then
-        for _, h in ipairs(PAL) do
-          local pr, pg, pb = shade(h, 0.52)
-          if r.r == pr and r.g == pg and r.b == pb then n = n + 1; break end
-        end
-      end
-    end
-    return n
-  end
-  local on = countBorders()
+  local onBases = #allBases(inBoard)
+  local onTrim = trimmedFills(inBoard)
   BF.tune.outline = false
   BF.refresh()
-  local off = countBorders()
+  local offBases = #allBases(inBoard)
+  local offTrim = trimmedFills(inBoard)
   BF.tune.outline = true
   BF.refresh()
-  check("描边开关：打开时有描边、关闭后没有", on > 0 and off == 0,
-    string.format("on=%d off=%d", on, off))
+  check("描边开关：打开时有底层、关闭后底层全部隐藏", onBases > 0 and offBases == 0,
+    string.format("on=%d off=%d", onBases, offBases))
+  check("描边开关：关闭后上层格恢复完整矩形（不再裁边）", onTrim > 0 and offTrim == 0,
+    string.format("onTrim=%d offTrim=%d", onTrim, offTrim))
 end
 
--- ⑤e 垃圾行描边设置：无 / 每波 / 每格
-do
-  local function garbageSegs(mode)
-    BF.setMode("backfire")
-    BF.nav("playing")
-    BF.reset(true)
-    BF.loadBoard(nil)
-    BF.tune.garbageOutline = mode          -- 必须在抬垃圾之前设，id 是按当时的设置分配的
-    BF.setBackfire(2)
-    BF.setPendingRaw(0)
-    BF.setAtkRaw({})
-    BF.setCurRaw("I", 0, 3, 21)
-    BF.update(0.12)
-    BF.hardDrop()
-    BF.update(0.12)
-    BF.update(0.12)
-    BF.refresh()
-    local gr, gg, gb = shade("7c8698", 0.52)
-    local n, cells = 0, 0
-    for _, r in ipairs(rects()) do
-      if inBoard(r) and r.r == gr and r.g == gg and r.b == gb and (r.w <= 3 or r.h <= 3) then
-        n = n + 1
-      end
-      if isCell(r) and inBoard(r) and math.abs(r.r - 124) < 3 and math.abs(r.g - 134) < 3 then
-        cells = cells + 1
-      end
-    end
-    return n, cells
-  end
-  local nNone, cellsN = garbageSegs("none")
-  local nWave = garbageSegs("wave")
-  local nRow = garbageSegs("row")
-  check("垃圾描边设置：无 → 0 段", nNone == 0, nNone)
-  check("垃圾描边设置：每波 → 少量段（≤ 格数）", nWave > 0 and nWave <= cellsN, nWave)
-  check("垃圾描边设置：每行 → 比每波多（2 行 → 2 倍）", nRow > nWave, string.format("wave=%d row=%d", nWave, nRow))
-  BF.tune.garbageOutline = "wave"
-  BF.refresh()
-end
-
--- ⑤e2 不在运行时新建控件（每格模式堆得高会卡、而且新建的控件会跑到菜单/遮罩上面）
+-- 不在运行时新建控件（池子建在菜单/遮罩之前）
 do
   local before = #controls
-  BF.tune.garbageOutline = "row"
+  BF.tune.garbageOutline = "cell"
   for _ = 1, 6 do
     BF.setMode("backfire")
     BF.nav("playing")
@@ -543,31 +609,63 @@ do
   end
   check("描边：运行时不新建控件（池子预分配，不卡也不越到菜单上面）", #controls == before,
     string.format("%d → %d", before, #controls))
-  BF.tune.garbageOutline = "wave"
+  BF.tune.garbageOutline = "cell"
   BF.refresh()
 end
 
--- ⑤f 20 行以外的方块（超屏视野）也有描边
+-- 每格极端满场：22 行（可见 20 + 超屏 2）×10 列 = 220 个底层，恰好打满池子但不新建
+do
+  local before = #controls
+  BF.setMode("backfire")
+  BF.nav("playing")
+  BF.reset(true)
+  BF.loadBoard(nil)
+  BF.tune.garbageOutline = "cell"
+  BF.tune.outline = true
+  BF.setCurRaw("I", 0, 0, 22)
+  local bd = BF.state().board
+  local id = 50000
+  for r = 1, #bd do
+    for c = 1, 10 do
+      id = id + 1
+      bd[r][c] = { t = "G", id = id }
+    end
+  end
+  BF.refresh()
+  local all = #allBases()
+  local vis = #allBases(inBoard)
+  check("垃圾每格极端满场：220 个描边底层恰好用满预分配池", all == 220 and vis == 200,
+    string.format("all=%d visible=%d", all, vis))
+  check("垃圾每格极端满场：仍不新建任何控件", #controls == before,
+    string.format("%d → %d", before, #controls))
+  BF.loadBoard(nil)
+  BF.refresh()
+end
+
+-- 超屏两行：当前 I 完整落在 -1 行，底层和缩进的半格上层都在棋盘顶上方
 do
   BF.setMode("marathon")
   BF.nav("playing")
   BF.reset(true)
   BF.loadBoard(nil)
-  BF.setCurRaw("I", 0, 3, 19)        -- 横 I 放在矩阵第 19 行 = 可见区上方（rr = -1）
+  -- I 的形状格在 4×4 包围盒第 2 行：cur.y=18 → 矩阵行 19（rr=-1，棋盘顶上方）
+  BF.setCurRaw("I", 0, 3, 18)
   BF.tune.outline = true
+  BF.tune.ghost = false
   BF.refresh()
-  local above = 0
-  for _, r in ipairs(rects()) do
-    if (r.w <= 3 or r.h <= 3) and r.y < 76 and not (r.r == 255 and r.g == 255) then
-      above = above + 1
-    end
-  end
-  check("描边：20 行以外（超屏）的方块也有描边", above > 0, above)
+  local ib = boardBases("2ee6f6", function(r) return r.y < 76 end)
+  check("超屏当前块：4 个描边底层在棋盘顶上方", #ib == 4, #ib)
+  local x0, y0 = minXY(ib)
+  local br, bg, bb = shade("2ee6f6", 0.52)
+  check("超屏当前块：顶边仍由底层露 2px、上层半格参与缩进",
+    hitRGB(topAt(x0 + 10, y0 + 0.5), br, bg, bb, 255)
+    and hitRGB(topAt(x0 + 10, y0 + 1.5), br, bg, bb, 255)
+    and hitHex(topAt(x0 + 10, y0 + 2.5), "2ee6f6", 255))
   BF.setCurRaw("I", 0, 3, 22)
   BF.refresh()
 end
 
--- ⑤g 放置到 20 行以外的固定块也有描边（-2 / -1 行，超屏视野的溢出控件）
+-- 超屏两行的固定块：每个固定格也有自己的底层
 do
   BF.setMode("marathon")
   BF.nav("playing")
@@ -575,39 +673,28 @@ do
   BF.loadBoard(nil)
   BF.setCurRaw("I", 0, 3, 22)
   BF.tune.ghost = false
-  -- setCell 的 id 固定 999（同 id 同组 → 一个颜色），所以两格用同一种块
   BF.setCell(-1, 3, "J")
   BF.setCell(-2, 4, "J")
   BF.refresh()
-  local jr, jg, jb = shade("4b7bff", 0.52)
-  local nj = 0
-  for _, r in ipairs(rects()) do
-    if r.y < 76 and (r.w <= 3 or r.h <= 3) then
-      if r.r == jr and r.g == jg and r.b == jb then nj = nj + 1 end
-    end
-  end
-  -- 两个格子各自一圈：上/左/右各 1 段 + 下沿（在 76 以下不计）→ 至少 6 段 y<76
-  check("描边：放置到 20 行以外的固定块也有描边（-1 / -2 行）", nj >= 6, nj)
+  local jb = boardBases("4b7bff")
+  check("放置到 20 行以外的固定块也有底层描边（-1 / -2 行每格 1 个）", #jb == 2, #jb)
   BF.loadBoard(nil)
   BF.refresh()
 end
 
--- ⑥ 三段渐变端点：整块只有 1 行时统一用中间档（不偏亮也不偏暗）
+-- 1 行高的块：4 格同色（上层几何按外露边缩进，颜色不因此改变）
 do
   BF.loadBoard(nil)
   BF.setQueue({ "I", "I" })
   BF.setCurRaw("I", 0, 3, 22)
   BF.tune.ghost = false
   BF.refresh()
-  local cnt, same, rgbr = 0, true, nil
-  for _, r in ipairs(rects()) do
-    if isCell(r) and inBoard(r) then
-      cnt = cnt + 1
-      local key = r.r .. "," .. r.g .. "," .. r.b
-      if rgbr == nil then rgbr = key elseif key ~= rgbr then same = false end
-    end
+  local fs = fills("2ee6f6", 255, inBoard)
+  local same = #fs == 4
+  for i = 2, #fs do
+    if fs[i].r ~= fs[1].r or fs[i].g ~= fs[1].g or fs[i].b ~= fs[1].b then same = false end
   end
-  check("描边：1 行高的块 4 格同色", cnt >= 4 and same, string.format("cells=%d same=%s", cnt, tostring(same)))
+  check("1 行高的块：4 格同色（裁边不改变 RGB）", same, #fs)
 end
 
 print(string.format("\n%d 项失败 / %d 项断言", fails, checks))

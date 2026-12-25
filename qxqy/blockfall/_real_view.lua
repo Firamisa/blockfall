@@ -58,6 +58,13 @@ K.NEXT_CY = K.NEXT_Y + K.PANEL_PAD_TOP
 K.NEXT_SLOTS = 5
 K.SCALE = 1
 K.HALF_W, K.HALF_H = K.DESIGN_W / 2, K.DESIGN_H / 2
+-- 「真机像素」网格（物理渲染分辨率）。实测原神 PC 全屏 1920×1080 时
+-- game.GetUICanvasSize() 返回 1600×900：引擎会把画布再放大 1.2 倍。
+-- 只吸附到画布整数像素时，画布 1px 会落到 1.2 个物理像素上（半像素、1~2px 抖动）；
+-- snapRect 改为先吸附到物理像素网格再换回画布坐标。若真机分辨率不是 1920×1080，
+-- 设置页「实机像素分辨率」（tune.physRes，1280/1600/1920/2560/3440/3840，auto=按画布）
+-- 会覆盖这里的默认值；K.PHYS_W 仅作缺省兜底。
+K.PHYS_W = 1920
 
 -- 手机横屏（比 16:9 更宽）的宽度适配：
 --   * 仍按高度等比缩放（方块保持正方形、字号不拉伸）；
@@ -67,10 +74,20 @@ K.HALF_W, K.HALF_H = K.DESIGN_W / 2, K.DESIGN_H / 2
 -- 触屏按钮能真正贴到屏幕左右下角。16:9 及更窄的画布行为与旧版一致。
 function V.applyCanvasLayout(cw, ch)
   cw, ch = cw or 1920, ch or 1080
+  -- 真机 GetUICanvasSize() 会返回 1599.9996×899.9997 这类带误差的浮点：先四舍五入成整数像素，
+  -- 后面的 SCALE / 物理像素网格（kd = SCALE × PHYS_K 应为 1）才不会被 1e-7 的误差带偏。
+  cw, ch = math.floor(cw + 0.5), math.floor(ch + 0.5)
   if cw <= 1 then cw = 1920 end
   if ch <= 1 then ch = 1080 end
+  -- 设置页的「实机像素分辨率」：tune.physRes = "auto" → 按画布整数像素吸附；数字 → 该真机渲染宽度。
+  local pr = (tune ~= nil) and tune.physRes or nil
+  if pr ~= nil then
+    if pr == "auto" then K.PHYS_W = nil else K.PHYS_W = tonumber(pr) or K.PHYS_W end
+  end
   local sc = math.min(cw / 1920, ch / 1080)
   if sc <= 0 then sc = 1 end
+  -- 真机物理像素 / 画布像素。设计画布为 1920 基准时，kd = SCALE * PHYS_K 即「1 设计px 对应的物理 px」。
+  K.PHYS_K = (K.PHYS_W ~= nil) and (K.PHYS_W / cw) or 1
   K.SCALE = sc
   K.DESIGN_H = 1080
   K.DESIGN_W = math.max(1920, cw / sc)
@@ -149,6 +166,8 @@ function V.applyStageShift(shift)
   -- 左栏（HOLD / 消行信息 / HUD）另有 -26 的攻击条让位；按原始登记坐标重摆
   V.shiftLeft(K.LEFT_DX or 0)
   view.lastHold, view.lastNext = nil, nil
+  -- 上层纯色格被描边裁过尺寸；平移后要按新棋盘坐标重新套用外露边掩码。
+  if view ~= nil then view.cellGeo = {} end
   -- 重开提示的键帽没有登记 stageBase，跟两段文字一起按当前棋盘重新排布（1v1/混战平移后不再留在旧位置）。
   if V.layoutRestartHint ~= nil then V.layoutRestartHint() end
   if view.ready and view.refresh ~= nil then view.refresh() end
@@ -173,6 +192,11 @@ K.SFX = {
   garbage = 40034,    -- 受到垃圾行
   level = 50926,  -- 提示性UI_重_提示_01
   over = 50922,   -- 提示性UI_重_页面关闭_01
+  -- Web 的 sfxMiniDouble / sfxMiniTriple 是 WebAudio 现场合成的乐音（A4 起 / B4→D5→F5→G5），
+  -- 千星只能播固定音效资产索引，无法在这里合成。留两个槽位：0 = 未配置，沿用上面的消行音兜底；
+  -- 作者在千星音效资产里选定合适音效后填入 ID，Mini Spin Double / Triple 会自动优先播它们。
+  miniDouble = 0,
+  miniTriple = 0,
 }
 -- 每个事件默认的半音偏移（正=高、负=低），speed = 2^(半音/12)
 K.SFX_SEMIS = { lock = 0, hard = 0, clear = 0, level = 0, over = 0 }   -- 不使用音高，全部原速
@@ -250,12 +274,18 @@ function V.reseed()
 end
 
 function V.snapRect(x, y, w, h)
-  local l = math.floor(x * K.SCALE + 0.5)
-  local t = math.floor(y * K.SCALE + 0.5)
-  local r = math.floor((x + w) * K.SCALE + 0.5)
-  local b = math.floor((y + h) * K.SCALE + 0.5)
-  if r - l < 1 then r = l + 1 end
-  if b - t < 1 then b = t + 1 end
+  -- 边缘吸附到「真机像素」网格（物理像素 = 画布 px × K.PHYS_K），再换回画布坐标交给引擎。
+  -- 画布 1600×900、真机 1920×1080 时：设计 496 → 画布 413.333（物理 496，整数）。
+  -- 旧实现吸附到画布整数 px（413 → 物理 495.6），相邻边会出现 1~2px 误差。
+  local pk = K.PHYS_K or 1
+  local kd = (K.SCALE or 1) * pk              -- 1 设计 px 对应的物理 px
+  local l = math.floor(x * kd + 0.5) / pk
+  local t = math.floor(y * kd + 0.5) / pk
+  local r = math.floor((x + w) * kd + 0.5) / pk
+  local b = math.floor((y + h) * kd + 0.5) / pk
+  local one = 1 / pk                           -- 1 真机 px 在画布坐标里的长度
+  if r - l < one then r = l + one end
+  if b - t < one then b = t + one end
   return l, t, r, b
 end
 
@@ -319,12 +349,13 @@ end
 function V.GLOW(cx, cy, d, hex, a)
   local ok, c = pcall(game.InstantiateClientUIControl, PF.img, K.root)
   if not ok or c == nil then return nil end
+  local l, t, r, b = V.snapRect(cx - d / 2, cy - d / 2, d, d)
   pcall(function()
     c:SetPivot(0.5, 0.5)
     c:SetAnchorMin(0.5, 0.5)
     c:SetAnchorMax(0.5, 0.5)
-    c:SetAnchoredPosition(V.OFFX(cx * K.SCALE), V.OFFY(cy * K.SCALE))
-    c:SetSizeDelta(d * K.SCALE, d * K.SCALE)
+    c:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
+    c:SetSizeDelta(r - l, b - t)
     c:SetImage(Enum.ImageSource.StaticReference, 100002)
     c.imageType = Enum.ImageType.Stretch
     c.imageColor = V.col(hex, a)
@@ -357,13 +388,17 @@ function V.TEXT(x, y, w, h, str, size, hex, align, a)
   if not ok or c == nil then return nil end
   local l, t, r, b = V.snapRect(x, y, w, h)
   local fs = V.fs(size)
+  -- 文本框高度必须 ≥ fontSize*1.45+4，否则 visibleLineCount=0（整行不渲染）
+  -- 最小高度也吸附到真机像素网格，并使顶边不动（底边在网格上）。
+  local one = 1 / (K.PHYS_K or 1)
+  local minH = math.ceil((fs * 1.45 + 4) / one - 1e-9) * one
+  local hh = math.max(b - t, minH)
   pcall(function()
     c:SetPivot(0.5, 0.5)
     c:SetAnchorMin(0.5, 0.5)
     c:SetAnchorMax(0.5, 0.5)
-    c:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
-    -- 文本框高度必须 ≥ fontSize*1.45+4，否则 visibleLineCount=0（整行不渲染）
-    c:SetSizeDelta(r - l, math.max(b - t, math.ceil(fs * 1.45 + 4)))
+    c:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY(t + hh / 2))
+    c:SetSizeDelta(r - l, hh)
     c.adaptiveFontSize = false
     c.enableOutline = false
     c.fontSize = fs
@@ -466,11 +501,12 @@ function V.place(ctl, x, y, w, h)
   -- 文本框高度必须 ≥ fontSize*1.45+4（否则整行不渲染）；改过字号的控件要按当前字号重算
   local okfs, fs = pcall(function() return ctl.fontSize end)
   if okfs and type(fs) == "number" then
-    local need = math.ceil(fs * 1.45 + 4)
+    local one = 1 / (K.PHYS_K or 1)
+    local need = math.ceil((fs * 1.45 + 4) / one - 1e-9) * one
     if hh < need then hh = need end
   end
   pcall(function()
-    ctl:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
+    ctl:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY(t + hh / 2))
     ctl:SetSizeDelta(r - l, hh)
   end)
 end
@@ -501,10 +537,11 @@ end
 function V.placeRaw(ctl, x, y, w, h)
   if ctl == nil then return end
   local D = K.SCALE
+  local one = 1 / (K.PHYS_K or 1)
   local cx, cy = (x + w / 2) * D, (y + h / 2) * D
   pcall(function()
     ctl:SetAnchoredPosition(V.OFFX(cx), V.OFFY(cy))
-    ctl:SetSizeDelta(math.max(1, w * D), math.max(1, h * D))
+    ctl:SetSizeDelta(math.max(one, w * D), math.max(one, h * D))
   end)
 end
 
@@ -699,6 +736,8 @@ function V.buildView(r)
   print(string.format("VIEW build canvas=%.0fx%.0f designW=%.0f scale=%.3f cell=%.1f board=%.0fx%.0f@(%.0f,%.0f)",
     cw, ch, K.DESIGN_W, K.SCALE, K.CELL * K.SCALE, K.BOARD_W * K.SCALE, K.BOARD_H * K.SCALE,
     K.BOARD_X * K.SCALE, K.BOARD_Y * K.SCALE))
+  print(string.format("VIEW pixel grid physW=%s physK=%.4f designToPhys=%.4f",
+    tostring(K.PHYS_W), K.PHYS_K or 1, K.SCALE * (K.PHYS_K or 1)))
 
   -- 模板可用性自检：真机 4 个模板（图片 / 文本框 / 按键提示 / 光标检测区域）缺任何一个，
   -- 对应控件全部返回 nil → 界面静默变空白。日志里先看到哪一行是 MISSING 就能定位。
@@ -766,7 +805,21 @@ function V.buildView(r)
   view.myWins = V.TEXT(K.BOARD_X, K.BOARD_Y + K.BOARD_H + 1, K.BOARD_W, 26, "", 16, "ffd23f", "Middle")
   pcall(function() view.myWins:SetVisible(false) end)
 
-  -- 棋盘格
+  -- ---------------------------------------------------------------- 描边皮肤控件池
+  -- 双层正方形：底层每格一个「描边色正方形」，上层复用原有的纯色格子；
+  -- 只在没有同组邻格的边上把上层格缩进，露出底层描边即可。
+  -- 底层必须比纯色格先创建（后创建的在上），所以池子在这里预分配。
+  K.OUTLINE = true
+  K.OL_LINE = 2          -- 目标描边线宽（设计 px）；实际按设备像素取整
+  K.OL_BOARD_POOL = 220  -- 22 行（可见 20 行 + 超屏 2 行）× 10 列
+  view.olBase = {}
+  for i = 1, K.OL_BOARD_POOL do
+    view.olBase[i] = V.RECT(K.BOARD_X, K.BOARD_Y, K.CELL, K.CELL, "000000", 255, false)
+  end
+  view.olBaseN = 0
+  view.cellGeo = {}
+
+  -- 棋盘格（纯色上层；描边底层已经先行建好）
   for rr = 0, 19 do
     for cc = 0, 9 do
       local ctl = V.RECT(K.BOARD_X + cc * K.CELL, K.ROW0_Y + rr * K.CELL, K.CELL, K.CELL, "0c1024", nil, false)
@@ -774,30 +827,6 @@ function V.buildView(r)
       view.cellShown[rr * 10 + cc + 1] = false
     end
   end
-  -- ---------------------------------------------------------------- 描边皮肤控件池
-  -- engine.js drawOutlinePiece：外轮廓 2px 内侧描边 + 上沿亮线；池子按需显示，
-  -- 线段经过「连续段合并」所以实际用量远小于格子数（一块平铺四连方 = 4 段）。
-  K.OUTLINE = true
-  K.OL_LINE = 2          -- round(dpr*1.5)，dpr=1 → 2
-  -- 用户 2026-12-14 反馈「看着不像」：块内先不做渐变，只留外圈描边（都是开关，改一行就能恢复）
-  K.OL_GRADIENT = false  -- 整块 3 段纵向渐变（1.10 → 1.00 → 0.86）
-  K.OL_TOPHL = false     -- 上沿内侧的白色亮线
-  -- 棋盘描边段（含当前块）。垃圾行「每格」= 每格 4 段，堆高时最多 200 格 → 800 段，
-  -- 所以这里预分配 520（全建在给菜单/结算遮罩**之前**，z 序永远在它们下面）。
-  K.OL_EDGE_POOL = 520
-  K.OL_TOP_POOL = 110    -- 棋盘上沿亮线段
-  K.OL_MINI_EDGE = 84    -- NEXT/HOLD 描边段
-  K.OL_MINI_TOP = 24
-  view.olEdge, view.olTop = {}, {}
-  for i = 1, K.OL_EDGE_POOL do
-    view.olEdge[i] = V.RECT(K.BOARD_X, K.BOARD_Y, 4, 2, "000000", 255, false)
-  end
-  for i = 1, K.OL_TOP_POOL do
-    view.olTop[i] = V.RECT(K.BOARD_X, K.BOARD_Y, 4, 2, "FFFFFF", 56, false)
-  end
-  view.olEdgeN, view.olTopN, view.olKey = 0, 0, ""
-  -- ⚠ 预览的描边池必须建在 HOLD / NEXT 卡片**之后**（见下面「bagLine」那段），
-  -- 否则会被卡片背景盖住 —— 用户真机反馈「NEXT / HOLD 看不到描边」就是这个原因。
 
   -- 场地上方两行（原版「超屏视野」默认开启）：矩阵 BUF-1 上半 + BUF-2 整行，
   -- 画在棋盘底外面，背景透明，只显示越顶的方块 / 幽灵
@@ -820,13 +849,6 @@ function V.buildView(r)
   end
   view.ghostEdgeN = 0
 
-  view.edge = {}
-  if K.SKIN == "outline" then
-    for i = 1, 200 do
-      view.edge[i] = V.RECT(0, 0, K.CELL, 2, "ffffff", 56, false)
-    end
-  end
-
   -- 左栏（HOLD / 消行卡 / 本局状态）统一登记，人机对战时整体左移给攻击条让位。
   -- 原版是给场地包一层 `padding-left:14px` 把战场整体右移，这里等价地左移左栏。
   view.leftItems = {}
@@ -843,6 +865,11 @@ function V.buildView(r)
   Lr(K.HOLD_X - 1, K.HOLD_Y - 1, K.HOLD_W + 2, K.HOLD_H + 2, "242c4d")   -- 卡片 1px 描边
   Lr(K.HOLD_X, K.HOLD_Y, K.HOLD_W, K.HOLD_H, "12172e")
   view.holdLabel = Lt(K.HOLD_X + 10, K.HOLD_Y + 10, K.HOLD_W - 20, 15, "HOLD", 11, "8f9ac4", "Left")
+  -- HOLD 的描边底层：每块四连方最多 4 个正方形，先建在纯色小格下面。
+  view.olHoldBase = {}
+  for i = 1, 4 do
+    view.olHoldBase[i] = Lr(K.HOLD_CX, K.HOLD_CY, K.CELL, K.CELL, "000000", 255, false)
+  end
   for i = 1, 16 do
     local rr, cc = math.floor((i - 1) / 4), (i - 1) % 4
     view.miniHold[i] = Lr(K.HOLD_CX + cc * K.CELL, K.HOLD_CY + rr * K.CELL, K.CELL, K.CELL, "12172e", nil, false)
@@ -893,6 +920,11 @@ function V.buildView(r)
   V.RECT(K.NEXT_X - 1, K.NEXT_Y - 1, K.NEXT_W + 2, K.NEXT_H + 2, "242c4d")
   V.RECT(K.NEXT_X, K.NEXT_Y, K.NEXT_W, K.NEXT_H, "12172e")
   view.nextLabel = V.TEXT(K.NEXT_X + 10, K.NEXT_Y + 10, K.NEXT_W - 20, 15, "NEXT", 11, "8f9ac4", "Left")
+  -- NEXT 五个槽各 4 个描边底层正方形（先于预览纯色格创建）。
+  view.olNextBase = {}
+  for i = 1, 20 do
+    view.olNextBase[i] = V.RECT(K.NEXT_CX, K.NEXT_CY, K.CELL, K.CELL, "000000", 255, false)
+  end
   for slot = 1, 5 do
     local sy = K.NEXT_CY + (slot - 1) * K.SLOT_PITCH
     for i = 1, 16 do
@@ -904,12 +936,6 @@ function V.buildView(r)
   for i = 1, 4 do
     view.bagLine[i] = V.RECT(K.NEXT_CX, K.NEXT_CY + i * K.SLOT_PITCH - K.SLOT_GAP / 2, K.NEXT_CANVAS_W, 1, "8f9ac4", 140, false)
   end
-
-  -- 预览（HOLD / NEXT）的描边池：**建在卡片之后**，才不会被卡片背景压住
-  view.olMe, view.olMt = {}, {}
-  for i = 1, K.OL_MINI_EDGE do view.olMe[i] = V.RECT(0, 0, 4, 2, "000000", 255, false) end
-  for i = 1, K.OL_MINI_TOP do view.olMt[i] = V.RECT(0, 0, 4, 2, "FFFFFF", 56, false) end
-  view.olMeN, view.olMtN = 0, 0
 
   -- 对手场地（人机对战）：放在右栏之外的空区，10×20 小棋盘 + 标题 / 数据行。
   -- 不参与玩家侧布局，所以不会影响单人模式的任何坐标。
@@ -1111,8 +1137,8 @@ function V.buildView(r)
   view.topButtonsBehind = false
 
   view.ready = true
-  print(string.format("VIEW ready cells=%d edge=%d hold=%d next=%d",
-    #view.cells, #(view.edge or {}), #view.miniHold, #view.miniNext))
+  print(string.format("VIEW ready cells=%d olBase=%d hold=%d next=%d",
+    #view.cells, #(view.olBase or {}), #view.miniHold, #view.miniNext))
 end
 
 -- ---------------------------------------------------------------- 格子渲染
@@ -1128,16 +1154,17 @@ end
 
 function V.renderMini(list, ptype, bx, by, bw, bh, alpha, slot)
   V.hideMini(list)
-  -- 先清掉这个 slot 上一帧的描边（重开局时 ptype 会变成 nil，早退就漏清 → 残留上一局的框）
-  if slot ~= nil and view.olMe ~= nil then
-    local eb, tb = (slot - 1) * 14, (slot - 1) * 4
-    for i = eb + 1, eb + 14 do
-      local c = view.olMe[i]
-      if c ~= nil then pcall(function() c:SetVisible(false) end) end
-    end
-    for i = tb + 1, tb + 4 do
-      local c = view.olMt[i]
-      if c ~= nil then pcall(function() c:SetVisible(false) end) end
+  -- 先清掉这个 slot 上一帧的描边底层（重开局 ptype 变 nil 时也不能残留）
+  local basePool, baseOff = nil, 0
+  if slot == 1 and view.olHoldBase ~= nil then
+    basePool, baseOff = view.olHoldBase, 0
+  elseif slot ~= nil and slot >= 2 and slot <= 6 and view.olNextBase ~= nil then
+    basePool, baseOff = view.olNextBase, (slot - 2) * 4
+  end
+  if basePool ~= nil then
+    for i = 1, 4 do
+      local bc = basePool[baseOff + i]
+      if bc ~= nil then pcall(function() bc:SetVisible(false) end) end
     end
   end
   if not ptype then return end
@@ -1155,11 +1182,30 @@ function V.renderMini(list, ptype, bx, by, bw, bh, alpha, slot)
   local ox = bx + (bw - pw) / 2
   local oy = by + (bh - ph) / 2
   local hex = COLOR_HEX[ptype] or COLOR_HEX.G
+  local D = K.SCALE or 1
+  local pk = K.PHYS_K or 1
+  local one = 1 / pk                                  -- 1 真机 px 的画布长度
+  local tD = math.max(1, math.floor((K.OL_LINE or 2) * D * pk + 0.5)) * one
+  local outlineOn = K.OUTLINE ~= false and tune.outline ~= false and basePool ~= nil
+  local present = {}
+  for _, p in ipairs(st.cells) do
+    present[(p[1] - minr) * 4 + (p[2] - minc)] = true
+  end
+  local baseN = 0
   for _, p in ipairs(st.cells) do
     local rr, cc = p[1] - minr, p[2] - minc
     local ctl = list[rr * 4 + cc + 1]
+    local l, t, r, b = V.snapRect(ox + cc * K.CELL, oy + rr * K.CELL, K.CELL, K.CELL)
+    local l0, t0, r0, b0 = l, t, r, b
+    if outlineOn then
+      if not present[(rr - 1) * 4 + cc] then t = t + tD end
+      if not present[(rr + 1) * 4 + cc] then b = b - tD end
+      if cc == 0 or not present[rr * 4 + (cc - 1)] then l = l + tD end
+      if cc == 3 or not present[rr * 4 + (cc + 1)] then r = r - tD end
+      if r <= l then r = l + one end
+      if b <= t then b = t + one end
+    end
     if ctl then
-      local l, t, r, b = V.snapRect(ox + cc * K.CELL, oy + rr * K.CELL, K.CELL, K.CELL)
       pcall(function()
         ctl:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
         ctl:SetSizeDelta(r - l, b - t)
@@ -1168,27 +1214,17 @@ function V.renderMini(list, ptype, bx, by, bw, bh, alpha, slot)
       end)
       view.miniOn[ctl] = true
     end
-  end
-  -- 描边皮肤：预览块也画外轮廓 + 上沿亮线（每个 slot 用固定的一段池子）
-    if K.OUTLINE ~= false and tune.outline ~= false and slot ~= nil then
-    local cells2, set2 = {}, {}
-    for _, p in ipairs(st.cells) do
-      local rr, cc = p[1] - minr, p[2] - minc
-      cells2[#cells2 + 1] = { rr, cc }
-      set2[rr * 4 + cc] = true
-    end
-    local eb, tb = (slot - 1) * 14, (slot - 1) * 4
-    -- 预览描边跟着格子一起变暗（HOLD 不可用时 alpha=89；以前描边恒 255，用户反馈「没变暗」）
-    local stE = { pool = view.olMe, n = eb, cap = eb + 14, alpha = alpha }
-    local stT = { pool = view.olMt, n = tb, cap = tb + 4, alpha = 56 }
-    V.olEmit(set2, cells2, 4, ox, oy, K.CELL, hex, K.OL_LINE, stE, stT, true)
-    for i = stE.n + 1, eb + 14 do
-      local c = view.olMe[i]
-      if c ~= nil then pcall(function() c:SetVisible(false) end) end
-    end
-    for i = stT.n + 1, tb + 4 do
-      local c = view.olMt[i]
-      if c ~= nil then pcall(function() c:SetVisible(false) end) end
+    if outlineOn then
+      baseN = baseN + 1
+      local bc = basePool[baseOff + baseN]
+      if bc ~= nil then
+        pcall(function()
+          bc:SetAnchoredPosition(V.OFFX((l0 + r0) / 2), V.OFFY((t0 + b0) / 2))
+          bc:SetSizeDelta(r0 - l0, b0 - t0)
+          bc.imageColor = V.col(V.shadeHex(hex, 0.52), alpha)
+          bc:SetVisible(true)
+        end)
+      end
     end
   end
 end
@@ -1213,234 +1249,160 @@ function V.shadeHex(hex, f)
   return string.format("%02x%02x%02x", c(r), c(g), c(b))
 end
 
--- 把一个「连续段」画成一条描边（h=true 横段 / false 竖段）
-local function olPut(pool, st, x, y, w, h, hex)
-  st.n = st.n + 1
-  if st.n > st.cap then return end
-  local ctl = pool[st.n]
+-- ---------------------------------------------------------------- 描边双层正方形
+-- 底层每格一个「描边色正方形」，上层复用原来的纯色格；只在没有同组邻格的
+-- 边上把上层格缩进，露出底层描边。棋盘下/右沿的底层多盖 1 设备px，压住网格线：
+-- 左/上缩进 tD，右/下缩进 tD-1，最终可见描边仍是 tD 设备px。
+-- 同组相邻格不缩进，内部不会出现四宫格线；不同组相邻时两边各自缩进，边界保留。
+function V.placeDev(ctl, l, t, r, b)
   if ctl == nil then return end
-  V.place(ctl, x, y, math.max(1, w), math.max(1, h))
+  local one = 1 / (K.PHYS_K or 1)
   pcall(function()
-    ctl.imageColor = V.col(hex, st.alpha or 255)
-    ctl:SetVisible(true)
+    ctl:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
+    ctl:SetSizeDelta(math.max(one, r - l), math.max(one, b - t))
   end)
 end
 
--- 把一组格子（set[k]=true, k=rr*stride+cc；list={{rr,cc},...}）的**外轮廓**拆成
--- 合并后的横段/竖段，写进 stE（描边）与 stT（上沿亮线）。
--- ox/oy = 第 0 行/第 0 列的左上角设计坐标；cell = 格宽；t = 线宽
-function V.olEmit(set, list, stride, ox, oy, cell, hex, t, stE, stT, inside)
-  local n = #list
-  if n == 0 then return end
-  -- ★ 全部用**设计坐标**（1920×1080 的 1:1 屏幕像素）算，再用 V.placeRaw 直接交出去，
-  --   不吸附画布像素（画布 1600×900 时吸附会让 2px 线在屏幕上变成 2~3px 抖动）。
-  local td = t or K.OL_LINE
-  local EL, ET, ER, EB = {}, {}, {}, {}
-  for i = 1, n do
-    local rr, cc = list[i][1], list[i][2]
-    local k = rr * stride + cc
-    EL[k] = ox + cc * cell
-    ET[k] = oy + rr * cell
-    ER[k] = ox + (cc + 1) * cell
-    EB[k] = oy + (rr + 1) * cell
-  end
-  local function put(x, y, w, h, hex2, alpha)
-    local st = (hex2 ~= nil) and stT or stE
-    local pool = (hex2 ~= nil) and stT.pool or stE.pool
-    st.n = st.n + 1
-    if st.n > st.cap then
-      if st.grow then
-        local c = V.RECT(0, 0, 4, 2, "000000", 255, false)
-        if c ~= nil then
-          pool[#pool + 1] = c
-          st.cap = #pool
-        end
-      end
-      if st.n > st.cap then return end
-    end
-    local ctl = pool[st.n]
-    if ctl == nil then return end
-    V.placeRaw(ctl, x, y, math.max(1, w), math.max(1, h))
-    pcall(function()
-      ctl.imageColor = V.col(hex2 or st.hex, alpha or st.alpha or 255)
-      ctl:SetVisible(true)
-    end)
-  end
-  stE.hex = V.shadeHex(hex, 0.52)
-  local topR, botR, leftC, rightC = {}, {}, {}, {}
-  for i = 1, n do
-    local rr, cc = list[i][1], list[i][2]
-    if not set[(rr - 1) * stride + cc] then
-      topR[rr] = topR[rr] or {}; local a = topR[rr]; a[#a + 1] = cc
-    end
-    if not set[(rr + 1) * stride + cc] then
-      botR[rr] = botR[rr] or {}; local a = botR[rr]; a[#a + 1] = cc
-    end
-    if not set[rr * stride + (cc - 1)] then
-      leftC[cc] = leftC[cc] or {}; local a = leftC[cc]; a[#a + 1] = rr
-    end
-    if not set[rr * stride + (cc + 1)] then
-      rightC[cc] = rightC[cc] or {}; local a = rightC[cc]; a[#a + 1] = rr
-    end
-  end
-  local function mergeList(a)
-    table.sort(a)
-    local out = {}
-    local i = 1
-    while i <= #a do
-      local st0, v = a[i], a[i]
-      while i + 1 <= #a and a[i + 1] == v + 1 do i = i + 1; v = a[i] end
-      out[#out + 1] = { st0, v }
-      i = i + 1
-    end
-    return out
-  end
-  local straddle = (inside and 0 or 1)
-  local function hRun(mapR, isTop)
-    for rr, cols in pairs(mapR) do
-      local runs = mergeList(cols)
-      for _, seg in ipairs(runs) do
-        local c0, c1 = seg[1], seg[2]
-        local k0, k1 = rr * stride + c0, rr * stride + c1
-        local x, x2 = EL[k0], ER[k1]
-        local y, y2 = ET[k0], EB[k0]
-        local w = x2 - x
-        if isTop then
-          put(x, y, w, td, nil, nil)
-          if K.OL_TOPHL ~= false and w > td * 2 then
-            put(x + td, y + td, w - td * 2, td, "ffffff", 56)
-          end
-        else
-          put(x, y2 - td + straddle, w, td, nil, nil)
-        end
-      end
-    end
-  end
-  local function vRun(mapC, isLeft)
-    for cc, rows in pairs(mapC) do
-      local runs = mergeList(rows)
-      for _, seg in ipairs(runs) do
-        local r0, r1 = seg[1], seg[2]
-        local k0, k1 = r0 * stride + cc, r1 * stride + cc
-        local y, y2 = ET[k0], EB[k1]
-        local h = y2 - y
-        if isLeft then
-          put(EL[k0], y, td, h, nil, nil)
-        else
-          put(ER[k0] - td + straddle, y, td, h, nil, nil)
-        end
-      end
-    end
-  end
-  hRun(topR, true)
-  hRun(botR, false)
-  vRun(leftC, true)
-  vRun(rightC, false)
+local function olTrim(l, t, r, b, mask, tD, sD)
+  if (mask & 1) ~= 0 then l = l + tD end       -- 左暴露
+  if (mask & 2) ~= 0 then r = r - tD + sD end  -- 右暴露
+  if (mask & 4) ~= 0 then t = t + tD end       -- 上暴露
+  if (mask & 8) ~= 0 then b = b - tD + sD end  -- 下暴露
+  if r <= l then r = l + sD end
+  if b <= t then b = t + sD end
+  return l, t, r, b
 end
 
--- 棋盘描边：按 cd.id 分组（固定块一块四连方一组；当前块 -2 单独一组），
--- 顺便把每格按「在组包围盒里的行位置」染成 3 段渐变的某一档。
+-- 棋盘描边（可见 20 行 + 超屏两行）。idBy 的键 = (rr+2)*10+cc+1，rr=-2..19。
+-- 上层纯色格的几何只在「外露边掩码」变化时重摆，缓存 view.cellGeo。
 function V.syncOutline(wantHex, wantAlpha, wantPiece)
-  -- 不再按需增长（运行时 InstantiateClientUIControl 很慢，而且新控件会排到菜单/结算遮罩之后）
-  local stE = { pool = view.olEdge, n = 0, cap = K.OL_EDGE_POOL }
-  local stT = { pool = view.olTop, n = 0, cap = K.OL_TOP_POOL, alpha = 56 }
-  if K.OUTLINE ~= false and tune.outline ~= false then
-    local groups, order = {}, {}
-    for i = 1, 200 do
-      local pc = wantPiece[i]
-      if pc ~= nil and pc ~= -3 and pc ~= -1 and pc ~= -99 and wantAlpha[i] == 255 then
-        local g = groups[pc]
-        if g == nil then
-          g = { cells = {}, n = 0, minR = 99, maxR = -1, hex = wantHex[i] }
-          groups[pc] = g
-          order[#order + 1] = g
+  local D = K.SCALE or 1
+  local pk = K.PHYS_K or 1
+  local sD = 1 / pk                                  -- 1 真机 px 的画布长度
+  local tD = math.max(1, math.floor((K.OL_LINE or 2) * D * pk + 0.5)) * sD
+  local enabled = K.OUTLINE ~= false and tune.outline ~= false
+  local idBy, hexBy, trim = {}, {}, {}
+
+  -- 可见 20 行：沿用 wantPiece，跳过幽灵 / 闪白 / 无障碍垃圾
+  for i = 1, 200 do
+    local pc = wantPiece[i]
+    if pc ~= nil and pc ~= -3 and pc ~= -1 and pc ~= -99 and wantAlpha[i] == 255 then
+      idBy[i + 20] = pc
+      hexBy[i + 20] = wantHex[i] or COLOR_HEX.G
+    end
+  end
+  -- 超屏固定块：不在 wantPiece 里，但同样需要参与同组邻接与底层描边
+  for rr = -2, -1 do
+    local row = board[BUF + rr + 1]
+    if row ~= nil then
+      for cc = 0, 9 do
+        local cell = row[cc + 1]
+        if cell ~= 0 and cell ~= nil then
+          local id = cell.id or 0
+          if id ~= -99 then
+            local k = (rr + 2) * 10 + cc + 1
+            idBy[k] = id
+            hexBy[k] = COLOR_HEX[cell.t] or COLOR_HEX.G
+          end
         end
+      end
+    end
+  end
+  -- 超屏当前块：整块共用一个 -2，与可见区同一口径
+  if cur ~= nil then
+    for _, p in ipairs(occupied(cur.type, cur.rot, cur.x, cur.y)) do
+      local cc, r = p[1], p[2]
+      if r >= BUF - 2 and r < BUF and cc >= 0 and cc < 10 then
+        local k = (r - BUF + 2) * 10 + cc + 1
+        idBy[k] = -2
+        hexBy[k] = COLOR_HEX[cur.type] or COLOR_HEX.G
+      end
+    end
+  end
+
+  local function maskAt(k, cc, id)
+    local m = 0
+    if cc == 0 or idBy[k - 1] ~= id then m = m + 1 end
+    if cc == 9 or idBy[k + 1] ~= id then m = m + 2 end
+    if idBy[k - 10] ~= id then m = m + 4 end
+    if idBy[k + 10] ~= id then m = m + 8 end
+    return m
+  end
+
+  local n = 0
+  if enabled then
+    for rr = -2, 19 do
+      for cc = 0, 9 do
+        local k = (rr + 2) * 10 + cc + 1
+        local id = idBy[k]
+        if id ~= nil then
+          n = n + 1
+          local bc = view.olBase[n]
+          if bc ~= nil then
+            local x = K.BOARD_X + cc * K.CELL
+            local y = K.ROW0_Y + rr * K.CELL
+            local l, t, r, b = V.snapRect(x, y, K.CELL, K.CELL)
+            V.placeDev(bc, l, t, r + sD, b + sD)
+            pcall(function()
+              bc.imageColor = V.col(V.shadeHex(hexBy[k] or "7c8698", 0.52), 255)
+              bc:SetVisible(true)
+            end)
+          end
+          trim[k] = maskAt(k, cc, id)
+        end
+      end
+    end
+  end
+  -- 底层数量变少时，只隐藏「上次用到、这次没用」的一段
+  for i = n + 1, view.olBaseN or 0 do
+    local c = view.olBase[i]
+    if c ~= nil then pcall(function() c:SetVisible(false) end) end
+  end
+  view.olBaseN = math.min(n, K.OL_BOARD_POOL or 0)
+
+  -- 可见区上层纯色格：按掩码缩进；掩码不变就不重摆
+  view.cellGeo = view.cellGeo or {}
+  for i = 1, 200 do
+    local m = trim[i + 20] or 0
+    local old = view.cellGeo[i]
+    if old ~= m then
+      if old ~= nil or m ~= 0 then
         local rr = (i - 1) // 10
         local cc = (i - 1) % 10
-        g.n = g.n + 1
-        g.cells[g.n] = { rr, cc }
-        if rr < g.minR then g.minR = rr end
-        if rr > g.maxR then g.maxR = rr end
+        local l, t, r, b = V.snapRect(K.BOARD_X + cc * K.CELL, K.ROW0_Y + rr * K.CELL, K.CELL, K.CELL)
+        l, t, r, b = olTrim(l, t, r, b, m, tD, sD)
+        V.placeDev(view.cells[i], l, t, r, b)
       end
-    end
-    -- ★ 场地上方（超屏视野，矩阵 BUF-2 / BUF-1）：这些格子不在 wantHex 里，但当前块经过时
-    -- 会被画在「20 行之外」的溢出控件上 —— 也要进描边组，否则上面那截没有描边（用户反馈）
-    -- ① 固定块（放置到 20 行以外）：按 cell.id 分组，和可见区同口径
-    for rr = -2, -1 do
-      local row = board[BUF + rr + 1]
-      if row ~= nil then
-        for cc = 0, 9 do
-          local cell = row[cc + 1]
-          if cell ~= 0 and cell ~= nil then
-            local id = cell.id or 0
-            if id ~= -99 then
-              local g = groups[id]
-              if g == nil then
-                g = { cells = {}, n = 0, minR = 99, maxR = -1,
-                      hex = COLOR_HEX[cell.t] or COLOR_HEX.G }
-                groups[id] = g
-                order[#order + 1] = g
-              end
-              g.n = g.n + 1
-              g.cells[g.n] = { rr, cc }
-              if rr < g.minR then g.minR = rr end
-              if rr > g.maxR then g.maxR = rr end
-            end
-          end
-        end
-      end
-    end
-    -- ② 当前块（掉落中）在 20 行以外的部分
-    if cur ~= nil then
-      local g2 = groups[-2]
-      if g2 == nil then
-        g2 = { cells = {}, n = 0, minR = 99, maxR = -1, hex = COLOR_HEX[cur.type] or COLOR_HEX.G }
-        groups[-2] = g2
-        order[#order + 1] = g2
-      end
-      for _, p in ipairs(occupied(cur.type, cur.rot, cur.x, cur.y)) do
-        local cc, r = p[1], p[2]
-        if r < BUF and r >= BUF - 2 and cc >= 0 and cc < 10 then
-          g2.n = g2.n + 1
-          g2.cells[g2.n] = { r - BUF, cc }
-        end
-      end
-    end
-    for _, g in ipairs(order) do
-      local span = math.max(1, g.maxR - g.minR)
-      local hex0 = g.hex
-      local set = {}
-      for i = 1, g.n do set[g.cells[i][1] * 10 + g.cells[i][2]] = true end
-      -- ① 纵向 3 段渐变：按格中心在包围盒里的位置取档（K.OL_GRADIENT 关掉就保持纯色）
-      if K.OL_GRADIENT then
-        for i = 1, g.n do
-          local rr, cc = g.cells[i][1], g.cells[i][2]
-          if rr >= 0 then                       -- 溢出格没有 wantHex，不染色（描边照画）
-            local k = (rr - g.minR) / span
-            local f
-            if k <= 0.45 then
-              f = 1.10 + (1.00 - 1.10) * (k / 0.45)
-            else
-              f = 1.00 + (0.86 - 1.00) * ((k - 0.45) / 0.55)
-            end
-            wantHex[rr * 10 + cc + 1] = V.shadeHex(hex0, f)
-          end
-        end
-      end
-      -- ②③ 外轮廓描边 + 上沿亮线
-      V.olEmit(set, g.cells, 10, K.BOARD_X, K.ROW0_Y, K.CELL, hex0, K.OL_LINE, stE, stT)
+      view.cellGeo[i] = m
     end
   end
-  -- 数量变少时把多出来的隐藏掉（增量：只扫「上一帧用到、这一帧没用」的一段）
-  for i = stE.n + 1, view.olEdgeN do
-    local c = view.olEdge[i]
-    if c ~= nil then pcall(function() c:SetVisible(false) end) end
+
+  -- 超屏两行：上层格是分开的控件（-1 行拆成上下半格），只重摆 30 个，直接每帧刷新
+  for cc = 0, 9 do
+    local x = K.BOARD_X + cc * K.CELL
+    local mUp = trim[cc + 1] or 0
+    local l, t, r, b = V.snapRect(x, K.ROW0_Y - 2 * K.CELL, K.CELL, K.CELL)
+    l, t, r, b = olTrim(l, t, r, b, mUp, tD, sD)
+    local cu = view.cellUp and view.cellUp[cc + 1]
+    if cu ~= nil then V.placeDev(cu, l, t, r, b) end
+
+    local mMid = trim[cc + 11] or 0
+    local y = K.ROW0_Y - K.CELL
+    local tl, tt, tr, tb = V.snapRect(x, y, K.CELL, K.CELL * 0.5)
+    local bl, bt, br, bb = V.snapRect(x, y + K.CELL * 0.5, K.CELL, K.CELL * 0.5)
+    if (mMid & 1) ~= 0 then tl = tl + tD; bl = bl + tD end
+    if (mMid & 2) ~= 0 then tr = tr - tD + sD; br = br - tD + sD end
+    if (mMid & 4) ~= 0 then tt = tt + tD end
+    if (mMid & 8) ~= 0 then bb = bb - tD + sD end
+    if tr <= tl then tr = tl + sD end
+    if tb <= tt then tb = tt + sD end
+    if br <= bl then br = bl + sD end
+    if bb <= bt then bb = bt + sD end
+    local cuh = view.cellUpHalf and view.cellUpHalf[cc + 1]
+    local cin = view.cellInHalf and view.cellInHalf[cc + 1]
+    if cuh ~= nil then V.placeDev(cuh, tl, tt, tr, tb) end
+    if cin ~= nil then V.placeDev(cin, bl, bt, br, bb) end
   end
-  for i = stT.n + 1, view.olTopN do
-    local c = view.olTop[i]
-    if c ~= nil then pcall(function() c:SetVisible(false) end) end
-  end
-  view.olEdgeN, view.olTopN = math.min(stE.n, stE.cap), math.min(stT.n, stT.cap)
 end
 
 -- 幽灵块描边（engine.js ghostBlock）：每格四边各一条 1px（设备像素）50% 线，
@@ -1449,14 +1411,14 @@ end
 function V.syncGhostEdges(cells)
   local used = 0
   local D = K.SCALE or 1
-  local lw = 1 / D
-  local half = 0.5 / D
+  local dpx = D * (K.PHYS_K or 1)                    -- 1 设计 px 对应的真机 px
   local hex = (cur ~= nil and COLOR_HEX[cur.type]) or COLOR_HEX.I
-  local function put(x, y, w, h)
+  -- 坐标先在真机像素上算整数，再换回设计单位交给 placeRaw（× SCALE 得画布坐标）。
+  local function put(px, py, pw, ph)
     used = used + 1
     local ctl = view.ghostEdge ~= nil and view.ghostEdge[used] or nil
     if ctl == nil then return end
-    V.placeRaw(ctl, x, y, math.max(lw, w), math.max(lw, h))
+    V.placeRaw(ctl, px / dpx, py / dpx, pw / dpx, ph / dpx)
     pcall(function()
       ctl.imageColor = V.col(hex, K.GHOST_LINE_ALPHA)
       ctl:SetVisible(true)
@@ -1465,13 +1427,13 @@ function V.syncGhostEdges(cells)
   if cells ~= nil then
     for i = 1, #cells do
       local rr, cc = cells[i][1], cells[i][2]
-      local x = K.BOARD_X + cc * K.CELL + half
-      local y = K.ROW0_Y + rr * K.CELL + half
-      local len = K.CELL - 2 * half
-      put(x, y, len, lw)                      -- 上
-      put(x, y + len - lw, len, lw)           -- 下
-      put(x, y, lw, len)                      -- 左
-      put(x + len - lw, y, lw, len)           -- 右
+      local x = math.floor((K.BOARD_X + cc * K.CELL) * dpx + 0.5)
+      local y = math.floor((K.ROW0_Y + rr * K.CELL) * dpx + 0.5)
+      local cs = math.floor(K.CELL * dpx + 0.5)
+      put(x, y, cs, 1)                        -- 上（整格宽）
+      put(x, y + cs - 1, cs, 1)               -- 下
+      put(x, y + 1, 1, cs - 2)                -- 左（避开上下边，不叠色）
+      put(x + cs - 1, y + 1, 1, cs - 2)       -- 右
     end
   end
   for i = used + 1, view.ghostEdgeN or 0 do
@@ -1527,6 +1489,10 @@ function V.showBotPanel(on)
   local over = view.botOverCtl or {}
   for i = 1, #over do pcall(function() over[i]:SetVisible(false) end) end
   view.botOverKey = {}
+  -- botCells 也是差分显隐（view.botKey）。这里统一 SetVisible(on) 会把之前已隐藏的空格重新显示，
+  -- 而旧 key 仍是 "-"、下一次差分不会再隐藏它们，导致对局结束回大厅时残留上一帧当前块。
+  -- 清空缓存，让下一次 syncPanelFrom 按实际盘面逐格重画/隐藏。
+  view.botKey = {}
   if view.botAtkKey ~= nil then view.botAtkKey.sig = nil end   -- 重开/重进时强制重画
 end
 
@@ -1615,9 +1581,7 @@ end
 -- 把预警 / 预览控件提到最上层（等价于原版「场地画布盖在顶栏上面」的层级）
 function V.raiseWarn()
     local pools = { view.gpSeg, view.botGpSeg, view.bwCell, view.botCross,
-                    view.warnEdge, view.holdWarn, view.botWarn,
-                    -- 描边池要在所有卡片/HOLD/NEXT 面板之后创建才压得住，否则预览的描边会被卡片盖掉
-                    view.olEdge, view.olTop, view.olMe, view.olMt }
+                    view.warnEdge, view.holdWarn, view.botWarn }
   for i = 1, #pools do
     local pool = pools[i]
     if pool ~= nil then
@@ -2089,18 +2053,8 @@ view.refresh = function()
     end
   end
 
-  -- 描边皮肤：着色 + 外轮廓/上沿亮线（在下面写 cell 颜色之前调用，颜色才会生效）
+  -- 描边皮肤：先摆底层描边方块，再按外露边裁上层纯色格（写颜色之前调用）
   V.syncOutline(wantHex, wantAlpha, wantPiece)
-
-  if view.edge then
-    for i = 1, 200 do
-      local e = view.edge[i]
-      if e and view.edgeOn[i] ~= false then
-        view.edgeOn[i] = false
-        pcall(function() e:SetVisible(false) end)
-      end
-    end
-  end
 
   for i = 1, 200 do
     local ctl = view.cells[i]
@@ -2120,38 +2074,6 @@ view.refresh = function()
         if view.cellKey[i] ~= key then
           view.cellKey[i] = key
           pcall(function() ctl.imageColor = V.col(hex, wantAlpha[i]) end)
-        end
-      end
-    end
-  end
-
-  -- 上沿亮线：暂时关闭（排查"每格明暗变化导致整体偏暗"）
-  if false and view.edge then
-    for i = 1, 200 do
-      local e = view.edge[i]
-      if e then
-        local hex = wantHex[i]
-        local show = false
-        if hex ~= nil and wantAlpha[i] >= 200 then
-          local up = i - 10
-          if i <= 10 then
-            show = true
-          elseif wantHex[up] ~= hex or wantPiece[up] ~= wantPiece[i] then
-            show = true
-          end
-        end
-        if view.edgeOn[i] ~= show then
-          view.edgeOn[i] = show
-          pcall(function() e:SetVisible(show) end)
-          if show then
-            local rr = math.floor((i - 1) / 10)
-            local cc = (i - 1) % 10
-            local l, t, r, b = V.snapRect(K.BOARD_X + cc * K.CELL, K.ROW0_Y + rr * K.CELL, K.CELL, 2)
-            pcall(function()
-              e:SetAnchoredPosition(V.OFFX((l + r) / 2), V.OFFY((t + b) / 2))
-              e:SetSizeDelta(r - l, math.max(1, b - t))
-            end)
-          end
         end
       end
     end
@@ -2275,7 +2197,7 @@ view.refresh = function()
   local ciKey = "nil"
   if ci ~= nil then
     ciKey = table.concat({ tostring(ci.seq), tostring(ci.rows), tostring(ci.spin),
-      tostring(ci.mini), tostring(ci.combo), tostring(ci.b2bChain),
+      tostring(ci.mini), tostring(ci.kind), tostring(ci.piece), tostring(ci.combo), tostring(ci.b2bChain),
       tostring(ci.perfect) }, "|")
   end
   if ciKey ~= view.lastClearKey then
@@ -2394,8 +2316,12 @@ view.tick = function(dt)
   if lastClearInfo ~= nil and lastClearInfo.seq ~= view.sfxClearSeq then
     view.sfxClearSeq = lastClearInfo.seq
     local ci = lastClearInfo
-    if ci.n > 0 then                       -- T-Spin 空转（0 行）不播音效
-      if ci.hard then
+    if ci.n > 0 then                       -- Spin 空转（0 行）不播音效
+      -- Mini Spin Double/Triple：有配置专用资产 ID 就优先播；否则与其它困难线一样落到 clearB2B 兜底。
+      local miniKey = (ci.spin and ci.mini) and ((ci.n >= 3 and "miniTriple") or (ci.n == 2 and "miniDouble") or nil) or nil
+      if miniKey ~= nil and (K.SFX[miniKey] or 0) > 0 then
+        V.sfx(miniKey)
+      elseif ci.hard then
         V.sfx("clearB2B")                  -- 可续 B2B 的消行
         if ci.chain then V.sfx("clearB2B2") end   -- 已在 B2B 链中，叠加 40047
       else
@@ -2423,8 +2349,12 @@ view.tick = function(dt)
   if view.clearT < 1.0 then a = 255
   elseif view.clearT < 3.0 then a = math.floor(255 * (1 - (view.clearT - 1.0) / 2.0)) end
   local ci = view.clearInfo or {}
+  -- Spin 栏（engine.js spinDisplayText / spinColorOf）：`(MINI) {方块类型}-SPIN`，
+  -- 颜色跟随造成本次 Spin 的实际方块（T-Spin 与其 Mini 都是 T 紫 c05cff；通用 Mini Spin 取 L/O/I… 本块色）。
+  -- 普通消行 / 无 Spin 时 spinTx 为空且颜色回退默认（文字不可见，不残留上一次的方块色）。
   local spinTx = ""
-  if a > 0 and ci.spin then spinTx = ci.mini and "MINI T-SPIN" or "T-SPIN" end
+  if a > 0 and ci.spin then spinTx = spinDisplayText(ci) end
+  local spinHex = (a > 0 and ci.spin and spinColorOf(ci) ~= "") and spinColorOf(ci) or "ff6fb5"
   local wordTx = ""
   if a > 0 and ci.rows and ci.rows > 0 then
     wordTx = CLEAR_WORD[ci.rows] or (ci.rows .. " LINES")
@@ -2435,11 +2365,11 @@ view.tick = function(dt)
   local b2bTx = ""
   if b2bShown and (b2bChainShown or 0) >= 1 then b2bTx = "B2B ×" .. b2bChainShown end
   -- 内容变化也要立刻刷新（连续消行时 alpha 一直是 255，只比 alpha 会漏更新）
-  local contentKey = spinTx .. "|" .. wordTx .. "|" .. comboNum .. "|" .. b2bTx
+  local contentKey = spinTx .. "|" .. spinHex .. "|" .. wordTx .. "|" .. comboNum .. "|" .. b2bTx
   if view.clearA ~= a or view.clearKey ~= contentKey then
     view.clearA = a
     view.clearKey = contentKey
-    V.setText(view.tSpin, spinTx, "ff6fb5", a)
+    V.setText(view.tSpin, spinTx, spinHex, a)
     V.setText(view.tWord, wordTx, "e8ecff", a)
     V.setText(view.tB2B, b2bTx, "ffd23f", 255)
     V.setText(view.tCombo, comboNum, "e8ecff", a)
@@ -2885,9 +2815,16 @@ V.ROWS = {
   { key = "preRotate", label = "预旋转", opts = { "关闭", "点击", "按住" } },
   { key = "preHold", label = "预暂存", opts = { "关闭", "点击", "按住" } },
   { key = "outline", label = "方块描边", bool = true },
-  { key = "garbageOutline", label = "垃圾行描边", opts = { "无", "每波", "每行" },
-    values = { "none", "wave", "row" } },
+  -- All-Mini 全旋判定（engine.js tune.allMini，默认关）：T 三角优先，不成立后再看四向不可动
+  { key = "allMini", label = "All-Mini 全旋判定", bool = true },
+  { key = "garbageOutline", label = "垃圾行描边", opts = { "无", "每格", "每波", "每行" },
+    values = { "none", "cell", "wave", "row" } },
   { key = "bfCap", label = "反噬上限", count = true, min = 8, max = 20, unit = "行" },
+  -- 实机像素基准：手动告诉脚本「这台设备的物理渲染宽度」，切换后立即重建界面并重新吸附；
+  -- "auto" = 关闭（按逻辑画布整数像素吸附）。本局有效，跨局可用 K.SAVED_TUNE.physRes 固化。
+  { key = "physRes", label = "实机像素分辨率", rebuild = true,
+    opts = { "关闭", "1280×720", "1600×900", "1920×1080", "2560×1440", "3440×1440", "3840×2160" },
+    values = { "auto", "1280", "1600", "1920", "2560", "3440", "3840" } },
 }
 
 -- 键位预设（顺序对齐 V.KEYMAP：left/right/soft/cw/ccw/flip/hard/hold）
@@ -3944,8 +3881,8 @@ function V.syncMeleePanel(mp, P, idx)
   local flash = (P ~= nil and P.hitAt ~= nil and (N.clock - P.hitAt) < 1.0) and P.alive ~= false
   if mp.flash ~= flash then
     mp.flash = flash
+    -- 受击高亮只改外框，不把整个混战对手面板底色染黄。
     pcall(function() mp.bgOuter.imageColor = V.col(flash and "a89a2e" or "242c4d") end)
-    pcall(function() mp.bgInner.imageColor = V.col(flash and "6b6220" or "12172e") end)
   end
 end
 
@@ -4449,7 +4386,10 @@ function V.playerSeat()
       if n ~= nil and n >= 1 then return math.floor(n) end
     end
   end
-  if (V.playerCount or 1) == 1 then return 1 end
+  -- 单人/人机回退 1；但已经在联机模式时（大厅/对局）即使 BF_Players 没配也不能所有人都当 1 号，
+  -- 否则每一方的 BF_Settle 第7参数都是 1，服务端把胜场都写到玩家1。联机读不到就送 0 显式暴露配置问题。
+  local multiUi = (V.net ~= nil and (V.net.lobby or V.net.inMatch)) or (netMelee == true)
+  if not multiUi and (V.playerCount or 1) == 1 then return 1 end
   return 0
 end
 
@@ -4645,6 +4585,8 @@ function V.applySavedTune()
   if s.spawnWait then tune.spawnWait = s.spawnWait end
   if s.clearWait then tune.clearWait = s.clearWait end
   if s.ghost ~= nil then tune.ghost = s.ghost and true or false end
+  if s.allMini ~= nil then tune.allMini = s.allMini and true or false end
+  if s.physRes ~= nil then tune.physRes = tostring(s.physRes) end
   if s.hardGuard ~= nil then
     tune.hardGuard = s.hardGuard and true or false
     if not tune.hardGuard then tune.hardGuardMs = 0 end     -- 旧存档里「关」= 窗口 0ms
@@ -4668,12 +4610,14 @@ end
 function V.exportTune()
   local t = string.format(
     "K.SAVED_TUNE = { das = %d, arr = %d, sdf = %d, lock = %d, resets = %d, spawnWait = %d, " ..
-    "clearWait = %d, ghost = %s, hardGuardMs = %d, preset = %d, preRotate = \"%s\", preHold = \"%s\", bfCap = %d }",
+    "clearWait = %d, ghost = %s, allMini = %s, hardGuardMs = %d, preset = %d, preRotate = \"%s\", preHold = \"%s\", " ..
+    "physRes = \"%s\", bfCap = %d }",
     V.framesOf(tune.das), V.framesOf(tune.arr), V.framesOf(tune.sdf),
     V.framesOf(V.ui.lockSlider or tune.lock), math.floor(tune.resets or 0),
     V.framesOf(tune.spawnWait), V.framesOf(tune.clearWait),
-    tune.ghost and "true" or "false", math.floor(tonumber(tune.hardGuardMs) or 0),
+    tune.ghost and "true" or "false", tune.allMini and "true" or "false", math.floor(tonumber(tune.hardGuardMs) or 0),
     V.ui.preset or 1, tune.preRotate or "click", tune.preHold or "click",
+    tostring(tune.physRes or "auto"),
     math.floor(tune.bfCap or 14))
   print("SAVE 导出：" .. t)
   if V.ui.exportTx ~= nil then
@@ -4759,6 +4703,49 @@ function V.loadSettings()
   if V.refreshSettings then V.refreshSettings() end
 end
 
+-- 切换「实机像素分辨率」后整屏重建：销毁 K.root 的全部子控件 → 按新的 K.PHYS_W 重新 buildView/buildUI。
+-- 保留对局状态（board / cur / score 等）与当前界面（设置页 / 游戏中），只重建控件与布局。
+function V.rebuildViewForPhys()
+  local r = K.root
+  if r == nil then return false end
+  local screen = (V.ui and V.ui.screen) or "menu"
+  local ok, err = pcall(function()
+    local kids = nil
+    pcall(function() kids = r:GetChildren() end)
+    if kids ~= nil then
+      -- 先拷贝一份：DestroyClientUIControl 可能会同步改动 GetChildren() 返回的同一张表
+      local list = {}
+      for i = 1, #kids do list[i] = kids[i] end
+      for i = 1, #list do
+        local c = list[i]
+        if c ~= nil then pcall(function() game.DestroyClientUIControl(c) end) end
+      end
+    end
+    -- view 表上还挂着 4 个加载期绑好的函数（refresh/tick/setOver/actionTip），清数据时保留它们
+    local kept = {}
+    for _, k in ipairs({ "refresh", "tick", "setOver", "actionTip" }) do kept[k] = view[k] end
+    for k in pairs(view) do view[k] = nil end
+    for k, v in pairs(kept) do view[k] = v end
+    view.hudCache = {}
+    V.ui.bindMode = nil              -- 监听都挂在 root 上已随旧 UI 清掉，重新绑一次
+    -- 作者固化默认：physRes 必须在 buildView 之前应用（loadSettings 在 buildView 之后才跑）
+    if K.SAVED_TUNE ~= nil and K.SAVED_TUNE.physRes ~= nil then tune.physRes = tostring(K.SAVED_TUNE.physRes) end
+    V.buildView(r)
+    V.buildUI()
+    pcall(V.applyEquipHoldKey)
+    if V.ui.screen ~= screen then V.showScreen(screen) end
+    local okr, errr = pcall(view.refresh)
+    if not okr then V.logErr("REBUILD refresh 失败: " .. tostring(errr)) end
+  end)
+  if not ok then
+    V.logErr("REBUILD 失败: " .. tostring(err))
+    return false
+  end
+  print(string.format("VIEW rebuild physRes=%s physK=%.4f designToPhys=%.4f",
+    tostring(tune.physRes), K.PHYS_K or 1, K.SCALE * (K.PHYS_K or 1)))
+  return true
+end
+
 function V.adjust(dir)
   local r = V.ROWS[V.ui.row]
   if r == nil then return end
@@ -4800,9 +4787,14 @@ function V.adjust(dir)
       tune[r.key] = f * V.FRAME_MS
     end
   end
-  V.refreshSettings()
   print(string.format("TUNE %s = %s", r.key, tostring(tune[r.key])))
   V.saveSettings()
+  if r.rebuild then
+    -- 当前可能正处在某个按钮的点击回调里：推迟到下一帧 OnUpdate 开头再整屏重建。
+    V.pendingPhysRebuild = true
+  else
+    V.refreshSettings()
+  end
 end
 
 function V.keyAdjust(dir)
@@ -5071,21 +5063,21 @@ function V.buildUI()
     V.leaveSettings()
   end)
   for i, r in ipairs(V.ROWS) do
-    -- 15 行：行距 44（按钮 38 高、文字和按钮同一条中线），行块 200..858，底部按钮 884
-    local y = 200 + (i - 1) * 44
-    S[#S + 1] = V.TEXT(OX + 560, y, 430, 42, r.label, 24, "8f9ac4", "Left")
-    V.ui.rowVal[i] = V.TEXT(OX + 1000, y, 200, 42, "", 24, "e8ecff", "Right")
+    -- 17 行（含 All-Mini、实机像素分辨率）：行距 40（按钮 38 高、文字和按钮同一条中线），行块 200..880，底部按钮 884
+    local y = 200 + (i - 1) * 40
+    S[#S + 1] = V.TEXT(OX + 560, y, 430, 40, r.label, 24, "8f9ac4", "Left")
+    V.ui.rowVal[i] = V.TEXT(OX + 1000, y, 200, 40, "", 24, "e8ecff", "Right")
     S[#S + 1] = V.ui.rowVal[i]
-    -- 按钮 54×38：在行内垂直居中（y+2 .. y+40，中心 y+21 = 文字中心），行距 46 不会叠
-    S[#S + 1] = V.RECT(OX + 1224, y + 2, 54, 38, "2a3358", 255, true)
-    S[#S + 1] = V.RECT(OX + 1286, y + 2, 54, 38, "2a3358", 255, true)
+    -- 按钮 54×38：在行内垂直居中（y+1 .. y+39，中心 y+20 = 文字中心），行距 40 不会叠
+    S[#S + 1] = V.RECT(OX + 1224, y + 1, 54, 38, "2a3358", 255, true)
+    S[#S + 1] = V.RECT(OX + 1286, y + 1, 54, 38, "2a3358", 255, true)
     -- 文字框给到 64 宽、以 54 宽的按钮为中心（32 = 64/2，按钮中心 1251 / 1313）：
     -- 真机上过窄的文字框整行不渲染，所以框比底板宽一点，文字仍然居中
-    S[#S + 1] = V.TEXT(OX + 1219, y + 2, 64, 38, "◀", 26, "2ee6f6", "Middle")
-    S[#S + 1] = V.TEXT(OX + 1281, y + 2, 64, 38, "▶", 26, "2ee6f6", "Middle")
+    S[#S + 1] = V.TEXT(OX + 1219, y + 1, 64, 38, "◀", 26, "2ee6f6", "Middle")
+    S[#S + 1] = V.TEXT(OX + 1281, y + 1, 64, 38, "▶", 26, "2ee6f6", "Middle")
     local idx = i
-    S[#S + 1] = V.hot(OX + 1219, y, 64, 44, function() V.ui.row = idx; V.adjust(-1) end)
-    S[#S + 1] = V.hot(OX + 1281, y, 64, 44, function() V.ui.row = idx; V.adjust(1) end)
+    S[#S + 1] = V.hot(OX + 1219, y, 64, 40, function() V.ui.row = idx; V.adjust(-1) end)
+    S[#S + 1] = V.hot(OX + 1281, y, 64, 40, function() V.ui.row = idx; V.adjust(1) end)
   end
   S[#S + 1] = V.hot(OX + 660, 88, 600, 44, function() V.ui.krow = 1; V.showScreen("keys") end)
 
@@ -5640,13 +5632,8 @@ meleeSendAttack = function(rows) V.netSendAttack(rows) end
 
 function V.netSetPanelFlash(on)
   if view.botBgOuter == nil then return end
+  -- 只亮对手场地的外框（2px 边缘）；内部底板/棋盘背景保持原色，不能整块场地变黄。
   pcall(function() view.botBgOuter.imageColor = V.col(on and "a89a2e" or "242c4d") end)
-  if view.botBgInner ~= nil then
-    pcall(function() view.botBgInner.imageColor = V.col(on and "6b6220" or "12172e") end)
-  end
-  if view.botBoardBg ~= nil then
-    pcall(function() view.botBoardBg.imageColor = V.col(on and "4a4520" or "080b18") end)
-  end
 end
 
 function V.netReadyPeers()
@@ -6761,7 +6748,7 @@ end
 function OnStart()
   print("BlockFall-real OnStart")
   -- 构建标记：真机日志里一眼看出跑的是哪一版（改了脚本先看这一行）
-  print("BF BUILD 20261216-equipkey-a")
+  print("BF BUILD 20261223-physres-b")
   tryEnableUpdate()
   local r = script and script.object or nil
   if r == nil then
@@ -6793,7 +6780,6 @@ function OnStart()
     board = makeBoard()
     ensureQueue()
     view.hudCache = {}
-    view.edgeOn = {}
     -- ★ 设备类型必须在建控件之前确定：触屏设备上不建任何键盘键位提示
     V.ui = V.ui or {}
     do
@@ -6844,6 +6830,11 @@ end
 
 function OnUpdate(dt)
   tryEnableUpdate()
+  -- 「实机像素分辨率」切换后：下一帧开头整屏重建（避免在点击回调里销毁正在派发事件的控件）
+  if V.pendingPhysRebuild then
+    V.pendingPhysRebuild = false
+    if not V.rebuildViewForPhys() then V.refreshSettings() end
+  end
   local ok, err
   local scr = V.ui and V.ui.screen
   -- 联机时设置子树（settings/keys/touchpage）可以在比赛进行中打开，且比赛在背后继续跑
@@ -6937,6 +6928,25 @@ BFX = {
     end
     return { n = n }
   end,
+  -- 对手棋盘可见格数（回归：结束回大厅 showBotPanel(true) 不能把以前隐藏的块重新露出）。
+  botCellsVisible = function()
+    local n = 0
+    for i = 1, #(view.botCells or {}) do
+      local c = view.botCells[i]
+      if c ~= nil and c.visible == true then n = n + 1 end
+    end
+    return n
+  end,
+  syncNetPanel = function() V.syncNetPanel() end,
+  -- 受击高亮色（只应外框变色，内部底板/棋盘保持深色）。
+  panelFlashInfo = function()
+    local function hx(c)
+      local col = c and c.imageColor
+      if type(col) ~= "table" then return nil end
+      return string.format("%02x%02x%02x", col.r or 0, col.g or 0, col.b or 0)
+    end
+    return { outer = hx(view.botBgOuter), inner = hx(view.botBgInner), board = hx(view.botBoardBg) }
+  end,
   undoDepth = function() return #undoStack, #redoStack end,
   atkBar = function() return view.atkBg, view.atkWave, view.botAtkBg, view.botAtkWave end,
   -- 触屏相关（移动端）：布局表 / 当前按钮矩形
@@ -6952,7 +6962,8 @@ BFX = {
       botX = K.BOT_X, botW = K.BOT_W, uiOx = K.UI_OX or 0,
       touchBotCell = K.TOUCH_BOT_CELL,
       touchW = V.TOUCH_BTN and V.TOUCH_BTN.w, touchCrossW = V.TOUCH_BTN and V.TOUCH_BTN.crossW,
-      canvasW = K.DESIGN_W * K.SCALE, canvasH = K.DESIGN_H * K.SCALE }
+      canvasW = K.DESIGN_W * K.SCALE, canvasH = K.DESIGN_H * K.SCALE,
+      physW = K.PHYS_W, physK = K.PHYS_K or 1 }
   end,
   -- 顶栏 3 个按钮的可见性/热区（测试：多人隐藏暂停；菜单/设置仍在）。
   topButtons = function()
@@ -7212,6 +7223,13 @@ end,
   settingsRow = function(key)
     for i, r in ipairs(V.ROWS) do if r.key == key then return i end end
     return nil
+  end,
+  -- 测试用：像设置页点箭头一样调某一行（key 同 V.ROWS[i].key；dir = ±1）
+  adjustSetting = function(key, dir)
+    for i, r in ipairs(V.ROWS) do
+      if r.key == key then V.ui.row = i; V.adjust(dir or 1); return true end
+    end
+    return false
   end,
   topHintCount = function() return (V.ui.topHint ~= nil) and #V.ui.topHint or 0 end,
   keyHintCount = function(which)
