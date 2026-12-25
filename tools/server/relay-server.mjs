@@ -417,6 +417,7 @@ export function startRelayServer(opts = {}){
       case "right": F.move(1); break;
       case "cw": F.rotate(1); break;
       case "ccw": F.rotate(-1); break;
+      case "180": case "flip": F.rotate180(); break;
       case "soft": F.drop(); break;
       case "hard": F.hardDrop(); break;
       case "hold": F.holdPiece(); break;

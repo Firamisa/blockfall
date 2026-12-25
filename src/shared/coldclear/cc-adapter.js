@@ -612,6 +612,9 @@
   var SLOW_MS = 1000;          // 单次规划超过这个就算「慢」（只记录，不直接禁用）
   var FAIL_STREAK_LIMIT = 3;   // 连续「致命」失败（异常 / 初始化失败）3 次自动禁用
 
+  /* 每个实例独立持有 wasm runner、缓存和统计；实验室左右两侧可以同时选用 CC，
+     不共享 cache/suppress，否则两边轮流问同一个单例会把对方的计划缓存冲掉。 */
+  function createCCCBot() {
   var started = false;         // 是否已经尝试过初始化
   var runner = null;
   var disabled = false;
@@ -769,7 +772,7 @@
   /* 懒加载：第一块之前同步完成（atob + Module 编译 ≈ 20~60ms，只发生一次） */
   function ensure() {
     if (disabled) return { ok: false, reason: disabledReason };
-    if (runner) return { ok: true };
+    if (runner) { started = true; return { ok: true }; }
     if (started) return { ok: false, reason: "初始化失败：" + disabledReason };
     started = true;
     var t0 = now();
@@ -1057,8 +1060,12 @@
     _setOnChange: function (fn) { onChange = typeof fn === "function" ? fn : null; },
   };
 
+  return CCCBot;
+  }
+
+  root.createCCCBot = createCCCBot;
+  var CCCBot = createCCCBot();
   root.CCCBot = CCCBot;
   root.ccOpponent = CCCBot;          // 别名（任务要求两个全局都挂）
   root.ccColdClear = CCCBot;         // 兼容用
 })(typeof window !== "undefined" ? window : this);
-
