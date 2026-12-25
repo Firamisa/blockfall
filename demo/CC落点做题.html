@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>CC 落点做题 · BLOCKFALL</title>
-<link rel="stylesheet" href="src/pages/quiz/_dev/style.css">
+<link rel="stylesheet" href="../src/pages/quiz/_dev/style.css">
 </head>
 <body class="quiz-page" data-page="quiz">
 
@@ -409,7 +409,7 @@
 <!-- 右侧 BOT 的对手 AI（Cold Clear，默认）：共享适配器在 src/shared/coldclear/
      开发版按外链加载 cc-wasm-data.js（window.__CC_WASM_B64）与 cc-adapter.js（window.CCCBot），
      单文件版内联；玩家页在 patch.js 的 ccTick 里接管 BOT（导入 BOT 优先于 CC，CC 优先于内置 AI）。 -->
-<script src="src/pages/quiz/_dev/script-1a.js"></script>
+<script src="../src/pages/quiz/_dev/script-1a.js"></script>
 <script>/*#BOT-BEGIN*//* ============================================================================
    BOT 规划器模块（片段，不独立运行）— 00-core.js
    规划器全局状态 + CC 权重 + 盘面洞/井/垃圾统计
@@ -6965,15 +6965,15 @@ function botRouteToTSpin(board, cur, c){
 
 
 /*#BOT-END*/</script>
-<script src="src/pages/quiz/_dev/script-1b.js"></script>
-<script src="src/shared/bgm.js"></script>
-<script src="src/shared/quiz/cc-topk-wasm-data.js"></script>
-<script src="src/shared/quiz/cc-topk-browser.js"></script>
-<script src="src/shared/deepseek-quad.js"></script>
-<script src="src/pages/quiz/seed-gen.js"></script>
-<script src="src/shared/quiz/quiz-data.js"></script>
-<script src="src/pages/quiz/script-quiz.js"></script>
-<script src="src/shared/menu.js"></script>
+<script src="../src/pages/quiz/_dev/script-1b.js"></script>
+<script src="../src/shared/bgm.js"></script>
+<script src="../src/shared/quiz/cc-topk-wasm-data.js"></script>
+<script src="../src/shared/quiz/cc-topk-browser.js"></script>
+<script src="../src/shared/deepseek-quad.js"></script>
+<script src="../src/pages/quiz/seed-gen.js"></script>
+<script src="../src/shared/quiz/quiz-data.js"></script>
+<script src="../src/pages/quiz/script-quiz.js"></script>
+<script src="../src/shared/menu.js"></script>
 
 
 

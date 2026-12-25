@@ -6,17 +6,19 @@
 
 | 形态 | 文件 | 用途 |
 |---|---|---|
-| **多文件开发版** | 根目录 `方块狂潮.html` / `AI对打实验室.html` / `挖掘挑战.html` / `CC落点做题.html` | 日常用。引擎用 `<script src>` 外链，浏览器缓存一次 |
-| **单文件分享版** | `dist/*-单文件.html` | 发给别人 / 拷到别处，一个文件就能跑 |
+| **多文件开发版** | 根目录 `方块狂潮.html` / `AI对打实验室.html` / `挖掘挑战.html` | 日常用。引擎用 `<script src>` 外链，浏览器缓存一次 |
+| **单文件分享版** | `dist/*-单文件.html`（本地生成，不进版本库） | 发给别人 / 拷到别处，一个文件就能跑；对外发布走 [GitHub Releases](https://github.com/Firamisa/blockfall/releases) |
 
-> ⚠️ 根目录的 HTML 依赖 `src/`，**不能单独拷走**；要单独分享请用 `dist/` 里的单文件版。
+> ⚠️ 根目录的 HTML 依赖 `src/`，**不能单独拷走**；要单独分享请用 `dist/` 里的单文件版（或直接从 Releases 下载）。
+>
+> 🗑️ CC 落点做题页已弃用：页面文件移至 `demo/`，不再参与构建，也不再产出分享版。
 
 ## 目录
 
 ```
 根目录
-  方块狂潮.html / AI对打实验室.html / 挖掘挑战.html / CC落点做题.html   开发版（外链 src/）
-  dist/                      单文件分享版（--share 生成）
+  方块狂潮.html / AI对打实验室.html / 挖掘挑战.html   开发版（外链 src/）
+  dist/                      单文件分享版（--share 生成，本地产物，不进版本库；对外发布走 GitHub Releases）
   build.cmd / test.cmd       一键构建 / 一键回归测试（Windows 双击即可，自带找 Node）
   联机测试.cmd               一键起本地联机服务器 + 打开本地玩家页（多人 → 混战 → 在线房间）
 
@@ -28,7 +30,7 @@ src/
       00-core.js … 85-inner-plan.js
     deepseek-quad.js          对战 BOT 之一（位棋盘深搜重写版，稳定四消/保守档）：玩家页「对手 AI」/ 实验室 AI-A 使用
     hydrogen-tspin.js         对战 BOT 之二（整行位棋盘，高攻档，页面里叫 Hydrogen-TSpin）
-    menu.js                   主菜单 / 全站启动器（首屏单人·多人 → 二级玩法 + 分层返回，四个页面共用）
+    menu.js                   主菜单 / 全站启动器（首屏单人·多人 → 二级玩法 + 分层返回，三个页面共用）
     bgm.js                   背景音乐（玩家页）
     coldclear/               Cold Clear wasm 适配（浏览器侧）
     quiz/                    答题页题库数据
@@ -78,13 +80,13 @@ _debug/                      调试与实验产物（本地保留，多数不进
 
 docs/                        活文档（BOT 结构见 docs/BOT-STRUCTURE.md）
   交接/                      交接文档（README.md 是索引；已完成/ 归档；img/ 截图；本地保留，不进版本库）
-demo/                        音效 / 配乐试听页（独立，不参与构建）
+demo/                        音效 / 配乐试听页（独立，不参与构建）；含已弃用的 CC 落点做题页及其旧单文件版
 ```
 
 ## 常用命令
 
 ```bash
-node tools/build.mjs            # 构建四个开发版，写回根目录
+node tools/build.mjs            # 构建三个开发版，写回根目录
 node tools/build.mjs --share    # 同时产出 dist/ 下的单文件分享版
 node tools/build.mjs --check    # 只做语法检查，不写文件
 node tools/build.mjs player     # 只处理某个页面

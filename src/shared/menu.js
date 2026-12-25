@@ -37,7 +37,7 @@
     player: { file: "方块狂潮.html", name: "方块狂潮" },
     lab: { file: "AI对打实验室.html", name: "AI 对打实验室" },
     dig: { file: "挖掘挑战.html", name: "挖掘挑战" },
-    /* CC 落点做题页已停用：页面文件与直链保留（PAGES 供该页自己的菜单用），但不进菜单目录。 */
+    /* CC 落点做题页已弃用并移至 demo\（不再参与构建）；此处直链保留仅作该页旧菜单兼容，已指向不到根目录文件。 */
     quiz: { file: "CC 落点做题.html", name: "CC 落点做题" }
   };
   var CUR = (document.body && document.body.getAttribute("data-page")) || "player";

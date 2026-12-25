@@ -21,7 +21,7 @@ const PAGES = [
   { name: "player", out: "方块狂潮.html", shareName: "方块狂潮-单文件.html" },
   { name: "lab", out: "AI对打实验室.html", shareName: "AI对打实验室-单文件.html" },
   { name: "dig", out: "挖掘挑战.html", shareName: "挖掘挑战-单文件.html" },
-  { name: "quiz", out: "CC落点做题.html", shareName: "CC落点做题-单文件.html" },
+  /* quiz（CC 落点做题）已弃用：页面移至 demo\，不再参与构建与分享版发布。 */
 ];
 
 /* 从规划器源码里抽出所有顶层 BOT_* 开关名，供引擎的 BOT_FLAG_NAMES 自动生成
