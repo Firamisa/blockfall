@@ -269,6 +269,7 @@
       case "right": tryMove(1, 0); break;
       case "cw": tryRotate(1); break;
       case "ccw": tryRotate(-1); break;
+      case "180": case "flip": tryRotate180(); break;
       case "soft": tryMove(0, 1); break;
       /* force=true：这是 AI 的动作，不是人的按键，不该被「防止误硬降」窗口挡住 */
       case "hard": hardDrop(true); pausePreviewA(100); break;   /* 放置后 100ms 内不刷新落点可视化 */
@@ -311,7 +312,6 @@
     if(!running || paused || over) return;
     if(!cur || clearing || spawnWait !== null) return;
     if(plan && plan.length) return;
-    if(labSolo) return;                    /* 单人走经典 6-3 规划器，不在这里预规划 */
     var uid = cur.uid | 0;
     if(uid === stepPrevUid) return;
     var pst = null;
@@ -319,7 +319,7 @@
     var p = null;
     try{ p = leftSyncPlan(pst); }catch(e){ p = ["hard"]; }
     stepPrevUid = uid;
-    applyLeftPlan(leftEffectiveKind(), pst, p);
+    if(p && p.length) applyLeftPlan(leftEffectiveKind(), pst, p);
   }
   function tick(dt){
     try{ flushPreviewA(); }catch(e){}
@@ -347,10 +347,23 @@
         if(actA){ applyAct(actA); tickAt = botActionTickMs(actA, 30); }
         return;
       }
-      /* 左侧 BOT 可选（用户 2026-12-09）：quad=DeepSeek-Quad / classic=经典规划器 / h2 / zero。
-         classic（以及勾了「单人」时的 quad）走原来的 Worker/同步经典路径；其他内置 BOT 一次性算完整计划。 */
+      /* 左侧 BOT：所有模式都直接使用所选的 quad/h2/pc/zero/classic/cc，不再按模式回退。
+         classic 走 Worker/同步经典路径；quad/h2/pc/zero 算完整计划；cc 直接用独立 wasm 实例。 */
       var __leftPst = null;
       try{ __leftPst = playerState(); }catch(e){ __leftPst = null; }
+      if(leftBotKind === "cc" && leftCcEffective() && __leftPst){
+        var __leftCcAct = null;
+        try{ __leftCcAct = leftCCCBot.next(__leftPst); }catch(e){ try{ leftCCCBot.fail(e); }catch(_){}
+        }
+        if(__leftCcAct){
+          previewA = null;
+          try{ window.__lastChoice = { left: "cc", plan: [__leftCcAct] }; }catch(e){}
+          applyAct(__leftCcAct);
+          tickAt = botActionTickMs(__leftCcAct, 30);
+          return;
+        }
+        /* 本块规划失败 → 与右侧一致，落到经典规划器兜底；下一块继续尝试 Cold Clear。 */
+      }
       var __leftBuiltinPlan = null;
       if(__leftPst){
         try{ __leftBuiltinPlan = leftBuiltinPlan(leftBotKind, __leftPst); }catch(e){ __leftBuiltinPlan = null; }
@@ -555,8 +568,8 @@
            顺便把现场记下来（`__botRotFail`），方便复现时导出。 */
         const sigBefore = cur ? (cur.rot + "|" + cur.x + "|" + cur.y) : "";
         applyAct(__a);
-        tickAt = botActionTickMs(__a, 30);   /* 软降 20ms、其它动作 30ms（用户 2026-12-09） */
-        if((__a === "cw" || __a === "ccw") && cur){
+        tickAt = botActionTickMs(__a, 30);   /* 所有动作（含 soft）统一 30ms */
+        if((__a === "cw" || __a === "ccw" || __a === "180" || __a === "flip") && cur){
           const sigAfter = cur.rot + "|" + cur.x + "|" + cur.y;
           if(sigAfter === sigBefore){
             try{
@@ -716,6 +729,14 @@
       }
       return botShiftPlan() || null;
     }
+    /* Helium-PC：全消优先分支（独立源码 src/shared/helium-pc.js） */
+    if(pcOppEnabled && typeof aiHeliumPcPlan === "function"){
+      if(!vsBotPlan || !vsBotPlan.length){
+        try{ vsBotPlan = aiHeliumPcPlan(state) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
+        previewB = null;
+      }
+      return botShiftPlan() || null;
+    }
     /* 对手 AI：Cold Clear（wasm）。只有切换器选中、且 wasm 已就绪时才接管。
        返回动作 → 直接执行；返回 null（规划失败 / 本块回退 / 已自动禁用）→
        不 return，落到下面的原基准逻辑（= 页面原来的行为）。 */
@@ -800,27 +821,38 @@
   var zeroOppEnabled = false;
   /* Hydrogen-TSpin：第二个内置 BOT（src/shared/hydrogen-tspin.js → aiHydrogenPlan） */
   var h2OppEnabled = false;
+  /* Helium-PC：全消优先分支（src/shared/helium-pc.js → aiHeliumPcPlan） */
+  var pcOppEnabled = false;
   var ccFallbackPieceKey = "";   // 本块是否已经记过「CC→原基准」回退（避免每拍都记）
   function ccOppEffective(){ return !!(ccOppEnabled && window.CCCBot && window.CCCBot.ready()); }
+  function rightBotKind(){
+    if(zeroOppEnabled) return "zero";
+    if(h2OppEnabled) return "h2";
+    if(pcOppEnabled) return "pc";
+    if(ccOppEffective()) return "cc";
+    if(quadOppEnabled) return "quad";
+    return "classic";
+  }
+  function rightStatusText(){
+    var k = rightBotKind();
+    if(k === "zero") return "内置 · DeepSeek-Zero · 学习版";
+    if(k === "h2") return (typeof aiHydrogenPlan === "function") ? "内置 · Hydrogen-TSpin · T-Spin 优先" : "内置规划器缺失（回退经典规划器）";
+    if(k === "pc") return (typeof aiHeliumPcPlan === "function") ? "内置 · Helium-PC · 全消优先（最新）" : "内置规划器缺失（回退经典规划器）";
+    if(k === "quad") return (typeof aiASimplePlan === "function") ? "内置 · DeepSeek-Quad · 一井四消" : "内置规划器缺失（回退经典规划器）";
+    if(k === "cc"){
+      try{ return window.CCCBot ? window.CCCBot.statusText() : "未加载 cc-adapter.js"; }
+      catch(e){ return "状态异常"; }
+    }
+    return "经典规划器 · 6-3 堆叠基准";
+  }
   function updateOppUi(){
     var sel = el_("labOppSel");
-    if(sel) sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : (quadOppEnabled ? "quad" : "classic")));
+    if(sel){ sel.value = rightBotKind(); syncBotPicker(sel); }
     var tag = document.querySelector("#botWrap .bot-tag");
     if(tag) tag.textContent = rightLabel();
     try{ updateBotLabels(); }catch(e){}
     var st = el_("labCcState");
-    if(st){
-      var txt;
-      if(zeroOppEnabled) txt = "内置 · DeepSeek-Zero";
-      else if(h2OppEnabled) txt = (typeof aiHydrogenPlan === "function") ? "内置 · Hydrogen-TSpin" : "内置规划器缺失（回退经典规划器）";
-      else if(quadOppEnabled) txt = (typeof aiASimplePlan === "function") ? "内置 · DeepSeek-Quad" : "内置规划器缺失（回退经典规划器）";
-      else {
-        try{ txt = window.CCCBot ? window.CCCBot.statusText() : "未加载 cc-adapter.js"; }
-        catch(e){ txt = "状态异常"; }
-        if(!ccOppEffective() && window.CCCBot && window.CCCBot.ready()) txt = "未启用（当前用原基准）";
-      }
-      st.textContent = txt;
-    }
+    if(st) st.textContent = rightStatusText();
   }
   function setCcOpponent(on){
     on = !!on;
@@ -852,15 +884,18 @@
   function initOppUi(){
     var sel = el_("labOppSel");
     if(sel){
-      sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEffective() ? "cc" : (quadOppEnabled ? "quad" : "classic")));
+      sel.value = rightBotKind();
       sel.onchange = function(){
         var v = sel.value;
         zeroOppEnabled = (v === "zero");
         h2OppEnabled = (v === "h2");
+        pcOppEnabled = (v === "pc");
         quadOppEnabled = (v === "quad");
-        if(zeroOppEnabled || h2OppEnabled || quadOppEnabled){
-          ccOppEnabled = false; vsBotPlan = []; vsBotPrePlan = []; previewB = null; updateOppUi(); return;
+        if(zeroOppEnabled || h2OppEnabled || pcOppEnabled || quadOppEnabled){
+          ccOppEnabled = false; vsBotPlan = []; vsBotPrePlan = []; previewB = null; ccFallbackPieceKey = "";
+          updateOppUi(); return;
         }
+        if(v !== "cc"){ vsBotPlan = []; vsBotPrePlan = []; previewB = null; pendingB = false; ccFallbackPieceKey = ""; }
         setCcOpponent(v === "cc");
       };
     }
@@ -943,7 +978,9 @@
     beginGenes();
     /* 重开一局 / 换模式：清掉 Cold Clear 的块缓存与计数（wasm 与启用状态保留） */
     try{ if(window.CCCBot) window.CCCBot.reset(); }catch(e){}
+    try{ if(leftCCCBot) leftCCCBot.reset(); }catch(e){}
     if(ccOppEnabled && !(window.CCCBot && window.CCCBot.ready())) ccOppEnabled = false;
+    if(leftBotKind === "cc" && !leftCcEffective()) leftBotKind = "classic";
     updateOppUi();
   };
   /* 实验模式下不写回「最优基因」：否则对照组也会被自学习污染，A/B 就不干净了 */
@@ -962,6 +999,249 @@
 
   /* ---------- 界面：AI-A 标签 + 实时对比面板 ---------- */
   function el_(id){ return document.getElementById(id); }
+  /* ---------- 内置 BOT 目录 + 自定义选择列表 ----------
+     保留原生 <select id="labBotSelA|labOppSel"> 作为状态与测试入口，视觉层用可定制的
+     暗色卡片列表替换系统下拉框，避免 158px 侧栏里的文字竖排、选项被裁切。 */
+  var LAB_BOT_META = {
+    quad:    { name: "DeepSeek-Quad",   tag: "攻击",   hint: "位棋盘深搜 · 一井四消",       tone: "cyan",  glyph: "Q" },
+    h2:      { name: "Hydrogen-TSpin",  tag: "T-Spin", hint: "T-Spin 优先 · 连续压制",       tone: "pink",  glyph: "H" },
+    pc:      { name: "Helium-PC",       tag: "全消",   hint: "全消优先 · 最新对战分支",      tone: "lime",  glyph: "He", isNew: true },
+    zero:    { name: "DeepSeek-Zero",   tag: "学习",   hint: "轻量策略网络 · 学习版",        tone: "amber", glyph: "Z" },
+    classic: { name: "经典规划器",      tag: "基准",   hint: "6-3 堆叠 · 原始权重",         tone: "slate", glyph: "C" },
+    cc:      { name: "Cold Clear",      tag: "WASM",   hint: "外部强引擎 · MPL-2.0",        tone: "blue",  glyph: "CC" }
+  };
+  var LAB_BOT_KINDS = ["quad", "h2", "pc", "zero", "classic", "cc"];
+  var labBotPickers = [];
+  var labBotPickerGlobalBound = false;
+  function labBotMeta(kind){
+    return LAB_BOT_META[kind] || { name: kind, tag: "BOT", hint: "", tone: "slate", glyph: "?" };
+  }
+  function labBotOptionsHtml(){
+    return LAB_BOT_KINDS.map(function(kind){
+      return '<option value="' + kind + '">' + labBotMeta(kind).name + '</option>';
+    }).join("");
+  }
+  function placeBotPickerMenu(p){
+    if(!p || !p.open) return;
+    var r = p.btn.getBoundingClientRect();
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    var width = Math.max(228, Math.min(286, vw - 16));
+    p.menu.style.width = width + "px";
+    var mh = p.menu.offsetHeight || 300;
+    var left = Math.min(Math.max(8, r.left), Math.max(8, vw - width - 8));
+    var top = r.bottom + 6;
+    if(top + mh > vh - 8 && r.top - mh - 6 >= 8) top = r.top - mh - 6;
+    top = Math.max(8, Math.min(top, Math.max(8, vh - mh - 8)));
+    p.menu.style.left = Math.round(left) + "px";
+    p.menu.style.top = Math.round(top) + "px";
+  }
+  function closeBotPicker(p, restoreFocus){
+    if(!p || !p.open) return;
+    p.open = false;
+    p.menu.hidden = true;
+    p.btn.setAttribute("aria-expanded", "false");
+    p.btn.removeAttribute("aria-activedescendant");
+    if(restoreFocus){ try{ p.btn.focus(); }catch(e){} }
+  }
+  function closeAllBotPickers(except, restoreFocus){
+    for(var i = 0; i < labBotPickers.length; i++){
+      if(labBotPickers[i] !== except) closeBotPicker(labBotPickers[i], !!restoreFocus);
+    }
+  }
+  function syncBotPicker(sel){
+    var p = sel && sel.__labBotPicker;
+    if(!p) return;
+    if(sel.disabled && p.open) closeBotPicker(p, false);
+    /* paint() 每 250ms 会同步一次状态。值没变时不重复写触发器文本节点；
+       菜单打开期间只更新 aria-selected，绝不重建选项 DOM（重建会让 hover 丢失、点击落空）。 */
+    var sig = String(sel.value) + "|" + (sel.disabled ? "1" : "0");
+    if(p._syncSig !== sig){
+      p._syncSig = sig;
+      var meta = labBotMeta(sel.value);
+      p.btn.disabled = !!sel.disabled;
+      p.btn.setAttribute("aria-label", p.label + "：" + meta.name + "，" + meta.tag + (meta.isNew ? "，最新" : ""));
+      p.ico.setAttribute("data-tone", meta.tone);
+      p.name.textContent = meta.name;
+      p.kind.textContent = meta.tag + (meta.isNew ? " · 最新" : "");
+    }
+    if(p.open) p.syncSelection();
+  }
+  function openBotPicker(p, focusOption){
+    if(!p || p.sel.disabled) return;
+    closeAllBotPickers(p, false);
+    p.renderOptions();
+    p.menu.hidden = false;
+    p.open = true;
+    p.btn.setAttribute("aria-expanded", "true");
+    placeBotPickerMenu(p);
+    if(focusOption){
+      var list = p.menu.querySelectorAll(".lab-bot-option");
+      var target = p.menu.querySelector('.lab-bot-option[aria-selected="true"]') || list[0];
+      if(target){ try{ target.focus(); p.btn.setAttribute("aria-activedescendant", target.id); }catch(e){} }
+    }
+  }
+  function chooseBotPicker(p, value){
+    if(!p) return;
+    closeBotPicker(p, false);
+    if(p.sel.value !== value){
+      p.sel.value = value;
+      try{ p.sel.dispatchEvent(new Event("change", { bubbles: true })); }catch(e){ if(p.sel.onchange) p.sel.onchange(); }
+    } else {
+      syncBotPicker(p.sel);
+    }
+    try{ p.btn.focus(); }catch(e){}
+  }
+  function bindBotPickerGlobals(){
+    if(labBotPickerGlobalBound) return;
+    labBotPickerGlobalBound = true;
+    document.addEventListener("pointerdown", function(e){
+      var t = e.target;
+      for(var i = 0; i < labBotPickers.length; i++){
+        var p = labBotPickers[i];
+        if(!p.open) continue;
+        if(p.host.contains(t) || p.menu.contains(t)) continue;
+        closeBotPicker(p, false);
+      }
+    });
+    window.addEventListener("resize", function(){ closeAllBotPickers(null, false); });
+  }
+  function enhanceBotPicker(sel, label){
+    if(!sel) return null;
+    if(sel.__labBotPicker) return sel.__labBotPicker;
+    bindBotPickerGlobals();
+    var host = document.createElement("div");
+    host.className = "lab-bot-picker";
+    sel.parentNode.insertBefore(host, sel);
+    host.appendChild(sel);
+    sel.classList.add("lab-bot-native");
+    sel.setAttribute("aria-hidden", "true");
+    sel.tabIndex = -1;
+
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lab-bot-trigger";
+    btn.id = sel.id + "Btn";
+    btn.setAttribute("role", "combobox");
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", sel.id + "Menu");
+    btn.innerHTML = '<span class="lab-bot-dot" aria-hidden="true"></span>' +
+      '<span class="lab-bot-txt"><span class="lab-bot-name"></span><span class="lab-bot-kind"></span></span>' +
+      '<span class="lab-bot-chev" aria-hidden="true"></span>';
+    host.appendChild(btn);
+
+    var menu = document.createElement("div");
+    menu.className = "lab-bot-menu";
+    menu.id = sel.id + "Menu";
+    menu.setAttribute("role", "listbox");
+    menu.setAttribute("aria-label", label + " BOT 列表");
+    menu.hidden = true;
+    document.body.appendChild(menu);
+
+    var p = {
+      sel: sel, label: label, host: host, btn: btn, menu: menu, open: false,
+      ico: btn.querySelector(".lab-bot-dot"), name: btn.querySelector(".lab-bot-name"),
+      kind: btn.querySelector(".lab-bot-kind")
+    };
+    p.renderOptions = function(){
+      menu.innerHTML = "";
+      var opts = sel.options;
+      for(var i = 0; i < opts.length; i++){
+        var opt = opts[i], meta = labBotMeta(opt.value);
+        var row = document.createElement("button");
+        row.type = "button";
+        row.className = "lab-bot-option";
+        row.id = sel.id + "Option" + i;
+        row.dataset.value = opt.value;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", opt.value === sel.value ? "true" : "false");
+        row.tabIndex = -1;
+
+        var ico = document.createElement("span");
+        ico.className = "lab-bot-ico";
+        ico.setAttribute("data-tone", meta.tone);
+        ico.textContent = meta.glyph;
+        row.appendChild(ico);
+
+        var txt = document.createElement("span");
+        txt.className = "lab-bot-opt-text";
+        var head = document.createElement("span");
+        head.className = "lab-bot-opt-head";
+        var nm = document.createElement("span");
+        nm.className = "lab-bot-opt-name";
+        nm.textContent = meta.name;
+        head.appendChild(nm);
+        var tg = document.createElement("span");
+        tg.className = "lab-bot-opt-tag";
+        tg.textContent = meta.tag;
+        head.appendChild(tg);
+        if(meta.isNew){
+          var nw = document.createElement("span");
+          nw.className = "lab-bot-new";
+          nw.textContent = "NEW";
+          head.appendChild(nw);
+        }
+        txt.appendChild(head);
+        var ds = document.createElement("span");
+        ds.className = "lab-bot-opt-desc";
+        ds.textContent = meta.hint;
+        txt.appendChild(ds);
+        row.appendChild(txt);
+
+        var ck = document.createElement("span");
+        ck.className = "lab-bot-check";
+        ck.setAttribute("aria-hidden", "true");
+        ck.textContent = "✓";
+        row.appendChild(ck);
+
+        row.onclick = (function(v){ return function(){ chooseBotPicker(p, v); }; })(opt.value);
+        row.onmouseenter = function(){ if(p.open) btn.setAttribute("aria-activedescendant", this.id); };
+        menu.appendChild(row);
+      }
+    };
+    p.syncSelection = function(){
+      var rows = menu.querySelectorAll(".lab-bot-option");
+      for(var i = 0; i < rows.length; i++){
+        var want = rows[i].dataset.value === sel.value ? "true" : "false";
+        if(rows[i].getAttribute("aria-selected") !== want) rows[i].setAttribute("aria-selected", want);
+      }
+    };
+    menu.onkeydown = function(e){
+      var list = Array.prototype.slice.call(menu.querySelectorAll(".lab-bot-option"));
+      if(!list.length) return;
+      var at = list.indexOf(document.activeElement);
+      var next = at;
+      if(e.key === "ArrowDown" || e.key === "Down"){ next = at < 0 ? 0 : (at + 1) % list.length; }
+      else if(e.key === "ArrowUp" || e.key === "Up"){ next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length; }
+      else if(e.key === "Home"){ next = 0; }
+      else if(e.key === "End"){ next = list.length - 1; }
+      else if(e.key === "Escape"){ e.preventDefault(); closeBotPicker(p, true); return; }
+      else if(e.key === "Tab"){ closeBotPicker(p, false); return; }
+      else return;
+      e.preventDefault();
+      list[next].focus();
+      btn.setAttribute("aria-activedescendant", list[next].id);
+    };
+    btn.onclick = function(e){
+      if(e && e.stopPropagation) e.stopPropagation();
+      if(p.open) closeBotPicker(p, true);
+      else openBotPicker(p, false);
+    };
+    btn.onkeydown = function(e){
+      if(e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " "){
+        e.preventDefault();
+        if(!p.open) openBotPicker(p, true);
+      } else if(e.key === "Escape" && p.open){
+        e.preventDefault(); closeBotPicker(p, true);
+      }
+    };
+    sel.addEventListener("change", function(){ syncBotPicker(sel); });
+    sel.__labBotPicker = p;
+    labBotPickers.push(p);
+    syncBotPicker(sel);
+    return p;
+  }
   function buildUi(){
     document.title = "AI 对打实验室 · 攻击效率";
     var wrap = el_("boardWrap");
@@ -982,7 +1262,8 @@
       card.id = "labCard";
       card.innerHTML =
         '<h3>左侧 AI-A · 设置</h3>' +
-        '<div class="lab-step lab-imp-row"><label>左侧 AI-A <select id="labBotSelA"><option value="quad">DeepSeek-Quad</option><option value="classic">经典规划器（基准）</option><option value="h2">Hydrogen-TSpin</option><option value="zero">DeepSeek-Zero</option></select></label></div>' +
+        '<div class="lab-step lab-bot-field"><span class="lab-bot-label">左侧 AI-A · 内置 BOT</span><select id="labBotSelA">' + labBotOptionsHtml() + '</select></div>' +
+        '<div class="lab-bot-status" id="labBotStateA">—</div>' +
         '<table class="lab-tbl">' +
           '<tr><th></th><th id="labColHdrA">DeepSeek-Quad</th><th id="labColHdrB">经典规划器</th></tr>' +
           '<tr><td>攻/块</td><td id="labAEff">0.00</td><td id="labBEff">0.00</td></tr>' +
@@ -1014,7 +1295,7 @@
             '<button type="button" id="labStepBtn">放一块</button>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
-            '<label title="单人练习：使用经典规划器的 6-3 堆叠（井在第 6 列），不是 DeepSeek-Quad"><input type="checkbox" id="labSolo"> 单人（6-3 堆叠）</label>' +
+            '<label title="单人练习：关闭右侧对手与普通垃圾行；左侧 AI-A 仍使用上方选择的 BOT（垃圾训练 / 纠错 / 单步模式也保持所选 BOT）"><input type="checkbox" id="labSolo"> 单人练习（无对手）</label>' +
             '<label><input type="checkbox" id="labSameSeq"> 同序列</label>' +
           '</div>' +
           '<div class="lab-step lab-imp-row">' +
@@ -1050,10 +1331,10 @@
       cardB.id = "labCardB";
       cardB.innerHTML =
         '<h3>对手 · 设置</h3>' +
-        '<div class="lab-step">' +
-          '<label>右侧 AI-B <select id="labOppSel"><option value="classic">经典规划器（基准）</option><option value="quad">DeepSeek-Quad</option><option value="h2">Hydrogen-TSpin</option><option value="zero">DeepSeek-Zero</option><option value="cc">Cold Clear</option></select></label>' +
+        '<div class="lab-step lab-bot-field">' +
+          '<span class="lab-bot-label">右侧 AI-B · 内置 BOT</span><select id="labOppSel">' + labBotOptionsHtml() + '</select>' +
         '</div>' +
-        '<div class="lab-step"><span id="labCcState">—</span></div>' +
+        '<div class="lab-bot-status" id="labCcState">—</div>' +
         '<details class="lab-adv"><summary>导入 / 导出 基准</summary>' +
           '<div class="lab-step lab-imp-row">' +
             '<label class="lab-imp"><input type="file" id="labBotFile" accept=".js,text/javascript">导入右侧 BOT</label>' +
@@ -1096,19 +1377,20 @@
         "main.stage>.col.side{overflow:visible}" +
         "main.stage>.col.side:first-child{overflow:visible!important;padding-right:0!important}" +
         "#labCard,#labCardB{flex:0 0 auto}" +
+        "#labCard{padding-top:7px;padding-bottom:7px}" +
+        "#labCard h3{margin-bottom:5px}" +
         /* 正常情况左栏不滚动（HOLD 完整可见）；用户主动展开「攻击实验面板」时才允许左栏滚动 */
         "main.stage>.col.side:first-child:has(#labAtkFold[open]){overflow-y:auto!important}" +
-        ".lab-tbl{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}" +
-        ".lab-tbl th{font-weight:600;color:var(--dim);padding:2px 4px;text-align:right}" +
-        ".lab-tbl th:first-child{text-align:left}" +
-        ".lab-tbl td{padding:3px 4px;text-align:right;border-top:1px solid rgba(255,255,255,.06)}" +
-        ".lab-tbl td:first-child{text-align:left;color:var(--dim)}" +
+        ".lab-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;font-variant-numeric:tabular-nums}" +
+        ".lab-tbl th{font-weight:600;color:var(--dim);padding:2px 4px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+        ".lab-tbl th:first-child{text-align:left;width:32px}" +
+        ".lab-tbl td{padding:1px 4px;text-align:right;border-top:1px solid rgba(255,255,255,.06);white-space:nowrap}" +
+        ".lab-tbl td:first-child{text-align:left;color:var(--dim);width:32px}" +
         ".lab-note{margin-top:6px;font-size:10px;color:var(--dim);line-height:1.55;white-space:normal;overflow-wrap:anywhere}" +
         "#labCardB .lab-note{font-size:9px}" +
-        "#labOppSel{font:inherit;font-size:11px;padding:2px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--ink)}" +
-        "#labCcState{font-size:10px;color:var(--dim)}" +
+        ".lab-bot-status{font-size:10px;color:var(--dim);line-height:1.45;margin-top:5px;white-space:normal;overflow-wrap:anywhere}" +
         "#labCcNote a{color:inherit;text-decoration:underline}" +
-        ".lab-step{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:11px;color:var(--dim);flex-wrap:wrap}" +
+        ".lab-step{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:11px;color:var(--dim);flex-wrap:wrap}" +
         ".lab-step label{display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;white-space:normal;line-height:1.35}" +
         /* 场上可视化开关：标题占一行，四个开关按 2×2 排列（左栏很窄，横排会换行成三行） */
         ".lab-viz-row{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;margin-top:8px;align-items:center}" +
@@ -1121,7 +1403,7 @@
         ".lab-imp input{display:none}" +
         "#labBotName,#labBotNameA{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}" +
         ".lab-imp-row{margin-top:5px}" +
-        ".lab-adv{margin-top:6px;border-top:1px solid rgba(255,255,255,.08);padding-top:5px}" +
+        ".lab-adv{margin-top:5px;border-top:1px solid rgba(255,255,255,.08);padding-top:4px}" +
         ".lab-adv summary{cursor:pointer;font-size:11px;color:var(--dim);user-select:none;list-style:none}" +
         ".lab-adv summary::-webkit-details-marker{display:none}" +
         ".lab-adv summary:before{content:'▸ ';color:var(--accent)}" +
@@ -1141,6 +1423,10 @@
     try{
       var atkCard = el_("atkCard"), atkFold = el_("labAtkFold");
       if(atkCard && atkFold && atkCard.parentNode !== atkFold) atkFold.appendChild(atkCard);
+    }catch(e){}
+    try{
+      enhanceBotPicker(el_("labBotSelA"), "左侧 AI-A");
+      enhanceBotPicker(el_("labOppSel"), "右侧 AI-B");
     }catch(e){}
     initStepUi();
     initLeftBotUi();
@@ -1248,37 +1534,72 @@
   /* 导入的 BOT（null = 用内置）。文件里用 MatchBot.install({ name, next }) 注册 */
   var importedBot = null;
   var importedBotA = null;
-  /* 左右两侧可分别选择的 BOT（用户 2026-12-09）：
-     左：quad=DeepSeek-Quad / classic=经典规划器（基准）/ h2=Hydrogen-TSpin / zero=DeepSeek-Zero；
-     右：classic / quad / h2 / zero / cc（Cold Clear 仅右侧，wasm 单实例）。
-     导入的 BOT 优先级最高（两侧各自独立）。 */
+  /* 左右两侧可分别选择同一套内置 BOT：
+     quad / h2 / pc(Helium-PC) / zero / classic / cc。Cold Clear 由
+     window.createCCCBot() 给左右各建一个独立实例，互不冲掉计划缓存。
+     导入的 BOT 优先级最高（两侧各自独立）。所有模式都不再改写所选 BOT。 */
   var leftBotKind = "quad";
   var quadOppEnabled = false;
   var leftBotGen = 0;
+  var leftCCCBot = null;
+  function leftCcBot(){
+    if(!leftCCCBot && typeof window.createCCCBot === "function"){
+      leftCCCBot = window.createCCCBot();
+      try{
+        leftCCCBot._setOnChange(function(){
+          if(leftBotKind === "cc" && leftCCCBot && !leftCCCBot.ready()){
+            leftBotKind = "classic";
+            plan = []; previewA = null; pendingA = false;
+            try{ updateBotLabels(); }catch(e){}
+          }
+        });
+      }catch(e){}
+    }
+    return leftCCCBot;
+  }
+  function leftCcEffective(){ return !!(leftBotKind === "cc" && leftCCCBot && leftCCCBot.ready()); }
   function leftEffectiveKind(){
-    if(labSolo && !window.__garbageTrain && leftBotKind === "quad") return "classic";
     return leftBotKind;
+  }
+  function leftStatusText(){
+    if(importedBotA) return "已导入 · " + (importedBotA.name || "导入 BOT");
+    var k = leftEffectiveKind();
+    if(k === "h2") return (typeof aiHydrogenPlan === "function") ? "内置 · Hydrogen-TSpin · T-Spin 优先" : "内置规划器缺失（回退经典规划器）";
+    if(k === "pc") return (typeof aiHeliumPcPlan === "function") ? "内置 · Helium-PC · 全消优先（最新）" : "内置规划器缺失（回退经典规划器）";
+    if(k === "zero") return (typeof window.DeepSeekZeroPlan === "function") ? "内置 · DeepSeek-Zero · 学习版" : "内置规划器缺失（回退经典规划器）";
+    if(k === "cc"){
+      if(!leftCCCBot) return "Cold Clear 未就绪（回退经典规划器）";
+      try{ return leftCCCBot.statusText(); }catch(e){ return "Cold Clear 状态异常"; }
+    }
+    if(k === "classic") return "经典规划器 · 6-3 堆叠基准";
+    return (typeof aiASimplePlan === "function") ? "内置 · DeepSeek-Quad · 一井四消" : "内置规划器缺失（回退经典规划器）";
   }
   function leftLabel(){
     if(importedBotA) return importedBotA.name || "导入 BOT";
     var k = leftEffectiveKind();
     if(k === "h2") return (typeof aiHydrogenPlan === "function") ? "Hydrogen-TSpin" : "经典规划器";
+    if(k === "pc") return (typeof aiHeliumPcPlan === "function") ? "Helium-PC" : "经典规划器";
     if(k === "zero") return (typeof window.DeepSeekZeroPlan === "function") ? "DeepSeek-Zero" : "经典规划器";
+    if(k === "cc") return leftCcEffective() ? "Cold Clear" : "经典规划器";
     if(k === "classic") return "经典规划器";
     return "DeepSeek-Quad";
   }
   function rightLabel(){
     if(importedBot) return importedBot.name || "导入 BOT";
-    if(zeroOppEnabled) return "DeepSeek-Zero";
-    if(h2OppEnabled) return "Hydrogen-TSpin";
-    if(ccOppEffective()) return "Cold Clear";
-    if(quadOppEnabled) return (typeof aiASimplePlan === "function") ? "DeepSeek-Quad" : "经典规划器";
+    var k = rightBotKind();
+    if(k === "zero") return "DeepSeek-Zero";
+    if(k === "h2") return "Hydrogen-TSpin";
+    if(k === "pc") return (typeof aiHeliumPcPlan === "function") ? "Helium-PC" : "经典规划器";
+    if(k === "cc") return "Cold Clear";
+    if(k === "quad") return (typeof aiASimplePlan === "function") ? "DeepSeek-Quad" : "经典规划器";
     return "经典规划器";
   }
   function leftNoteText(){
     var k = leftEffectiveKind();
-    if(k === "h2") return "Hydrogen-TSpin（src/shared/hydrogen-tspin.js）；右侧可单独选择对手 BOT。";
-    if(k === "zero") return "DeepSeek-Zero（学习版策略网络）；右侧可单独选择对手 BOT。";
+    if(k === "h2") return "Hydrogen-TSpin（T-Spin 优先）；右侧可单独选择对手 BOT。";
+    if(k === "pc") return "Helium-PC（全消优先 · 最新）；右侧可单独选择对手 BOT。";
+    if(k === "zero") return "DeepSeek-Zero（学习版）；右侧可单独选择对手 BOT。";
+    if(k === "cc") return "Cold Clear（独立 wasm 实例）；右侧可单独选择对手 BOT。";
     if(k === "classic") return "经典规划器（6-3 堆叠基准）；右侧可单独选择对手 BOT。";
     return "DeepSeek-Quad（一井四消）；右侧可单独选择对手 BOT。";
   }
@@ -1291,24 +1612,41 @@
       var nb = el_("labBotName"); if(nb && !importedBot) nb.textContent = rn;
       var ha = el_("labColHdrA"); if(ha) ha.textContent = ln;
       var hb = el_("labColHdrB"); if(hb) hb.textContent = rn;
+      if(ha) ha.title = ln;
+      if(hb) hb.title = rn;
       var note = el_("labNoteA"); if(note) note.textContent = leftNoteText();
+      var statusA = el_("labBotStateA");
+      if(statusA){
+        statusA.textContent = leftStatusText();
+        /* 普通内置 BOT 的定位已经显示在触发器的副标题里；这里只在 CC / 导入 BOT 时展开状态行，保持侧栏紧凑。 */
+        statusA.hidden = !(importedBotA || leftEffectiveKind() === "cc");
+      }
       var selA = el_("labBotSelA");
       if(selA){
-        selA.value = (labSolo && !window.__garbageTrain && leftBotKind === "quad") ? "classic" : leftBotKind;
+        selA.value = leftBotKind;
         selA.disabled = !!importedBotA;
+        syncBotPicker(selA);
       }
-      window.__labBots = { A: ln, B: rn, kindA: leftEffectiveKind(), kindB: rightLabel(), importedA: !!importedBotA, importedB: !!importedBot };
+      var selB = el_("labOppSel");
+      if(selB){
+        selB.disabled = !!importedBot;
+        syncBotPicker(selB);
+      }
+      window.__labBots = { A: ln, B: rn, kindA: leftEffectiveKind(), kindB: rightBotKind(), importedA: !!importedBotA, importedB: !!importedBot };
     }catch(e){}
   }
-  /* 左侧内置 BOT 的一次性整段计划（h2/zero/quad）。返回 null = 交给经典路径 */
+  /* 左侧内置 BOT 的一次性整段计划（h2/pc/zero/quad）。返回 null = 交给经典路径 */
   function leftBuiltinPlan(kind, pst){
     if(kind === "h2" && typeof aiHydrogenPlan === "function"){
       try{ return aiHydrogenPlan(pst) || ["hard"]; }catch(e){ return null; }
     }
+    if(kind === "pc" && typeof aiHeliumPcPlan === "function"){
+      try{ return aiHeliumPcPlan(pst) || ["hard"]; }catch(e){ return null; }
+    }
     if(kind === "zero" && typeof window.DeepSeekZeroPlan === "function"){
       try{ return window.DeepSeekZeroPlan(pst) || ["hard"]; }catch(e){ return null; }
     }
-    if(kind === "quad" && (!labSolo || window.__garbageTrain) && typeof aiASimplePlan === "function"){
+    if(kind === "quad" && typeof aiASimplePlan === "function"){
       try{ return aiASimplePlan(pst) || ["hard"]; }catch(e){ return ["hard"]; }
     }
     return null;
@@ -1316,6 +1654,8 @@
   /* 单步冻结预览用：同步拿一份当前左侧 BOT 的计划（经典规划器走同步 botPlanActions） */
   function leftSyncPlan(pst){
     var k = leftEffectiveKind();
+    /* Cold Clear 的 next() 是有状态的逐动作接口，冻结预览不做试探性调用，避免消耗它的缓存。 */
+    if(k === "cc") return null;
     var p = leftBuiltinPlan(k, pst);
     if(p && p.length) return p;
     if(typeof botPlanActions === "function"){
@@ -1340,10 +1680,17 @@
       if(kind === "quad"){
         try{ __meta = (typeof aiASimpleMeta === "function") ? aiASimpleMeta(pst) : null; }catch(e){ __meta = null; }
         if(__meta){ window.__simpleMeta = __meta; wellA = __meta.well; goalA = "well"; }
+      } else {
+        try{ window.__simpleMeta = null; }catch(e){}
       }
-      var __pv = (kind === "quad" && typeof aiASimplePreview === "function")
-        ? aiASimplePreview(pst, 3, plan)
-        : labPreviewSimple((typeof board !== "undefined") ? board : pst.board, pst, plan);
+      var __pv = null;
+      if(kind === "quad" && typeof aiASimplePreview === "function"){
+        __pv = aiASimplePreview(pst, 3, plan);
+      } else if(typeof botPreview === "function"){
+        __pv = botPreview(pst.board, pst.cur, plan, pst.next, pst.hold, 3, stepMode);
+      } else {
+        __pv = labPreviewSimple((typeof board !== "undefined") ? board : pst.board, pst, plan);
+      }
       if(__meta) __pv = labPreQuadPreview(__pv, board, wellA);
       previewAStats.computeMs = Math.round(((typeof performance !== "undefined" ? performance.now() : Date.now()) - __pvT0) * 10) / 10;
       setPreviewA(__pv);
@@ -1354,9 +1701,26 @@
     if(!sel) return;
     sel.value = leftBotKind;
     sel.onchange = function(){
-      leftBotKind = sel.value || "quad";
+      var nextKind = sel.value || "quad";
+      leftBotKind = nextKind;
       leftBotGen++;                       /* 让在途的经典 Worker 回调作废 */
       plan = []; previewA = null; previewAPending = null; pendingA = false; specPlace = null;
+      if(nextKind === "cc"){
+        var cc = leftCcBot(), r = null;
+        try{
+          r = cc ? ((cc.reEnable ? cc.reEnable() : cc.enable()))
+            : { ok: false, reason: "缺少 window.createCCCBot（cc-adapter.js 未加载）" };
+        }catch(e){ r = { ok: false, reason: String((e && e.message) || e) }; }
+        if(!r || !r.ok){
+          leftBotKind = "classic";
+          try{ if(cc) cc.noteFallback((r && r.reason) || "enable 失败"); }catch(_){}
+        } else {
+          try{ cc.reset(); }catch(_){}
+        }
+      } else {
+        try{ if(leftCCCBot) leftCCCBot.reset(); }catch(_){}
+      }
+      sel.value = leftBotKind;
       updateBotLabels();
     };
     updateBotLabels();
@@ -2268,4 +2632,3 @@
   window.DeepSeekZeroPlan=plan;
   window.DeepSeekZeroInfo={version:3,features:54,quant:"int8"};
 })();
-

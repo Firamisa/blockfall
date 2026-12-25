@@ -37,6 +37,8 @@ var zeroOppEnabled = false;
 /* Hydrogen-TSpin：Gemini 4 Hydrogen 独立写的第二个内置 BOT（src/shared/hydrogen-tspin.js，
    导出 aiHydrogenPlan）。和 DeepSeek-Quad 并存，靠 #botOppSel 切换。 */
 var h2OppEnabled = false;
+/* Helium-PC：Hydrogen-TSpin 的全消优先分支（src/shared/helium-pc.js，导出 aiHeliumPcPlan） */
+var pcOppEnabled = false;
 /* 内置 BOT 的决策耗时指纹（ms/块）：DeepSeek-Quad ≈ 44ms、Hydrogen-TSpin ≈ 16ms。
    状态栏显示它，可以直接看出当前到底在跑哪一个（以及有没有悄悄回退）。 */
 var lastBuiltinPlanMs = -1;
@@ -45,6 +47,7 @@ var oppStored = null;
 try{ oppStored = localStorage.getItem("lab.botOpp"); }catch(e){}
 if(oppStored === "builtin") ccOppEnabled = false;
 if(oppStored === "h2"){ ccOppEnabled = false; h2OppEnabled = true; }
+if(oppStored === "pc"){ ccOppEnabled = false; pcOppEnabled = true; }
 if(oppStored === "zero"){ ccOppEnabled = false; zeroOppEnabled = true; }
 /* 旧存档里的 "portfolio"（已删除的策略）统一回落到「对战 BOT」 */
 if(oppStored === "portfolio") ccOppEnabled = false;
@@ -57,7 +60,7 @@ var ccPieceMode = 0;          // 0 = CC 接管；1 = 本块已回退内置
 var ccPieceQueue = [];        // 本块回退时的内置动作队列（块变化时清空）
 var ccPieceFallbacks = 0;     // 本局累计「本块回退内置」次数（状态栏 / 报告用）
 
-function botDefaultName(){ if(zeroOppEnabled) return "DeepSeek-Zero（学习版）"; if(h2OppEnabled) return "Hydrogen-TSpin"; return ccOppEnabled ? "Cold Clear（默认）" : "DeepSeek-Quad"; }
+function botDefaultName(){ if(zeroOppEnabled) return "DeepSeek-Zero（学习版）"; if(pcOppEnabled) return "Helium-PC"; if(h2OppEnabled) return "Hydrogen-TSpin"; return ccOppEnabled ? "Cold Clear（默认）" : "DeepSeek-Quad"; }
 function ccSetText(node, txt){
   if(!node || node.textContent === txt) return;
   node.textContent = txt;
@@ -68,6 +71,9 @@ function ccStatusText(){
      Hydrogen-TSpin / DeepSeek-Quad / DeepSeek-Zero 都是内置规划器，直接报名字。 */
   if(vsBotImpl) return "未启用（导入 BOT 优先）";
   if(zeroOppEnabled) return "内置 · DeepSeek-Zero";
+  if(pcOppEnabled) return (typeof aiHeliumPcPlan === "function")
+    ? ("内置 · Helium-PC" + (lastBuiltinTag === "pc" && lastBuiltinPlanMs >= 0 ? " · " + lastBuiltinPlanMs.toFixed(0) + "ms/块" : ""))
+    : "内置规划器缺失（回退 DeepSeek-Quad）";
   if(h2OppEnabled) return (typeof aiHydrogenPlan === "function")
     ? ("内置 · Hydrogen-TSpin" + (lastBuiltinTag === "h2" && lastBuiltinPlanMs >= 0 ? " · " + lastBuiltinPlanMs.toFixed(0) + "ms/块" : ""))
     : "内置规划器缺失（回退 DeepSeek-Quad）";
@@ -107,7 +113,7 @@ function syncBotName(){
 }
 function updateOppUi(){
   var sel = el("botOppSel");
-  if(sel) sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEnabled ? "cc" : "builtin"));
+  if(sel) sel.value = zeroOppEnabled ? "zero" : (pcOppEnabled ? "pc" : (h2OppEnabled ? "h2" : (ccOppEnabled ? "cc" : "builtin")));
   syncBotName();
   updateCcState();
 }
@@ -259,7 +265,7 @@ function tickBot(dt){
   {
     const ovAct = botTakeOverrideAction();
     if(ovAct !== null){
-      vsBotTickAt = (ovAct === "soft") ? 20 : 30;
+      vsBotTickAt = 30;                 // 所有动作（含 soft）统一 30ms 节拍
       applyBotAction(ovAct);
       return;
     }
@@ -276,6 +282,17 @@ function tickBot(dt){
   if(!vsBotImpl && !ccOppEnabled && zeroOppEnabled && typeof DeepSeekZeroPlan === "function"){
     if(!vsBotPlan || !vsBotPlan.length){
       try{ vsBotPlan = DeepSeekZeroPlan(BotField.toState()) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
+    }
+    act = botShiftPlan() || "hard";
+    applyBotAction(act);
+    return;
+  }
+  /* Helium-PC：Hydrogen-TSpin 的全消优先分支 */
+  if(!vsBotImpl && !ccOppEnabled && pcOppEnabled && typeof aiHeliumPcPlan === "function"){
+    if(!vsBotPlan || !vsBotPlan.length){
+      var t0p = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
+      try{ vsBotPlan = aiHeliumPcPlan(BotField.toState()) || ["hard"]; }catch(e){ vsBotPlan = ["hard"]; }
+      if(t0p){ lastBuiltinPlanMs = performance.now() - t0p; lastBuiltinTag = "pc"; updateCcState(); }
     }
     act = botShiftPlan() || "hard";
     applyBotAction(act);
@@ -487,6 +504,8 @@ function applyBotAction(act){
     case "right": BotField.move(1); break;
     case "cw": BotField.rotate(1); break;
     case "ccw": BotField.rotate(-1); break;
+    /* 与玩家 flip 共用 KICK_180；"180" 为 BOT 接口名，"flip" 为兼容别名。 */
+    case "180": case "flip": BotField.rotate180(); break;
     case "soft": BotField.drop(); break;
     case "hard": BotField.hardDrop(); break;
     case "hold": BotField.holdPiece(); break;
@@ -497,13 +516,12 @@ function applyBotAction(act){
   /* 与左侧完全同一套音效与音量（同一组频率/增益），不再另配一套更轻的 */
   if(act && tune.sound){
     try{
-      if(act === "cw" || act === "ccw") beep(280, .025, "triangle", .015);
+      if(act === "cw" || act === "ccw" || act === "180" || act === "flip") beep(280, .025, "triangle", .015);
       else if(act === "hold") beep(520, .06, "triangle", .02);
       else if(act === "left" || act === "right") beep(240, .03, "triangle", .012);
     }catch(e){}
   }
-  /* 动作节拍：软降 20ms、其它动作 30ms（用户 2026-12-09 指定）。
-     tickBot 在动作前先把 vsBotTickAt 置 30 占位，这里按实际动作改写下一次间隔。 */
+  /* 动作节拍：soft 与其它动作完全一致，统一 30ms；不再跟随玩家 SDF / 自然重力。 */
   vsBotTickAt = botActionTickMs(act);
 }
 
@@ -538,10 +556,11 @@ reset = function(){
 function initOppUi(){
   var sel = el("botOppSel");
   if(sel){
-    sel.value = zeroOppEnabled ? "zero" : (h2OppEnabled ? "h2" : (ccOppEnabled ? "cc" : "builtin"));
+    sel.value = zeroOppEnabled ? "zero" : (pcOppEnabled ? "pc" : (h2OppEnabled ? "h2" : (ccOppEnabled ? "cc" : "builtin")));
     sel.addEventListener("change", function(){
       var wantCc = sel.value === "cc";
       zeroOppEnabled = sel.value === "zero";
+      pcOppEnabled = sel.value === "pc";
       h2OppEnabled = sel.value === "h2";
       /* 用户显式选择：先清掉自动回退状态 */
       ccAutoReason = ""; ccInitError = "";
@@ -1011,6 +1030,7 @@ initOppUi();
   }
   function planFor(bot, st){
     try{
+      if(bot === "pc" && typeof aiHeliumPcPlan === "function") return aiHeliumPcPlan(st);
       if(bot === "h2" && typeof aiHydrogenPlan === "function") return aiHydrogenPlan(st);
       if(bot === "zero" && typeof window.DeepSeekZeroPlan === "function") return window.DeepSeekZeroPlan(st);
       if(bot === "quad" && typeof aiASimplePlan === "function") return aiASimplePlan(st);
@@ -1027,29 +1047,57 @@ initOppUi();
     var st = buildState();
     var plan = planFor(bot, st);
     var needHold = false;
+    var holdIncoming = null;   // 按下 Hold 后真正入场的那一块：暂存位已有块 → 暂存块；暂存位为空 → 下一块
     var pv = null;
     if(plan && plan[0] === "hold"){
+      /* AI 先换牌时，落点画换牌后真正入场的那一块（状态栏标「需 Hold」）。
+         按用户 2026-12-10 要求，只显示当前块或换入块中的一个，不同时画两个落点。
+         ⚠ 高地形下换入块也可能是 SPAWN_UP / Clutch 抬高的生成位 → 用它的**真实生成位**
+         重新规划一次；不能沿用「标准生成位（x0, BUF）」的旧推演（否则落点会落进场地里）。
+         暂存位为空时同样适用：doHold 会把当前块存起、把队列下一块换到场上方，不能因为
+         「没有已暂存的块可画」就退回不换牌的方案（那会让练习提示永远不主动用 Hold）。 */
+      var hs = null, stH = null, planH = null;
       if(holdType){
-        /* 允许提示使用 Hold 里的块：AI 先换牌时，落点画 Hold 块（状态栏标「需 Hold」）。
-           按用户 2026-12-10 要求，只显示当前块或 Hold 块中的一个，不同时画两个落点。
-           ⚠ 高地形下 Hold 块也可能是 SPAWN_UP / Clutch 抬高的生成位 → 用它的**真实生成位**
-           重新规划一次；不能沿用「标准生成位（x0, BUF）」的旧推演（否则落点会落进场地里）。 */
+        /* 暂存位已有块：换入的是暂存块，先按换牌后的真实状态重新规划 */
+        holdIncoming = holdType;
         needHold = true;
-        var hs = spawnPoseFor(holdType, 0);
-        var stH = buildState();
-        stH.cur = { type: holdType, rot: hs.rot, x: hs.x, y: hs.y };
+        hs = spawnPoseFor(holdIncoming, 0);
+        stH = buildState();
+        stH.cur = { type: holdIncoming, rot: hs.rot, x: hs.x, y: hs.y };
         stH.hold = cur.type;
         stH.canHold = false;                       // 防止再次 hold 成环
-        var planH = planFor(bot, stH);
+        planH = planFor(bot, stH);
         if(planH && planH.length && planH[0] !== "hold"){
           try{ pv = botPreview(stH.board, stH.cur, planH, stH.next, stH.hold, 1, false); }catch(e){ pv = null; }
         }
         if(!pv || !pv.length){
-          /* 兜底：按 AI 原本「hold 后」的动作推演，但让 botPreview 从 Hold 块的真实生成位起步 */
+          /* 兜底：按 AI 原本「hold 后」的动作推演，但让 botPreview 从暂存块的真实生成位起步 */
           try{ pv = botPreview(st.board, st.cur, plan, st.next, st.hold, 1, false, { holdSpawn: hs }); }catch(e){ pv = null; }
         }
+      }else if(st.next && st.next.length){
+        /* 暂存位为空：doHold 把当前块存入暂存位、把队列下一块 next[0] 换到场上方。
+           AI 的这份计划本来就是「hold 之后的剩余动作按换入块生成」的，直接按原计划推演，
+           才与 AI 真实选择一致（若重新规划会多看到一块未来，可能换成另一手）。
+           高地形下换入块也可能是 SPAWN_UP / Clutch 抬高的生成位 → holdSpawn 传它的真实生成位。 */
+        holdIncoming = st.next[0];
+        needHold = true;
+        hs = spawnPoseFor(holdIncoming, 0);
+        try{ pv = botPreview(st.board, st.cur, plan, st.next, st.hold, 1, false, { holdSpawn: hs }); }catch(e){ pv = null; }
+        if(!pv || !pv.length){
+          /* 计划只有 ["hold"]（换完下一拍才重新规划）或原计划推演失败：从换牌后的真实状态规划一次 */
+          stH = buildState();
+          stH.cur = { type: holdIncoming, rot: hs.rot, x: hs.x, y: hs.y };
+          stH.hold = cur.type;
+          stH.canHold = false;
+          stH.next = st.next.slice(1);             // next[0] 已成为当前块，预看前移一位
+          if(queue[5]) stH.next.push(queue[5]);    // 补上队列里的第 6 块（换牌后实际可见的 5 个未来块）
+          planH = planFor(bot, stH);
+          if(planH && planH.length && planH[0] !== "hold"){
+            try{ pv = botPreview(stH.board, stH.cur, planH, stH.next, stH.hold, 1, false); }catch(e){ pv = null; }
+          }
+        }
       }else{
-        /* Hold 为空：没有「Hold 里的块」可显示，退回不换牌的方案，落点仍是当前块 */
+        /* 连下一块都没有（正常对局不会发生）：没有可入场的块，退回不换牌 */
         st.canHold = false;
         plan = planFor(bot, st);
       }
@@ -1065,12 +1113,13 @@ initOppUi();
       return;
     }
     var p = pv[0];
-    /* 兜底：仍换牌但既不是当前块也不是 Hold 块（Hold 为空时理论上不应出现）→ 不显示错误提示 */
-    if(p.type !== cur.type && p.type !== holdType){
+    /* 推演结果必须是这一步真正入场的块：不换牌=当前块；需 Hold=换入块（已暂存块或空暂存时的下一块）。
+       不一致说明规划/推演漂移，不画错误提示。 */
+    var expectType = needHold ? holdIncoming : cur.type;
+    if(p.type !== expectType){
       setState(botLabel(bot) + " · 本块需换牌（略过）");
       return;
     }
-    if(needHold && p.type !== holdType) needHold = false;
     hint = { uid: uid, sig: sig, type: p.type, rot: p.rot | 0, x: p.x | 0, y: p.y | 0, bot: bot, needHold: needHold };
     /* 需 Hold 时状态栏优先放「需 Hold」，AI 名字已经在上面的下拉框里，省略以免换行 */
     setState((needHold ? "需 Hold · " : (botLabel(bot) + " · ")) + Math.round(ms) + "ms");
@@ -1222,4 +1271,3 @@ initOppUi();
   });
   sync();
 })();
-

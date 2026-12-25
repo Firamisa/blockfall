@@ -33,6 +33,7 @@
   var BOT_KINDS = [
     { id: "quad", label: "Quad", plan: function(st){ return (typeof aiASimplePlan === "function") ? aiASimplePlan(st) : null; } },
     { id: "h2", label: "H2", plan: function(st){ return (typeof aiHydrogenPlan === "function") ? aiHydrogenPlan(st) : null; } },
+    { id: "pc", label: "PC", plan: function(st){ return (typeof aiHeliumPcPlan === "function") ? aiHeliumPcPlan(st) : null; } },
     { id: "zero", label: "Zero", plan: function(st){ return (typeof window !== "undefined" && typeof window.DeepSeekZeroPlan === "function") ? window.DeepSeekZeroPlan(st) : null; } }
   ];
   var roundKinds = [];
@@ -58,7 +59,7 @@
      回退主线程同步规划（其余照常）。
      Worker 源码由 tools/build.mjs 注入到 window.__BOT_WORKER_SRC
      （开发版是 _dev/bot-worker-src.js；分享版内联 —— file:// 下 Worker 不能加载本地文件）。 */
-  var KIND_ENTRY = { quad: "aiASimplePlan", h2: "aiHydrogenPlan", zero: "DeepSeekZeroPlan" };
+  var KIND_ENTRY = { quad: "aiASimplePlan", h2: "aiHydrogenPlan", pc: "aiHeliumPcPlan", zero: "DeepSeekZeroPlan" };
   var kindPools = {}, kindPoolN = {}, kindDead = {};   // kindDead 的 key = "id#池下标"
   var MAX_POOL = 3;                                    // 每种 BOT 最多几个 Worker
   function workerSrcOf(id){
@@ -408,9 +409,9 @@
       }
       if(activeMs < p.actLockMs) continue;       // 只延迟输入；出块/消行照常
       if(F.clearing || F.spawnWait !== null || !F.cur){ p.actAcc = 0; continue; }
-      /* 动作节拍：软降 20ms、其它 30ms。
+      /* 动作节拍：所有动作（含 soft）统一 30ms，不再区分软降。
          用「时间累加 + 本帧补做」调度，而不是一帧只做一个动作：
-         60fps 下一帧 16.7ms，单动作/帧会把 20ms 和 30ms 都量化成 ~33ms（看起来没生效）。 */
+         60fps 下一帧 16.7ms，单动作/帧会把 30ms 量化成 ~33ms（看起来没生效）。 */
       p.actAcc += dt;
       var guard = 0;
       while(p.actAcc >= p.actMs && guard++ < 16){
@@ -442,7 +443,7 @@
           F.plan = (plan && plan.length) ? plan : ["hard"];
         }
         var act = F.shiftPlan() || "hard";
-        p.actMs = (act === "soft") ? 20 : 30;
+        p.actMs = 30;
         applyAct(F, act);
         p.acts.push({ t: Math.round(activeMs), act: act });
         if(p.acts.length > 80) p.acts.shift();
@@ -456,6 +457,7 @@
       case "right": F.move(1); break;
       case "cw": F.rotate(1); break;
       case "ccw": F.rotate(-1); break;
+      case "180": case "flip": F.rotate180(); break;
       case "soft": F.drop(); break;
       case "hard": F.hardDrop(); break;
       case "hold": F.holdPiece(); break;
