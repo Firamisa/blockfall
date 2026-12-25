@@ -200,8 +200,8 @@ function blockMoves(board, type, rot, x, y) {
     /function sfxMiniTriple\(b2b, t, extra\)/.test(ENG) && /else if\(n === 2\) sfxMiniDouble\(b2b, t, extra\);\s*else sfxMiniTriple\(b2b, t, extra\)/.test(ENG));
   {
     const fDouble = grabFn(ENG, "sfxMiniDouble"), fTriple = grabFn(ENG, "sfxMiniTriple"), fSeq = grabFn(ENG, "sfxMiniSeq");
-    chk("游戏内 Mini Spin Triple 保留既定 B4→E5→G5→B5 四音（base=3，[0,3,5,7]）",
-      /const base = 3/.test(fTriple) && /\[0, 3, 5, 7\]/.test(fTriple) && /sfxMiniSeq\(notes, t\)/.test(fTriple));
+    chk("游戏内 Mini Spin Triple 使用 B4→D5→F5→G5 四音（base=3，[0,2,4,5]）",
+      /const base = 3/.test(fTriple) && /\[0, 2, 4, 5\]/.test(fTriple) && /sfxMiniSeq\(notes, t\)/.test(fTriple));
     chk("游戏内 Mini T-Spin Double 与 Mini Spin Triple 共用同一 sfxMiniSeq 乐音模板",
       /sfxMiniSeq\(notes, t\)/.test(fDouble) && /sfxMiniSeq\(notes, t\)/.test(fTriple));
     chk("sfxMiniSeq：单层干声三角波 + CLEAR 低通，与 Mini T-Spin Double 原音色一致",
@@ -227,8 +227,8 @@ function blockMoves(board, type, rot, x, y) {
     const kSeq = DEMO.indexOf("function miniSeq(");
     const kTriple = DEMO.indexOf("function miniTriple(");
     const fSeq = DEMO.slice(kSeq, kDouble), fDouble = DEMO.slice(kDouble, kTriple), fTriple = DEMO.slice(kTriple, DEMO.indexOf("function tspinSingle(", kTriple));
-    chk("试听页 Mini Spin Triple 保留既定四音（[0,3,5,7]）并接入 mini3",
-      /\[0, 3, 5, 7\]/.test(fTriple) && /miniSeq\(/.test(fTriple) && /family === "mini3"\) dur = miniTriple\(a, tr, t\)/.test(DEMO));
+    chk("试听页 Mini Spin Triple 使用新四音（[0,2,4,5]）并接入 mini3",
+      /\[0, 2, 4, 5\]/.test(fTriple) && /miniSeq\(/.test(fTriple) && /family === "mini3"\) dur = miniTriple\(a, tr, t\)/.test(DEMO));
     chk("试听页 Mini T-Spin Double 与 Mini Spin Triple 共用同一 miniSeq 乐音模板",
       /miniSeq\(/.test(fDouble) && /miniSeq\(/.test(fTriple));
     chk("试听页 miniSeq 与游戏内同口径：单层干声三角波、CLEAR 低通、0.085-i*0.01、126/198ms",
@@ -238,6 +238,13 @@ function blockMoves(board, type, rot, x, y) {
     chk("试听页 Mini Spin Triple 同样无末音八度 / 高频闪光层，时长按 126/198ms 为 0.414s",
       !/f \* 2/.test(fSeq) && !/5200/.test(fSeq) && (fSeq.match(/hiss\(/g) || []).length === 1 &&
       /mini3:0\.414/.test(DEMO));
+    const hintStart = DEMO.indexOf("<b>Mini Spin Triple（新增）：</b>");
+    const hint = hintStart < 0 ? "" : DEMO.slice(hintStart, DEMO.indexOf("<br>", hintStart));
+    chk("试听页 Mini Spin Triple 说明与实际四音一致（B4→D5→F5→G5，偏移 0 / 2 / 4 / 5）",
+      /B4 → D5 → F5 → G5/.test(hint) && /偏移 0 \/ 2 \/ 4 \/ 5/.test(hint) && /起手与落点都更低/.test(hint));
+    chk("试听页 Mini Spin Triple 说明不再残留旧旋律、E 小调琶音或“落点更高”描述",
+      hint.length > 0 && !/B4 → E5 → G5 → B5|0 \/ 3 \/ 5 \/ 7|E 小调琶音|落点更高/.test(hint) &&
+      !/末音 B5/.test(fTriple));
   }
 }
 
