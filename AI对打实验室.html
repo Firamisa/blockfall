@@ -4639,6 +4639,19 @@ function botPreviewByActions(board, type, startRot, startX, plan, startY){
       for(const k of table){
         if(botFitsBoard(board, type, nr, x + k[0], y + k[1])){ x += k[0]; y += k[1]; rot = nr; break; }
       }
+    } else if(a === "180" || a === "flip"){
+      /* 与 fieldTryRotate(f, 2) 同一口径：O 块原地成功但姿态不变；其余块按 KICK_180
+         六段踢墙把 (rot+2)%4 落下，成功时 lastKick 固定 0（不影响落点推演）。
+         Hydrogen 根层会产出 "180"，以前这里不认它 → 提示仍按未旋转姿态画，落点错误。 */
+      if(type !== "O"){
+        const nr180 = (rot + 2) & 3;
+        let table180 = null;
+        try{ table180 = (typeof KICK_180 !== "undefined" && KICK_180) ? KICK_180[String(rot) + String(nr180)] : null; }catch(e){ table180 = null; }
+        if(!table180) table180 = [[0, 0]];
+        for(const k of table180){
+          if(botFitsBoard(board, type, nr180, x + k[0], y + k[1])){ x += k[0]; y += k[1]; rot = nr180; break; }
+        }
+      }
     } else if(a === "soft"){
       if(botFitsBoard(board, type, rot, x, y + 1)) y++;
     } else if(a === "hard"){
@@ -6885,9 +6898,11 @@ function botRouteToTSpin(board, cur, c){
 <script src="src/shared/coldclear/cc-adapter.js"></script>
 <script src="src/shared/deepseek-quad.js"></script>
 <script src="src/shared/hydrogen-tspin.js"></script>
+<script src="src/shared/helium-pc.js"></script>
 <script src="src/shared/quiz/quiz-data.js"></script>
 <script src="src/pages/lab/script-5.js"></script>
 <script src="src/shared/menu.js"></script>
+
 
 
 

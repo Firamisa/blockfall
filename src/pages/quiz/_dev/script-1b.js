@@ -407,14 +407,14 @@ window.MatchBot = {
   get board(){ return BotField.board; }
 };
 let vsBotTickAt = 0;
-/* 右侧 BOT 每个动作的节拍（ms）。玩家页/实验室页都是 30ms（和玩家页 BOT 一致）；
-   挖掘挑战页会把它改成 60（软降 30）。 */
+/* 右侧 BOT 每个动作的节拍（ms）。玩家页/实验室页都是 30ms（所有动作一致）；
+   挖掘挑战页实时试做会整页改为 60（同样不再单独区分软降）。 */
 let VS_BOT_TICK_MS = 30;
-/* BOT 动作间隔：软降固定 20ms，其它动作维持默认节拍（用户 2026-12-09 指定）。
-   挖掘页的 __digBotTickFor 钩子仍可给其它动作指定节奏，但软降统一 20ms。 */
+/* BOT 动作间隔：所有动作（含 soft）统一使用当前动作基础间隔，默认 30ms/动作。
+   软降不再单独跟随玩家 SDF / 自然重力，也不再使用独立的短间隔。
+   挖掘页的 __digBotTickFor 钩子可按页整体改写这个基础间隔。 */
 function botActionTickMs(act, baseMs){
-  const base = (typeof baseMs === "number" && baseMs >= 1) ? baseMs : VS_BOT_TICK_MS;
-  return (act === "soft") ? 20 : base;
+  return (typeof baseMs === "number" && baseMs >= 1) ? baseMs : VS_BOT_TICK_MS;
 }
 
 /* BOT 计划执行轨迹：每块记录「起手位置 + 执行过的动作 + 结束位置 + 被挡次数」。
@@ -438,7 +438,7 @@ function botTraceAct(act, before, after, side){
   if(!botTrace) return;
   botTrace.acts.push(act);
   const moved = (before.x !== after.x) || (before.rot !== after.rot);
-  if((act === "left" || act === "right" || act === "cw" || act === "ccw") && !moved) botTrace.blocked++;
+  if((act === "left" || act === "right" || act === "cw" || act === "ccw" || act === "180" || act === "flip") && !moved) botTrace.blocked++;
 }
 function botTraceEnd(piece, side){
   let botTrace = botTraceGet(side);
@@ -464,6 +464,8 @@ function applyBotAction(act){
     case "right": BotField.move(1); break;
     case "cw": BotField.rotate(1); break;
     case "ccw": BotField.rotate(-1); break;
+    /* BOT 与玩家 flip 同一套 KICK_180 六段踢墙；兼容 override 文档里的 "180" 与玩家动作名 "flip"。 */
+    case "180": case "flip": BotField.rotate180(); break;
     case "soft": BotField.drop(); break;
     case "hard": BotField.hardDrop(); break;
     case "hold": BotField.holdPiece(); break;
@@ -476,7 +478,7 @@ function applyBotAction(act){
   /* 与左侧完全同一套音效与音量（同一组频率/增益），不再另配一套更轻的 */
   if(act && tune.sound){
     try{
-      if(act === "cw" || act === "ccw") beep(280, .025, "triangle", .015);
+      if(act === "cw" || act === "ccw" || act === "180" || act === "flip") beep(280, .025, "triangle", .015);
       else if(act === "hold") beep(520, .06, "triangle", .02);
       else if(act === "left" || act === "right") beep(240, .03, "triangle", .012);
     }catch(e){}
@@ -643,9 +645,9 @@ function tickBot(dt){
      例外：挖掘挑战页的「实时试做」用 null 表示暂停/结束/等待，那里保持原语义。 */
   if(act == null && !digLive) act = "hard";
   applyBotAction(act);
-  /* 每个动作一个节拍（玩家页/实验室页 30ms，挖掘页 60ms）。
+  /* 每个动作一个节拍（玩家页/实验室页 30ms，挖掘页实时试做 60ms；含软降在内不再区分动作）。
      【挖掘挑战页 additive 钩子】实时试做可用 window.__digBotTickFor(act) 指定「本页专用」的动作间隔
-     （例如：除软降 30ms 外其它操作 60ms）；其它页面不设置这个钩子 → 仍然走 VS_BOT_TICK_MS。 */
+     （挖掘页所有动作统一 60ms）；其它页面不设置这个钩子 → 仍然走 VS_BOT_TICK_MS。 */
   let baseTickMs = VS_BOT_TICK_MS;
   if(digLive && typeof window.__digBotTickFor === "function"){
     try{
@@ -704,9 +706,25 @@ let playerAtkStaged = [], botAtkStaged = []; // PPS 控速：500ms 待生效攻�
 let playerGarbagePending = 0, botGarbagePending = 0;
 const VERSUS_PPS_ATK_DELAY_MS = 500;
 function ppsAtkStagedMode(){ return versusPpsFieldRules(); }
+/* 纯队列原语（引擎页面 / 离线虚拟时钟共同调用）：入队只记录精确到期时刻；成熟保持独立波次与 FIFO。
+   delayMs 允许 melee 等调用方复用同一实现；引擎 PPS 传 VERSUS_PPS_ATK_DELAY_MS=500。 */
+function atkStageWave(queue, rows, now, delayMs){
+  if(!(rows > 0)) return null;
+  const wave = { rows: rows, at: now + Math.max(0, Number(delayMs) || 0) };
+  queue.push(wave);
+  return wave;
+}
+function atkMatureQueue(queue, target, now){
+  let moved = 0;
+  while(queue.length && queue[0].at <= now){
+    const rows = queue.shift().rows;
+    target.push(rows);
+    moved += rows;
+  }
+  return moved;
+}
 function stageAtk(queue, rows){
-  if(rows <= 0) return;
-  queue.push({ rows: rows, at: vsActiveMs + VERSUS_PPS_ATK_DELAY_MS });
+  return atkStageWave(queue, rows, vsActiveMs, VERSUS_PPS_ATK_DELAY_MS);
 }
 /* 抵消待生效队列（从最老的开始），返回没抵消掉的部分 */
 function cancelStagedAtk(queue, atk){
@@ -717,10 +735,11 @@ function cancelStagedAtk(queue, atk){
   return atk;
 }
 /* 到点：待生效 → 真攻击条（顺序保持「先到先生效」） */
-function matureAtkStaged(){
+function matureAtkStaged(now){
   if(!ppsAtkStagedMode()) return;
-  while(playerAtkStaged.length && playerAtkStaged[0].at <= vsActiveMs) playerAtk.push(playerAtkStaged.shift().rows);
-  while(botAtkStaged.length && botAtkStaged[0].at <= vsActiveMs) botAtk.push(botAtkStaged.shift().rows);
+  const t = (typeof now === "number" && isFinite(now)) ? now : vsActiveMs;
+  atkMatureQueue(playerAtkStaged, playerAtk, t);
+  atkMatureQueue(botAtkStaged, botAtk, t);
 }
 /* Backfire：玩家自己打出的攻击，攒到这里，下一块出场前抬起（不和对手的攻击队列混用） */
 let backfirePending = 0; // 下一块出场前要抬起的垃圾行
@@ -738,6 +757,8 @@ function resolveAttack(own, other, atk){
   /* 【挖掘挑战页 additive 钩子】BOT 实时试做关闭攻击：两侧消行都不产生/不接收垃圾，
      BOT 的解法才能按题面原样重放（题面本身没有垃圾波参与）。 */
   if(typeof window !== "undefined" && window.__digNoAttack) return;
+  /* 任何一方的消行攻击都先按同一个精确截止时刻结算到期波，再执行 active → staged 抵消。 */
+  if(typeof versusSyncCombatClock === "function") versusSyncCombatClock(gameNow());
   let left = cancelAtk(own, atk);
   if(left > 0 && ppsAtkStagedMode()){
     /* PPS 控速 = 混战规则：攻击先抵消自己已生效的，再抵消自己待生效的；
