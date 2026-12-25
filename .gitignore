@@ -47,3 +47,23 @@ docs/交接/
 
 # 发行素材（仅本地保留，不进版本库）
 docs/发行/
+
+# BGM 听感实验（本地产物，不进版本库）
+bgm-lab/
+# pip 在仓库根目录留下的临时解包目录
+pip-*/
+
+# 构建产物（build.cmd / tools/build.mjs 可随时重建）
+dist/
+
+# 一次性调试探针脚本（_debug/_* 前缀约定）
+_debug/_*
+
+# 视频剪辑中间产物
+_debug/clip_review*/
+_debug/final_v*/
+_debug/final_video/
+
+# 临时文件
+*.tmp
+*.tmp.txt
