@@ -64,7 +64,7 @@
   /* 数「含垃圾格的行数」：抬一波 4 行就是 4 行（每行 9 个 G 格，数格子会变 36） */
   const countG = (bd) => { let n = 0; for (let r = 0; r < TOT; r++) { for (let c = 0; c < COLS; c++) { const cd = bd[r][c]; if (cd && (cd.t === "G" || cd === "G")) { n++; break; } } } return n; };
 
-  /* 软降节拍：20ms；其它动作保持原节拍 */
+  /* BOT 动作节拍：所有动作（含软降）均跟随传入的基础节拍 */
   try {
     out.tickMs = {
       soft: (typeof botActionTickMs === "function") ? botActionTickMs("soft", 30) : "?",

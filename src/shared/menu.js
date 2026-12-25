@@ -881,7 +881,7 @@
     try { if (typeof versusPresets === "function") return versusPresets(); } catch (e) {}
     /* 兜底：引擎函数不可用时也能渲染页面（正常情况下走引擎的 VERSUS_PRESETS） */
     return [
-      { id: "lead", name: "领先 2 块", sub: "BOT 先放", spawn: "任一方多 2 块 → 该方延迟出块，等对手追上", field: "0G · 锁定/重置无限", bot: "BOT 开局即行动，动作节拍 20/30ms", metricName: "攻/行" },
+      { id: "lead", name: "领先 2 块", sub: "BOT 先放", spawn: "任一方多 2 块 → 该方延迟出块，等对手追上", field: "0G · 锁定/重置无限", bot: "BOT 开局即行动，所有动作统一 30ms 节拍", metricName: "攻/行" },
       { id: "pps", name: "PPS 控速", sub: "混战同规则", spawn: "不按块数停顿，双方各自出块", field: "1 级 1000ms/格 · 锁定 500ms · 重置 15 次", bot: "按平均 PPS 推后下一块的输入", metricName: "攻/分" },
       { id: "alt", name: "绝对回合制", sub: "玩家先放", spawn: "玩家→BOT 严格轮转，非当前方延迟出块", field: "0G · 锁定/重置无限", bot: "只在自己的回合行动", metricName: "攻/行" }
     ];

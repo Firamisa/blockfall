@@ -126,7 +126,7 @@ const VERSUS_PRESETS = [
   { id:"lead", name:"领先 2 块", sub:"BOT 先放", short:"领先 2 块",
     spawn:"任一方已放置块数比对手多 2 → 该方延迟出块，等对手追上",
     field:"0G · 锁定 / 重置无限",
-    bot:"BOT 开局即行动，按动作节拍（软降 20ms / 其它 30ms）",
+    bot:"BOT 开局即行动，所有动作统一 30ms 节拍（含软降）",
     metric:"line", metricName:"攻/行" },
   { id:"pps", name:"PPS 控速", sub:"混战同规则", short:"PPS 控速",
     spawn:"不按块数停顿，双方各自出块",
@@ -166,7 +166,11 @@ function versusPpsFieldRules(){
 let turnSide = "P";
 /* PPS 控速 / 攻/分用的本局有效对战时间（ms，暂停不计）与 BOT 的下一次输入解锁时间。 */
 let vsActiveMs = 0, vsBotActLockMs = 0, vsBotSeenPieces = 0;
-function versusPresetReset(){ vsActiveMs = 0; vsBotActLockMs = 0; vsBotSeenPieces = 0; turnSide = "P"; }
+/* 战斗时钟锚点：vsActiveMs 仍是“本局有效活动毫秒”，但不再靠每帧 tickBot 的累计 dt 逼近真实时间。
+   每次同步读取 gameNow() 的单调整毫秒，只把真正 running 的墙钟增量加进去；暂停 / 倒计时 / 结束时
+   只重置锚点、不累计。玩家与 BOT 的任何攻击、抵消、吃波、读状态前都调用同一个同步函数。 */
+let vsClockAnchorReal = null, vsClockWasActive = false;
+function versusPresetReset(){ vsActiveMs = 0; vsBotActLockMs = 0; vsBotSeenPieces = 0; turnSide = "P"; vsClockAnchorReal = null; vsClockWasActive = false; }
 function soloBackfireMode(){ return tune.mode === "backfire"; }
 /* 核弹练习：攻击「直接」变成自己的待抬垃圾（不进攻击条的正常抵消 / 吃下队列） */
 function soloNukeMode(){ return tune.mode === "nuke"; }
@@ -1006,6 +1010,167 @@ function liftPieceOnRise(piece, fitsFn){
 function fitsSpawn(type, rot, x, y){ return fitsSpawnOn(board, type, rot, x, y); }
 function findSpawn(type, preRot){ return findSpawnSpotOn(board, type, preRot); }
 function findSpawnClutch(type, preRot){ return findSpawnClutchOn(board, type, preRot); }
+
+/* ============================================================
+   SECTION: 共享落块状态机（玩家 / BOT / 离线模拟器同一份）
+   ------------------------------------------------------------
+   场地适配器 f 提供：cur、clearing、fits(type,rot,x,y)，以及可读写的
+   lastAction / lastKick / lockResets / lockAcc / lockFloorRow /
+   gravAcc / grounded / forcedFall / forceLock。
+   玩家用 PLAYER_FIELD_ADAPTER 代理全局变量；BotField 直接把字段挂在实例上。
+   规则只在这里改一次：自然下落与软降的 lastAction / 最低行、锁定重置消耗、
+   耗尽后的强制下落与立即锁定，不允许玩家侧和 BOT 侧再各写一份。
+   ============================================================ */
+function fieldLowestRow(piece){
+  if(!piece) return 0;
+  let low = 0;
+  for(const p of occupied(piece.type, piece.rot, piece.x, piece.y)) if(p[1] > low) low = p[1];
+  return low;
+}
+/* 新块入场 / 重置时重置锁定状态（不代替各侧的计时器与输入层 UI）。 */
+function fieldResetLockState(f){
+  f.lockResets = 0;
+  f.lockAcc = 0;
+  f.lockFloorRow = fieldLowestRow(f.cur);
+  f.grounded = false;
+  f.forcedFall = false;
+  f.forceLock = false;
+}
+/* 方块成功下移一格（自然重力 / 按住软降 / BOT 的 soft）后唯一的规则更新：
+   lastAction 一律变 fall（旋转后自然落下一格不再保留 T-Spin 标记）；
+   只有落到比历史最低行更低的位置才刷新最低行、补满锁定重置并清锁定计时。 */
+function fieldAfterDescend(f){
+  if(!f.cur) return;
+  f.lastAction = "fall";
+  f.grounded = false;
+  const low = fieldLowestRow(f.cur);
+  if(low > f.lockFloorRow){
+    f.lockFloorRow = low;
+    f.lockResets = 0;
+    f.lockAcc = 0;
+  }
+}
+/* BOT 的一次显式 soft 动作 = 玩家软降一格：
+   - 本帧自然重力已经让同一块下移过 → 这一步视为该次软降已发生，不再追加第二格；
+   - 否则走同一个 dropOne（下移一格 + fieldAfterDescend）；
+   - 成功/由重力满足都把重力累加器清零，使自然重力与软降模拟玩家按住时的共享计时，
+     不会一边按 SDF 下落、一边又让 1G 计时器在同一拍额外补一格。
+   返回 true 表示这一拍确实得到了一格软降（由本动作或同拍重力完成）。 */
+function fieldSoftDropAction(f){
+  if(!f.cur) return false;
+  if(f.gravityDroppedTick){ f.gravityDroppedTick = false; f.gravAcc = 0; return true; }
+  const moved = f.dropOne();
+  if(moved) f.gravAcc = 0;
+  return moved;
+}
+/* 成功的横移 / 旋转消耗一次锁定重置，并把 lockAcc 清零；耗尽时转入强制下落。 */
+function fieldTouchLockReset(f, lim, lockMs){
+  if(!f.cur) return true;
+  if(lim === undefined) lim = resetLimit();
+  if(lockMs === undefined) lockMs = lockDelayMs();
+  if(f.lockResets < lim){ f.lockAcc = 0; f.lockResets++; }
+  if(f.lockResets >= lim) return fieldExhaustLockResets(f, lockMs);
+  return true;
+}
+/* 重置额度用尽：在当前列按最高重力逐格下压（一帧最多 MAX_FALL 格、不穿模）。
+   落到新的最低行 → 补满重置并让操作继续；仍需下一帧继续 → forcedFall；
+   下方完全堵住 → 写 forceLock，下一次场地更新开头原地锁定。 */
+function fieldExhaustLockResets(f, lockMs){
+  if(!f.cur || f.clearing) return true;
+  if(lockMs === undefined) lockMs = lockDelayMs();
+  const cur = f.cur;
+  let steps = 0;
+  while(steps < MAX_FALL && fieldLowestRow(cur) <= f.lockFloorRow && f.fits(cur.type, cur.rot, cur.x, cur.y + 1)){
+    cur.y += 1;
+    steps++;
+  }
+  f.gravAcc = 0;
+  f.lockAcc = 0;
+  const low = fieldLowestRow(cur);
+  if(low > f.lockFloorRow){
+    f.forcedFall = false;
+    f.lockFloorRow = low;
+    f.lockResets = 0;
+    if(typeof f.afterForcedRefill === "function") f.afterForcedRefill();
+    return true;
+  }
+  if(f.fits(cur.type, cur.rot, cur.x, cur.y + 1)){
+    f.forcedFall = true;
+    return true;
+  }
+  f.forcedFall = false;
+  f.lockAcc = lockMs;
+  f.forceLock = true;
+  return false;
+}
+/* 已处于 forcedFall 时的每帧推进。返回 true 仅表示「本帧已达 MAX_FALL 上限且还需继续」，
+   调用方应跳过后面的普通重力 / 操作；落到新最低或转入 forceLock 则继续当前帧流程。 */
+function fieldStepForcedFall(f, lockMs){
+  if(!f.forcedFall || !f.cur) return false;
+  if(lockMs === undefined) lockMs = lockDelayMs();
+  const cur = f.cur;
+  let steps = 0;
+  while(steps < MAX_FALL && fieldLowestRow(cur) <= f.lockFloorRow && f.fits(cur.type, cur.rot, cur.x, cur.y + 1)){
+    cur.y += 1;
+    steps++;
+  }
+  f.gravAcc = 0;
+  f.lockAcc = 0;
+  if(typeof f.onForcedStep === "function") f.onForcedStep();
+  const low = fieldLowestRow(cur);
+  if(low > f.lockFloorRow){
+    f.forcedFall = false;
+    f.lockFloorRow = low;
+    f.lockResets = 0;
+    return false;
+  }
+  if(f.fits(cur.type, cur.rot, cur.x, cur.y + 1)){
+    f.forcedFall = true;
+    return true;
+  }
+  f.forcedFall = false;
+  f.lockAcc = lockMs;
+  f.forceLock = true;
+  return false;
+}
+/* 成功横移一格（dx=±1）。返回值同玩家 DAS：重置耗尽且无法继续时返回 false，让输入层停手。 */
+function fieldMoveHorizontal(f, dx, lim, lockMs){
+  if(!f.cur || f.clearing) return false;
+  const cur = f.cur;
+  if(!f.fits(cur.type, cur.rot, cur.x + dx, cur.y)) return false;
+  cur.x += dx;
+  f.lastAction = "move";
+  if(typeof f.afterHorizontalMove === "function") f.afterHorizontalMove();
+  return fieldTouchLockReset(f, lim, lockMs);
+}
+/* 成功旋转（±1 为 SRS / SRS+，±2 或 180 为 KICK_180 六段测试）。
+   O 块原地成功旋转；180° 踢墙成功时 lastKick 固定记 0（不参与 TST 末段大偏移）。
+   返回 {kick,from,to} 供各侧播报，失败返回 null。 */
+function fieldTryRotate(f, dir, lim, lockMs){
+  if(!f.cur || f.clearing) return null;
+  const cur = f.cur;
+  const turn180 = dir === 2 || dir === -2 || dir === 180;
+  if(cur.type === "O"){
+    f.lastAction = "rotate";
+    f.lastKick = 0;
+    fieldTouchLockReset(f, lim, lockMs);
+    return { kick: 0, from: cur.rot, to: cur.rot };
+  }
+  const from = cur.rot;
+  const to = turn180 ? (from + 2) % 4 : (from + dir + 4) % 4;
+  const table = turn180 ? (KICK_180[String(from) + String(to)] || KICK_180["02"]) : kickTable(cur.type)[String(from) + String(to)];
+  for(let i = 0; i < table.length; i++){
+    const k = table[i];
+    if(f.fits(cur.type, to, cur.x + k[0], cur.y + k[1])){
+      cur.x += k[0]; cur.y += k[1]; cur.rot = to;
+      f.lastAction = "rotate";
+      f.lastKick = turn180 ? 0 : i;
+      fieldTouchLockReset(f, lim, lockMs);
+      return { kick: i, from: from, to: to };
+    }
+  }
+  return null;
+}
 /* 人机对战「本侧是否应该延迟出块」的唯一判定：玩家场地和 BOT 场地共用（side = "P" / "B"）。
    · lead（领先 2 块）：任一方已放置块数比对手多 ≥2 → 该方延迟出块，等对手追上；
    · pps（PPS 控速）：不按块数停顿，双方各自出块（BOT 的输入由 versusBotPpsLocked 节流）；
@@ -1021,12 +1186,38 @@ function turnSpawnBlockedFor(side, myPieces, oppPieces){
   if(preset === "alt") return turnSide !== (side === "B" ? "B" : "P");
   return (myPieces - oppPieces) >= 2;
 }
-/* 每帧对战时钟（PPS 控速 / 攻/分）：只在 running && !paused && !over 时调用，暂停不计。 */
-function versusMatchTick(dt){
-  if(versusMode() && !meleeMode()){
-    vsActiveMs += dt;
-    matureAtkStaged();
+/* 精确战斗时钟：同一时刻对玩家、BOT、输入事件、规划读取都返回同一个 vsActiveMs。
+   inactive（暂停/倒计时/结束/页面隐藏）只更新锚点，恢复时从恢复时刻继续，不补计停顿时长。 */
+function versusCombatClockActive(){
+  if(!versusMode() || meleeMode() || !running || paused || over || countdownActive) return false;
+  if(typeof document !== "undefined" && document.hidden) return false;
+  return true;
+}
+function versusClockSync(realNow){
+  const now = (typeof realNow === "number" && isFinite(realNow)) ? realNow : gameNow();
+  const active = versusCombatClockActive();
+  if(!active || !vsClockWasActive || vsClockAnchorReal === null || vsClockAnchorReal > now){
+    vsClockAnchorReal = now;
+    vsClockWasActive = active;
+    return vsActiveMs;
   }
+  const elapsed = now - vsClockAnchorReal;
+  if(elapsed > 0){ vsActiveMs += elapsed; vsClockAnchorReal = now; }
+  return vsActiveMs;
+}
+/* 统一入口：先同步精确时钟，再把两方所有已到期的 staged 波次搬进 active。
+   双方消行、0 消行吃波、读取 F.toState / 攻击条之前都调用它，因此谁先谁后不再改变到点归属。 */
+function versusSyncCombatClock(realNow){
+  if(versusMode() && !meleeMode()){
+    versusClockSync(realNow);
+    matureAtkStaged(vsActiveMs);
+  }
+  return vsActiveMs;
+}
+/* 每帧心跳只负责在正常帧推进锚点（并在暂停等 inactive 帧重置锚点）；实际精度来自 gameNow()，
+   不再受 rAF 相位、dt 取整或 100ms 截断影响。 */
+function versusMatchTick(dt){
+  if(versusMode() && !meleeMode()) versusSyncCombatClock(gameNow());
 }
 /* PPS 控速（混战同规则）：返回 true = 这一拍先不给 BOT 输入；F.update 照常跑，
    出块 / 消行 / 塌陷都不延迟。每放下一块按「本局平均 PPS」对比目标，超速只推后下一块的输入。 */
@@ -1105,8 +1296,8 @@ function spawn(type, fromHold, preRot){
   try{ botTraceBegin(cur, "A"); }catch(e){}
   curSpawn = { rot: spot.rot, x: spot.x, y: spot.y };
   curState = SHAPES[t][spot.rot];
-  grounded = false; lockAcc = 0; lockResets = 0; lockFloorRow = pieceLowestRow(); gravityAcc = held.soft ? fallInterval() : 0;
-  forcedFall = false;
+  fieldResetLockState(PLAYER_FIELD_ADAPTER);   // 与 BOT 同一份：清重置 / 最低行 / 强制下落状态
+  gravityAcc = held.soft ? fallInterval() : 0;
   canHold = playerPracticeLike() ? true : (fromHold ? false : true); // 练习模式/挖掘试做：暂存不限次数
   lastAction = "spawn"; lastKick = spot.kick;
   ilog("SPAWN", t + " x" + spot.x + " y" + spot.y + " r" + spot.rot + (fromHold ? " (暂存换出)" : "") + "  " + inHeldText());
@@ -1157,34 +1348,24 @@ function resolvePreInput(){
 /* SECTION: movement */
 function tryMove(dx, dy){
   if(!cur || clearing) return false;
-  if(fits(cur.type, cur.rot, cur.x + dx, cur.y + dy)){
-    cur.x += dx; cur.y += dy;
-    if(dx !== 0){
+  if(dx !== 0){
+    const oldX = cur.x;
+    if(fits(cur.type, cur.rot, oldX + dx, cur.y + dy)){
       edgeBumpSide = null;
-      lastAction = "move";
-      ilog("MOVE", (dx < 0 ? "←" : "→") + " x" + (cur.x - dx) + "→" + cur.x + "  " + inHeldText());
-      // 已经离开原来的墙面：解除两侧的撞墙暂停，松开反向键后 DAS 能立刻接续
-      releaseWallBlock();
-      // 重置额度用尽且当前列下不去时会立刻锁定：返回 false 让 DAS 循环停下，
-      // 避免方块继续“飞”到别的列再判定。
-      if(!touchLockReset()) return false;
+      // 共享规则：移动 + lastAction + 锁定重置 / 强制下落；releaseWallBlock 由适配器钩子调用。
+      const ok = fieldMoveHorizontal(PLAYER_FIELD_ADAPTER, dx, resetLimit(), lockDelayMs());
+      ilog("MOVE", (dx < 0 ? "←" : "→") + " x" + oldX + "→" + cur.x + "  " + inHeldText());
+      moveSfx("h");
+      // 重置额度用尽且当前列下不去时会立刻锁定：返回 false 让 DAS 循环停下。
+      return ok;
     }
-    else if(dy > 0){
-      lastAction = "fall"; grounded = false;
-      // 只有落到比本块历史最低点更低的位置，才重置锁定计时与重置次数；
-      // 向上踢墙后落回原高度时，lockAcc 保留，避免无限刷新锁定延迟。
-      const low = pieceLowestRow();
-      if(low > lockFloorRow){
-        lockFloorRow = low;
-        lockResets = 0;
-        lockAcc = 0;
-      }
-      // 下落（重力 / 软降）可能让原本被挡住的方向重新有空间，
-      // 解除撞墙暂停，下一帧 DAS 会继续尝试横移
-      releaseWallBlock();
-    }
-    if(dx !== 0) moveSfx("h");
-    else if(dy > 0 && held.soft) moveSfx("v");
+  } else if(dy > 0 && fits(cur.type, cur.rot, cur.x, cur.y + dy)){
+    cur.y += dy;
+    // 自然重力、按住软降、BOT 的 soft 都走这一份：lastAction=fall、新最低行补满锁定重置。
+    fieldAfterDescend(PLAYER_FIELD_ADAPTER);
+    // 下落（重力 / 软降）可能让原本被挡住的方向重新有空间，解除撞墙暂停。
+    releaseWallBlock();
+    if(held.soft) moveSfx("v");
     return true;
   }
   if(dx !== 0 && tune.fxMove && cur){
@@ -1203,102 +1384,34 @@ function tryMove(dx, dy){
 }
 function tryRotate(dir){
   if(!cur || clearing) return false;
-  if(cur.type === "O"){
-    // O 块旋转不改变姿态，但按准则同样算一次成功旋转：会刷新锁定计时并消耗一次重置
-    lastAction = "rotate"; lastKick = 0;
-    touchLockReset();
-    rearmAfterRotate();
-    beep(280,.025,"triangle",.015);
-    return true;
+  // 共享规则：SRS / SRS+ 踢墙、O 块成功旋转、lastAction / lastKick、锁定重置与强制下落。
+  const res = fieldTryRotate(PLAYER_FIELD_ADAPTER, dir, resetLimit(), lockDelayMs());
+  if(!res){ beep(140,.05,"sawtooth",.021); return false; }
+  if(cur.type !== "O"){
+    curState = SHAPES[cur.type][cur.rot];
+    ilog("ROT", (dir > 0 ? "cw" : "ccw") + " kick" + res.kick + " → r" + res.to + " x" + cur.x + "  " + inHeldText());
   }
-  const from = cur.rot, to = (from + dir + 4) % 4;
-  const table = kickTable(cur.type)[String(from) + String(to)];
-  for(let i=0;i<table.length;i++){
-    const k = table[i];
-    if(fits(cur.type, to, cur.x + k[0], cur.y + k[1])){
-      cur.x += k[0]; cur.y += k[1]; cur.rot = to; curState = SHAPES[cur.type][to];
-      lastAction = "rotate"; lastKick = i; touchLockReset();
-      ilog("ROT", (dir > 0 ? "cw" : "ccw") + " kick" + i + " → r" + to + " x" + cur.x + "  " + inHeldText());
-      rearmAfterRotate();
-      beep(280,.025,"triangle",.015);
-      return true;
-    }
-  }
-  beep(140,.05,"sawtooth",.021);
-  return false;
-}
-/* 180° 旋转：直接把姿态转到 (rot+2)%4，用 KICK_180 里对应朝向的六段踢墙依次尝试。
-   O 块转 180° 外观不变，但仍按一次成功旋转处理（刷新锁定计时、消耗一次重置）。
-   180° 不套用 TST 的末段大偏移规则，所以 lastKick 记 0。 */
-function tryRotate180(){
-  if(!cur || clearing) return false;
-  if(cur.type === "O"){
-    lastAction = "rotate"; lastKick = 0;
-    touchLockReset();
-    rearmAfterRotate();
-    beep(280,.025,"triangle",.015);
-    return true;
-  }
-  const from = cur.rot, to = (from + 2) % 4;
-  const table = KICK_180[String(from) + String(to)] || KICK_180["02"];
-  for(let i = 0; i < table.length; i++){
-    const k = table[i];
-    if(fits(cur.type, to, cur.x + k[0], cur.y + k[1])){
-      cur.x += k[0]; cur.y += k[1]; cur.rot = to; curState = SHAPES[cur.type][to];
-      lastAction = "rotate"; lastKick = 0;
-      ilog("ROT", "180 kick" + i + " → r" + to + " x" + cur.x + "  " + inHeldText());
-      touchLockReset();
-      rearmAfterRotate();
-      beep(280,.025,"triangle",.015);
-      return true;
-    }
-  }
-  beep(140,.05,"sawtooth",.021);
-  return false;
-}
-function pieceLowestRow(){
-  if(!cur) return 0;
-  let low = 0;
-  for(const p of occupied(cur.type, cur.rot, cur.x, cur.y)) if(p[1] > low) low = p[1];
-  return low;
-}
-function touchLockReset(){
-  if(!cur) return;
-  // 空中与地面的成功移动/旋转都会消耗一次锁定重置额度；
-  // 只有落到新的最低行才通过 lockFloorRow 补满。练习模式额度无限，永远不会耗尽。
-  const lim = resetLimit();
-  if(lockResets < lim){ lockAcc = 0; lockResets++; }
-  if(lockResets >= lim) return exhaustLockResets();
+  rearmAfterRotate();
+  beep(280,.025,"triangle",.015);
   return true;
 }
-/* 重置次数用尽：就在**当前所在列**先做强制下落，逐格检测、不穿模，最多 20 格；
-   落到重置高度以下就刷新重置次数与重置高度，返回 true 让玩家继续操作（ARR=0 的飞行可以接着走）；
-   连一格都下不去才原地立即锁定，返回 false 让调用方停止本次横移。 */
-function exhaustLockResets(){
-  if(!cur || clearing) return true;
-  let steps = 0;
-  while(steps < MAX_FALL && pieceLowestRow() <= lockFloorRow && fits(cur.type, cur.rot, cur.x, cur.y + 1)){
-    cur.y += 1;
-    steps++;
+/* 180° 旋转（玩家 flip / BOT "180"）：与 BOT 共用 fieldTryRotate(..., 2, ...)。
+   O 块原地成功旋转；非 O 走 KICK_180 六段测试，lastKick 固定 0（不套用 TST 末段大偏移）。 */
+function tryRotate180(){
+  if(!cur || clearing) return false;
+  const res = fieldTryRotate(PLAYER_FIELD_ADAPTER, 2, resetLimit(), lockDelayMs());
+  if(!res){ beep(140,.05,"sawtooth",.021); return false; }
+  if(cur.type !== "O"){
+    curState = SHAPES[cur.type][cur.rot];
+    ilog("ROT", "180 kick" + res.kick + " → r" + res.to + " x" + cur.x + "  " + inHeldText());
   }
-  gravityAcc = 0;
-  lockAcc = 0;
-  if(pieceLowestRow() > lockFloorRow){
-    forcedFall = false; // 已经在重置高度以下
-    lockFloorRow = pieceLowestRow();
-    lockResets = 0;
-    releaseWallBlock();
-    return true;
-  }
-  if(fits(cur.type, cur.rot, cur.x, cur.y + 1)){
-    forcedFall = true; // 本帧到达 20 格上限，交给下一次强制下落继续
-    return true;
-  }
-  forcedFall = false;
-  lockAcc = lockDelayMs();
-  forceLock = true; // 下方没有空间：下一帧在原地锁定
-  return false;
+  rearmAfterRotate();
+  beep(280,.025,"triangle",.015);
+  return true;
 }
+function pieceLowestRow(){ return fieldLowestRow(cur); }
+function touchLockReset(){ return fieldTouchLockReset(PLAYER_FIELD_ADAPTER, resetLimit(), lockDelayMs()); }
+function exhaustLockResets(){ return fieldExhaustLockResets(PLAYER_FIELD_ADAPTER, lockDelayMs()); }
 function ghostY(){
   if(!cur) return 0;
   let y = cur.y;
@@ -1731,6 +1844,8 @@ function applyScore(n, spin, fullRows){
   renderClearInfo();
   // 对战：消行产生攻击（先抵消自己的待受攻击，剩下的发给对手）；没消行则吃下最下方一波
   if(versusMode()){
+    /* 玩家在帧内或按键事件里锁定：都先用精确时钟结算到期波，再判断本次攻击抵消 / 0 消行吃波。 */
+    versusSyncCombatClock(gameNow());
     const st = vsStats.P;
     st.pieces++;
     if(n > 0){
@@ -2067,12 +2182,23 @@ function gravityText(){
   if(g >= 1) return g.toFixed(2) + "G";
   return Math.round(speedMs()) + "ms/格";
 }
-/* 下落间隔：未软降时用重力间隔；软降时取两者中更快的那个。
-   软降速度同样封顶 20G：SDF 小于 MIN_FALL_MS（含 SDF=0「一步到底」）时按 20G 处理，
-   所以软降永远不会超过 20G。练习模式重力 0，但软降仍按 SDF（同样封顶 20G）生效。 */
-function fallInterval(){
+/* 玩家按住软降时的 SDF 单格间隔（同样封顶 20G，不会比 MIN_FALL_MS 更快）。
+   仅用于玩家侧软降 / 自然重力；BOT 的动作节拍统一由 botActionTickMs 决定，不再读这一份。 */
+function softDropIntervalMs(){
   const softMs = Math.max(0, Number(tune.sdf) || 0);
-  const softIv = Math.max(softMs, MIN_FALL_MS); // 软降不比 20G 快（0.8333ms/格封顶）
+  return Math.max(softMs, MIN_FALL_MS); // 软降不比 20G 快（0.8333ms/格封顶）
+}
+/* 玩家实际处于按住软降时，每格的生效间隔：0G 用 SDF；有重力时取重力与 SDF 中更快者。
+   typeof 保护让离线沙箱只取纯函数时也能读默认 SDF 值。 */
+function softFallIntervalMs(){
+  const softIv = softDropIntervalMs();
+  if(typeof endlessRules !== "function" || endlessRules()) return softIv;
+  return Math.min(speedMs(), softIv);
+}
+/* 下落间隔：未软降时用重力间隔；软降时取两者中更快的那个。
+   自然重力与按住软降共用 gravityAcc，不会各走一条计时器叠加。 */
+function fallInterval(){
+  const softIv = softDropIntervalMs();
   if(endlessRules()) return held.soft ? softIv : Infinity;
   const g = speedMs(); // 已经是 ≥ MIN_FALL_MS
   if(!held.soft) return g;
@@ -2163,15 +2289,74 @@ function fieldStepFall(f, dt, fallMs, lockMs){
   }
   // 空中不强制清零 lockAcc：向上踢墙后落回原高度时保留旧计时（和原来一致）
 }
+/* ============================================================
+   SECTION: 共享出块窗口（玩家 / BOT 共用）
+   ------------------------------------------------------------
+   顺序固定：消行动画 → 塌陷并进入 spawnWait → 窗口走完再看出块阻挡 → 出块。
+   玩家与 BOT 都走这一份；消行后也必须等完整 spawnWait（不再玩家立即出块、BOT 多等 80ms）。
+   适配器 f 提供：dead / clearing / clearAcc / spawnWait / spawnHold，以及
+   collapseCleared()（只负责把满行塌陷并清 clearing/clearAcc）、
+   spawnBlocked()（lead 领先≥2 / alt 非当前方）、spawnFromWindow()（玩家 resolvePreInput / BOT spawn）。
+   返回 "dead" | "clearing" | "waiting" | "hold" | "idle"；非 idle 时调用方本帧不再跑重力/操作。
+   ============================================================ */
+function fieldStepSpawnWindow(f, dt, clearMs, spawnWaitMs){
+  if(f.dead) return "dead";
+  if(f.clearing){
+    f.clearAcc += dt;
+    if(f.clearAcc >= clearMs){ f.collapseCleared(); f.spawnWait = 0; }
+    return "clearing";
+  }
+  if(f.spawnWait !== null){
+    f.spawnWait += dt;
+    if(f.spawnWait >= spawnWaitMs){
+      f.spawnWait = null;
+      if(f.spawnBlocked()) f.spawnHold = true;
+      else f.spawnFromWindow();
+    }
+    return "waiting";
+  }
+  if(f.spawnHold){
+    if(!f.spawnBlocked()){ f.spawnHold = false; f.spawnFromWindow(); }
+    return "hold";
+  }
+  return "idle";
+}
 /* 玩家场地的适配器：把引擎的全局状态包成 fieldStepFall 需要的接口 */
 const PLAYER_FIELD_ADAPTER = {
   get cur(){ return cur; },
+  get clearing(){ return clearing; },
   get gravAcc(){ return gravityAcc; },
   set gravAcc(v){ gravityAcc = v; },
   get lockAcc(){ return lockAcc; },
   set lockAcc(v){ lockAcc = v; },
   get grounded(){ return grounded; },
   set grounded(v){ grounded = v; },
+  get lastAction(){ return lastAction; },
+  set lastAction(v){ lastAction = v; },
+  get lastKick(){ return lastKick; },
+  set lastKick(v){ lastKick = v; },
+  get lockResets(){ return lockResets; },
+  set lockResets(v){ lockResets = v; },
+  get lockFloorRow(){ return lockFloorRow; },
+  set lockFloorRow(v){ lockFloorRow = v; },
+  get forcedFall(){ return forcedFall; },
+  set forcedFall(v){ forcedFall = v; },
+  get forceLock(){ return forceLock; },
+  set forceLock(v){ forceLock = v; },
+  get clearAcc(){ return clearAcc; },
+  set clearAcc(v){ clearAcc = v; },
+  get spawnWait(){ return spawnWait; },
+  set spawnWait(v){ spawnWait = v; },
+  get spawnHold(){ return spawnHold; },
+  set spawnHold(v){ spawnHold = v; },
+  collapseCleared: function(){ collapseRows(); clearing = null; clearAcc = 0; },
+  spawnBlocked: function(){ return turnSpawnBlockedFor("P", pieces, BotField.pieces); },
+  spawnFromWindow: function(){ resolvePreInput(); },
+  fits: function(type, rot, x, y){ return fits(type, rot, x, y); },
+  /* 以下三个钩子只处理玩家输入层（撞墙暂停 / 强制下压时释放），不改变共享规则。 */
+  afterHorizontalMove: function(){ releaseWallBlock(); },
+  afterForcedRefill: function(){ releaseWallBlock(); },
+  onForcedStep: function(){ releaseWallBlock(); },
   dropOne: function(){
     if(!tryMove(0, 1)) return false;
     if(held.soft) score += 1;
@@ -2185,6 +2370,8 @@ function loop(ts){
   if(!prevTs) prevTs = ts;
   let dt = ts - prevTs; prevTs = ts;
   if(dt > 100) dt = 100;
+  /* 精确战斗时钟心跳：正常帧累计真实活动时间；暂停/倒计时等 inactive 帧重置锚点。 */
+  if(versusMode()) versusClockSync(gameNow());
   /* 倒计时：本局已经 reset / spawn，场地按开局状态正常画出来；
      只冻结物理与输入结算，不盖黑整块场地。 */
   if(countdownActive){
@@ -2225,22 +2412,10 @@ function loop(ts){
   // 回合制 1v1：窗口走完但本侧领先 2 块 → 进 spawnHold，只等对手追平；追平当帧立即出块
   // （不重走出块间隔、也不是每 80ms 重试一次）。
   if(clearing || spawnWait !== null || spawnHold){
-    /* 窗口期不需要再累加：updateHeldClock 每一帧都用真实按键时刻重算 t，
-       所以「出块前蓄 DAS」天然成立（按住的时间照算）。 */
-    if(clearing) clearAcc += dt;
-    else if(spawnWait !== null) spawnWait += dt;
-    if(clearing && clearAcc >= clearDelayMs()){
-      collapseRows(); clearing = null;
-      if(turnSpawnBlockedFor("P", pieces, BotField.pieces)) spawnHold = true;
-      else resolvePreInput();
-    } else if(!clearing && spawnWait !== null && spawnWait >= Math.max(0, Number(tune.spawnWait) || 0)){
-      spawnWait = null;
-      if(turnSpawnBlockedFor("P", pieces, BotField.pieces)) spawnHold = true;
-      else resolvePreInput();
-    } else if(!clearing && spawnWait === null && spawnHold && !turnSpawnBlockedFor("P", pieces, BotField.pieces)){
-      spawnHold = false;
-      resolvePreInput();
-    }
+    /* 与 BOT F.update 共用 fieldStepSpawnWindow：消行塌陷后同样走完整 spawnWait，
+       窗口到点再按 lead/alt 判定 spawnHold 或 resolvePreInput（预输入结算）。
+       窗口期不需要累积输入：updateHeldClock 每帧按真实按键时刻重算横移充能。 */
+    fieldStepSpawnWindow(PLAYER_FIELD_ADAPTER, dt, clearDelayMs(), Math.max(0, Number(tune.spawnWait) || 0));
     frameEnd(); return;
   }
   if(!cur){ forcedFall = false; frameEnd(); return; }
@@ -2248,28 +2423,9 @@ function loop(ts){
   // 重置额度用尽后的强制下落：按最高重力一帧最多 20 格，逐格做碰撞检测、不穿模；
   // 只下压到「重置高度以下最近的一行」为止，落到那里就刷新重置次数与重置高度；
   // 一格都下不去（正下方已被占据）才原地立即锁定。
-  if(forcedFall){
-    let steps = 0;
-    while(steps < MAX_FALL && pieceLowestRow() <= lockFloorRow && fits(cur.type, cur.rot, cur.x, cur.y + 1)){
-      cur.y += 1;
-      steps++;
-    }
-    gravityAcc = 0;
-    lockAcc = 0;
-    releaseWallBlock();
-    if(pieceLowestRow() > lockFloorRow){
-      forcedFall = false; // 已经落到重置高度以下最近的一行
-      lockFloorRow = pieceLowestRow();
-      lockResets = 0;
-    } else if(fits(cur.type, cur.rot, cur.x, cur.y + 1)){
-      frameEnd(); // 本帧到 20 格上限且还没降到重置高度以下，下一帧继续
-      return;
-    } else {
-      forcedFall = false; // 无法落到重置高度以下：原地立即锁定
-      lockAcc = lockDelayMs();
-      forceLock = true;
-    }
-  }
+  /* 与 BOT F.update 共用 fieldStepForcedFall：一帧最多 MAX_FALL 格；
+     本帧到上限且仍需继续才提前结束，落到新最低或转入 forceLock 则照常走完本帧。 */
+  if(fieldStepForcedFall(PLAYER_FIELD_ADAPTER, lockDelayMs())){ frameEnd(); return; }
 
   // DAS / ARR 横移：左右各自独立充能，仅最后按下且仍按住的一侧执行移动
   softCatchUpFrame = false;
@@ -3494,12 +3650,12 @@ function sfxMiniDouble(b2b, t, extra){
   sfxMiniSeq(notes, t);
 }
 
-/* Mini Spin Triple：保留既定旋律 B4→E5→G5→B5（0/3/5/7，E 小调琶音）四音上行，攻击 3 行。
+/* Mini Spin Triple：四音上行 B4→D5→F5→G5（偏移 0/2/4/5），攻击 3 行。
    与 Mini T-Spin Double 共用 sfxMiniSeq：同样的干声三角波、低通、增益包络与每音时值；
-   前三音 126ms、末音 B5 198ms（共 0.414s），末音不叠八度 / 高频闪光层。 */
+   前三音 126ms、末音 G5 198ms（共 0.414s），末音不叠八度 / 高频闪光层。 */
 function sfxMiniTriple(b2b, t, extra){
   const base = 3, tr = sfxClearTr(base, b2b, extra);
-  const notes = [0, 3, 5, 7].map(o => sfxNote(base + o) * tr);
+  const notes = [0, 2, 4, 5].map(o => sfxNote(base + o) * tr);
   sfxMiniSeq(notes, t);
 }
 
@@ -3993,7 +4149,7 @@ function renderTuneHints(){
    零重力、锁定延迟 / 重置次数无限、同一套 SRS 踢墙表。
    BOT 不能直接改场地：它只能返回动作字符串，由 applyBotAction() 施加（等价于模拟按键）。
    可替换的 AI 接口：
-     window.MatchBot.install({ name: "我的BOT", next(state) { return "left" | "right" | "cw" | "ccw" | "soft" | "hard" | "hold" | null; } })
+     window.MatchBot.install({ name: "我的BOT", next(state) { return "left" | "right" | "cw" | "ccw" | "180" | "soft" | "hard" | "hold" | null; } })
    state = { board, hold, next, cur, pieces, canHold }
    board 为 TOT×COLS 的二维数组，空格为 null，否则为方块类型字符串 "I"/"J"/... */
 let vsPieceUid = 0;
@@ -4009,8 +4165,11 @@ function makeBotField(cfg){
     board: [], bag: [], queue: [], queueEnd: [], cur: null, hold: null, canHold: true,
     pieces: 0, lines: 0, dead: false, combo: -1, b2b: false, b2bChain: 0,
     clearing: null, clearAcc: 0, spawnWait: null, spawnHold: false, clutchPending: false,
-    /* 混战实例：按当前规则（马拉松 1 级）下落 + 锁定延迟；1v1 单例保持 0G（不传 gravity） */
+    /* 混战 / PPS：按当前规则下落 + 锁定延迟；1v1 lead/alt 保持 0G（不传 gravity） */
     gravityOn: !!C.gravity, gravAcc: 0, lockAcc: 0, grounded: false,
+    /* 与玩家侧共用 fieldTouchLockReset / fieldStepForcedFall 的落块状态 */
+    lastAction: "spawn", lastKick: 0, lockResets: 0, lockFloorRow: 0, forcedFall: false, forceLock: false,
+    gravityDroppedTick: false, gravityActive: false,
     /* 实例自带的「进攻 / 受击 / 计划」状态；legacy 单例在下面被 defineProperty 覆盖成全局代理 */
     atk: [], garbagePending: 0, plan: [], prePlan: [], uid: 0,
     stats: C.stats || { pieces: 0, lines: 0, clear: [0, 0, 0, 0, 0], atk: 0, taken: 0, maxH: 0, spin: 0 },
@@ -4077,7 +4236,8 @@ function makeBotField(cfg){
     F.cur = null; F.hold = null; F.canHold = true; F.pieces = 0; F.lines = 0; F.dead = false;
     F.combo = -1; F.b2b = false; F.b2bChain = 0;
     F.clearing = null; F.clearAcc = 0; F.spawnWait = null; F.spawnHold = false; F.clutchPending = false;
-    F.gravAcc = 0; F.lockAcc = 0;
+    F.gravAcc = 0; F.lastAction = "spawn"; F.lastKick = 0;
+    fieldResetLockState(F);
     F.atk.length = 0; F.garbagePending = 0; F.plan = []; F.prePlan = [];
     const s = F.stats;
     s.pieces = 0; s.lines = 0; s.clear = [0, 0, 0, 0, 0]; s.atk = 0; s.taken = 0; s.maxH = 0; s.spin = 0;
@@ -4122,15 +4282,22 @@ function makeBotField(cfg){
   F.fits = function(type, rot, x, y){
     return boardFitsOn(F.board, type, rot, x, y);
   };
-  /* fieldStepFall 需要的三个动作（和玩家侧同一套语义：重力下落不改 lastAction） */
+  /* 下落走共享规则：自然重力（fieldStepFall → dropOne）与显式 soft 动作都使 lastAction=fall、
+     落到新最低行时补满锁定重置，和玩家 tryMove(0,1) 完全同义。 */
   F.canFall = function(){ return !!F.cur && F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1); };
   F.dropOne = function(){
     if(!F.cur) return false;
     if(!F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1)) return false;
     F.cur.y += 1;
+    fieldAfterDescend(F);
+    if(F.gravityActive) F.gravityDroppedTick = true; // 标记本帧自然重力已消耗这一格的软降额度
     return true;
   };
   F.lockNow = function(){ F.lock(); };
+  /* 出块窗口的适配器钩子：与玩家共用 fieldStepSpawnWindow。 */
+  F.collapseCleared = function(){ F.collapse(); };
+  F.spawnBlocked = function(){ return C.legacy && turnSpawnBlockedFor("B", F.pieces, pieces); };
+  F.spawnFromWindow = function(){ F.spawn(); };
   /* spawn(type, fromHold)：
      · fromHold=true 表示「Hold 换牌重新生成块」→ 只生成块，**不抬垃圾**（和玩家侧同规则）；
      · 抬垃圾只发生在正常出块入口，且此时 cur 一定为 null（先抬垃圾 → 再取块 → 再找生成位）；
@@ -4157,38 +4324,24 @@ function makeBotField(cfg){
     if(!spot){ F.dead = true; F.cur = null; return; } // 顶出：停手，等下一局
     F.cur = { type:t, rot:spot.rot, x:spot.x, y:spot.y };
     F.lastAction = "spawn"; F.lastKick = spot.kick || 0;
-    F.gravAcc = 0; F.lockAcc = 0;
+    F.gravAcc = 0;
+    fieldResetLockState(F);   // 与玩家 spawn 共用：锁重置 / 最低行 / 强制下落全部复位
     F.canHold = true;
     fieldFlushPreToPlan(F);   // 预输入里剩下的非旋转动作，放回计划头部按普通动作执行
     F.traceBegin(F.cur);
   };
+  /* 横移 / 旋转 / 180° / 软降全部走玩家同一套共享状态机：
+     move → lastAction=move + 消耗一次锁定重置（耗尽转强制下落，返回值同玩家 DAS）；
+     rotate → SRS/SRS+ 或 KICK_180，O 块成功旋转同样消耗重置；
+     drop → 与自然重力共用 dropOne/fieldAfterDescend。 */
   F.move = function(dx){
-    if(!F.cur) return false;
-    if(F.fits(F.cur.type, F.cur.rot, F.cur.x + dx, F.cur.y)){ F.cur.x += dx; F.lastAction = "move"; return true; }
-    return false;
+    return fieldMoveHorizontal(F, dx, resetLimit(), lockDelayMs());
   };
   F.rotate = function(dir){
-    if(!F.cur) return false;
-    /* O 块旋转不改变姿态，但按准则同样算一次「成功旋转」（和玩家侧 tryRotate 一致） */
-    if(F.cur.type === "O"){ F.lastAction = "rotate"; F.lastKick = 0; return true; }
-    const from = F.cur.rot, to = (from + dir + 4) % 4;
-    const table = kickTable(F.cur.type)[String(from) + String(to)] || [[0,0]];
-    for(const k of table){
-      if(F.fits(F.cur.type, to, F.cur.x + k[0], F.cur.y + k[1])){
-        F.cur.x += k[0]; F.cur.y += k[1]; F.cur.rot = to;
-        F.lastAction = "rotate"; F.lastKick = kickTable(F.cur.type)[String(from) + String(to)] ? kickTable(F.cur.type)[String(from) + String(to)].indexOf(k) : 0;
-        return true;
-      }
-    }
-    return false;
+    return !!fieldTryRotate(F, dir, resetLimit(), lockDelayMs());
   };
-  F.drop = function(){
-    if(!F.cur) return false;
-    /* 和玩家侧 tryMove(dy>0) 一致：软降算一次「移动」→ lastAction 变 "fall"，
-       旋转之后再软降就不再是 T-Spin（之前 BOT 侧不清 rotate，会多判 T-Spin）。 */
-    if(F.fits(F.cur.type, F.cur.rot, F.cur.x, F.cur.y + 1)){ F.cur.y += 1; F.lastAction = "fall"; return true; }
-    return false;
-  };
+  F.rotate180 = function(){ return !!fieldTryRotate(F, 2, resetLimit(), lockDelayMs()); };
+  F.drop = function(){ return fieldSoftDropAction(F); };
   F.holdPiece = function(){
     if(!F.cur || !F.canHold) return false;
     const prev = F.hold;
@@ -4244,6 +4397,7 @@ function makeBotField(cfg){
   F.lock = function(){
     if(!F.cur) return;
     let _bacts = [];
+    /* 精确时钟同步也在攻击结算分支内统一执行，保证自动锁/动作锁看到同一截止时刻。 */
     if(C.legacy){
       try{ const _btr = botTraceGet("B"); if(_btr && _btr.acts) _bacts = _btr.acts.slice(); }catch(e){}
     }
@@ -4296,6 +4450,9 @@ function makeBotField(cfg){
     const extraAtkBot = full.length > 0 ? sfxComboAttack(comboNow) : 0;
     // 对战：消行 -> 产生攻击（先抵消自己，再送给对手）；没消行 -> 吃下最下方一波
     if(versusMode()){
+      /* BOT 与玩家调用同一精确同步：动作锁定 / 重力自动锁都先结算到此刻为止已成熟的波。
+         typeof 保护：服务端 / 单元测试只抽纯场地规则时没有浏览器战斗时钟。 */
+      if(typeof versusSyncCombatClock === "function") versusSyncCombatClock(gameNow());
       const st = F.stats;
       st.pieces++;
       if(full.length > 0){
@@ -4389,29 +4546,29 @@ function makeBotField(cfg){
      追平当帧立即出块（不重走出块间隔、也不是每 80ms 重试一次）。 */
   F.update = function(dt){
     if(F.dead) return;
-    if(F.clearing){
-      F.clearAcc += dt;
-      if(F.clearAcc >= clearDelayMs()){ F.collapse(); F.spawnWait = 0; }
+    F.gravityDroppedTick = false;
+    /* 与玩家主循环相同的 forceLock 优先级：重置耗尽且无法下压 → 下一帧开头原地锁定。 */
+    if(F.forceLock){
+      F.forceLock = false;
+      if(F.cur && !F.clearing) F.lock();
       return;
     }
-    if(F.spawnWait !== null){
-      F.spawnWait += dt;
-      if(F.spawnWait >= Math.max(0, Number(tune.spawnWait) || 0)){
-        F.spawnWait = null;
-        if(C.legacy && turnSpawnBlockedFor("B", F.pieces, pieces)) F.spawnHold = true;
-        else F.spawn();
-      }
-      return;
+    /* 消行动画 / 塌陷 / spawnWait / spawnHold 与玩家主循环共用 fieldStepSpawnWindow。 */
+    if(fieldStepSpawnWindow(F, dt, clearDelayMs(), Math.max(0, Number(tune.spawnWait) || 0)) !== "idle") return;
+    /* 锁定重置耗尽后的强制下压：与玩家主循环共用 fieldStepForcedFall。
+       本帧到 MAX_FALL 上限且还要继续时直接返回；其余情况继续走本帧重力。 */
+    if(fieldStepForcedFall(F, lockDelayMs())) return;
+    /* PPS / 混战场地：下落 + 锁定延迟和玩家场地走同一份 fieldStepFall 与同一套参数。
+       1v1 lead/alt 不传 gravity，仍是 0G。 */
+    if(F.gravityOn && F.cur){
+      F.gravityActive = true;
+      try{ fieldStepFall(F, dt, speedMs(), lockDelayMs()); }
+      finally{ F.gravityActive = false; }
     }
-    if(F.spawnHold){
-      if(!turnSpawnBlockedFor("B", F.pieces, pieces)){ F.spawnHold = false; F.spawn(); }
-      return;
-    }
-    /* 混战场地：下落 + 锁定延迟和玩家场地走**同一份** fieldStepFall，
-       参数也来自同一套模式规则（speedMs() / lockDelayMs()）。1v1 不传 gravity，仍是 0G。 */
-    if(F.gravityOn && F.cur) fieldStepFall(F, dt, speedMs(), lockDelayMs());
   };
   F.toState = function(){
+    /* 规划器读状态前先精确到期：garbageWaves / garbageOppWaves 只含此刻已 active 的波。 */
+    if(versusMode() && typeof versusSyncCombatClock === "function") versusSyncCombatClock(gameNow());
     const b = [];
     for(let r=0;r<TOT;r++){
       const row = [];
@@ -4910,14 +5067,14 @@ window.MatchBot = {
   get board(){ return BotField.board; }
 };
 let vsBotTickAt = 0;
-/* 右侧 BOT 每个动作的节拍（ms）。玩家页/实验室页都是 30ms（和玩家页 BOT 一致）；
-   挖掘挑战页会把它改成 60（软降 30）。 */
+/* 右侧 BOT 每个动作的节拍（ms）。玩家页/实验室页都是 30ms（所有动作一致）；
+   挖掘挑战页实时试做会整页改为 60（同样不再单独区分软降）。 */
 let VS_BOT_TICK_MS = 30;
-/* BOT 动作间隔：软降固定 20ms，其它动作维持默认节拍（用户 2026-12-09 指定）。
-   挖掘页的 __digBotTickFor 钩子仍可给其它动作指定节奏，但软降统一 20ms。 */
+/* BOT 动作间隔：所有动作（含 soft）统一使用当前动作基础间隔，默认 30ms/动作。
+   软降不再单独跟随玩家 SDF / 自然重力，也不再使用独立的短间隔。
+   挖掘页的 __digBotTickFor 钩子可按页整体改写这个基础间隔。 */
 function botActionTickMs(act, baseMs){
-  const base = (typeof baseMs === "number" && baseMs >= 1) ? baseMs : VS_BOT_TICK_MS;
-  return (act === "soft") ? 20 : base;
+  return (typeof baseMs === "number" && baseMs >= 1) ? baseMs : VS_BOT_TICK_MS;
 }
 
 /* BOT 计划执行轨迹：每块记录「起手位置 + 执行过的动作 + 结束位置 + 被挡次数」。
@@ -4941,7 +5098,7 @@ function botTraceAct(act, before, after, side){
   if(!botTrace) return;
   botTrace.acts.push(act);
   const moved = (before.x !== after.x) || (before.rot !== after.rot);
-  if((act === "left" || act === "right" || act === "cw" || act === "ccw") && !moved) botTrace.blocked++;
+  if((act === "left" || act === "right" || act === "cw" || act === "ccw" || act === "180" || act === "flip") && !moved) botTrace.blocked++;
 }
 function botTraceEnd(piece, side){
   let botTrace = botTraceGet(side);
@@ -4967,6 +5124,8 @@ function applyBotAction(act){
     case "right": BotField.move(1); break;
     case "cw": BotField.rotate(1); break;
     case "ccw": BotField.rotate(-1); break;
+    /* BOT 与玩家 flip 同一套 KICK_180 六段踢墙；兼容 override 文档里的 "180" 与玩家动作名 "flip"。 */
+    case "180": case "flip": BotField.rotate180(); break;
     case "soft": BotField.drop(); break;
     case "hard": BotField.hardDrop(); break;
     case "hold": BotField.holdPiece(); break;
@@ -4979,7 +5138,7 @@ function applyBotAction(act){
   /* 与左侧完全同一套音效与音量（同一组频率/增益），不再另配一套更轻的 */
   if(act && tune.sound){
     try{
-      if(act === "cw" || act === "ccw") beep(280, .025, "triangle", .015);
+      if(act === "cw" || act === "ccw" || act === "180" || act === "flip") beep(280, .025, "triangle", .015);
       else if(act === "hold") beep(520, .06, "triangle", .02);
       else if(act === "left" || act === "right") beep(240, .03, "triangle", .012);
     }catch(e){}
@@ -5146,9 +5305,9 @@ function tickBot(dt){
      例外：挖掘挑战页的「实时试做」用 null 表示暂停/结束/等待，那里保持原语义。 */
   if(act == null && !digLive) act = "hard";
   applyBotAction(act);
-  /* 每个动作一个节拍（玩家页/实验室页 30ms，挖掘页 60ms）。
+  /* 每个动作一个节拍（玩家页/实验室页 30ms，挖掘页实时试做 60ms；含软降在内不再区分动作）。
      【挖掘挑战页 additive 钩子】实时试做可用 window.__digBotTickFor(act) 指定「本页专用」的动作间隔
-     （例如：除软降 30ms 外其它操作 60ms）；其它页面不设置这个钩子 → 仍然走 VS_BOT_TICK_MS。 */
+     （挖掘页所有动作统一 60ms）；其它页面不设置这个钩子 → 仍然走 VS_BOT_TICK_MS。 */
   let baseTickMs = VS_BOT_TICK_MS;
   if(digLive && typeof window.__digBotTickFor === "function"){
     try{
@@ -5207,9 +5366,25 @@ let playerAtkStaged = [], botAtkStaged = []; // PPS 控速：500ms 待生效攻�
 let playerGarbagePending = 0, botGarbagePending = 0;
 const VERSUS_PPS_ATK_DELAY_MS = 500;
 function ppsAtkStagedMode(){ return versusPpsFieldRules(); }
+/* 纯队列原语（引擎页面 / 离线虚拟时钟共同调用）：入队只记录精确到期时刻；成熟保持独立波次与 FIFO。
+   delayMs 允许 melee 等调用方复用同一实现；引擎 PPS 传 VERSUS_PPS_ATK_DELAY_MS=500。 */
+function atkStageWave(queue, rows, now, delayMs){
+  if(!(rows > 0)) return null;
+  const wave = { rows: rows, at: now + Math.max(0, Number(delayMs) || 0) };
+  queue.push(wave);
+  return wave;
+}
+function atkMatureQueue(queue, target, now){
+  let moved = 0;
+  while(queue.length && queue[0].at <= now){
+    const rows = queue.shift().rows;
+    target.push(rows);
+    moved += rows;
+  }
+  return moved;
+}
 function stageAtk(queue, rows){
-  if(rows <= 0) return;
-  queue.push({ rows: rows, at: vsActiveMs + VERSUS_PPS_ATK_DELAY_MS });
+  return atkStageWave(queue, rows, vsActiveMs, VERSUS_PPS_ATK_DELAY_MS);
 }
 /* 抵消待生效队列（从最老的开始），返回没抵消掉的部分 */
 function cancelStagedAtk(queue, atk){
@@ -5220,10 +5395,11 @@ function cancelStagedAtk(queue, atk){
   return atk;
 }
 /* 到点：待生效 → 真攻击条（顺序保持「先到先生效」） */
-function matureAtkStaged(){
+function matureAtkStaged(now){
   if(!ppsAtkStagedMode()) return;
-  while(playerAtkStaged.length && playerAtkStaged[0].at <= vsActiveMs) playerAtk.push(playerAtkStaged.shift().rows);
-  while(botAtkStaged.length && botAtkStaged[0].at <= vsActiveMs) botAtk.push(botAtkStaged.shift().rows);
+  const t = (typeof now === "number" && isFinite(now)) ? now : vsActiveMs;
+  atkMatureQueue(playerAtkStaged, playerAtk, t);
+  atkMatureQueue(botAtkStaged, botAtk, t);
 }
 /* Backfire：玩家自己打出的攻击，攒到这里，下一块出场前抬起（不和对手的攻击队列混用） */
 let backfirePending = 0; // 下一块出场前要抬起的垃圾行
@@ -5241,6 +5417,8 @@ function resolveAttack(own, other, atk){
   /* 【挖掘挑战页 additive 钩子】BOT 实时试做关闭攻击：两侧消行都不产生/不接收垃圾，
      BOT 的解法才能按题面原样重放（题面本身没有垃圾波参与）。 */
   if(typeof window !== "undefined" && window.__digNoAttack) return;
+  /* 任何一方的消行攻击都先按同一个精确截止时刻结算到期波，再执行 active → staged 抵消。 */
+  if(typeof versusSyncCombatClock === "function") versusSyncCombatClock(gameNow());
   let left = cancelAtk(own, atk);
   if(left > 0 && ppsAtkStagedMode()){
     /* PPS 控速 = 混战规则：攻击先抵消自己已生效的，再抵消自己待生效的；

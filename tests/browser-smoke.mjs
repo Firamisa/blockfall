@@ -233,11 +233,11 @@ if (!p8.preInput || typeof p8.preInput === "string" || p8.preInput.first !== "ha
 if (!p8.noPlanFallback || typeof p8.noPlanFallback === "string" || !(p8.noPlanFallback.after > p8.noPlanFallback.before)) {
   console.error("FAIL 无计划时没有硬降兜底: " + JSON.stringify(p8.noPlanFallback)); process.exit(1);
 }
-/* 软降节拍：20ms；其它动作保持原节拍（默认 30、挖掘页 60） */
-if (!p8.tickMs || p8.tickMs.soft !== 20 || p8.tickMs.hard30 !== 30 || p8.tickMs.hard60 !== 60 || p8.tickMs.soft60 !== 20) {
-  console.error("FAIL BOT 动作节拍（软降应 20ms）: " + JSON.stringify(p8.tickMs)); process.exit(1);
+/* BOT 动作节拍：所有动作（含软降）统一跟随基础节拍（默认 30ms；传入 60 时同为 60ms） */
+if (!p8.tickMs || p8.tickMs.soft !== 30 || p8.tickMs.hard30 !== 30 || p8.tickMs.hard60 !== 60 || p8.tickMs.soft60 !== 60) {
+  console.error("FAIL BOT 动作节拍（软降应与其它动作一起跟随基础节拍）: " + JSON.stringify(p8.tickMs)); process.exit(1);
 }
-console.log("PASS 规则统一：等级仅马拉松 / Hold 不抬垃圾（两侧）/ BOT 软降清 T-Spin / hard 后预输入 rot=1 / 无计划硬降 / 软降 20ms");
+console.log("PASS 规则统一：等级仅马拉松 / Hold 不抬垃圾（两侧）/ BOT 软降清 T-Spin / hard 后预输入 rot=1 / 无计划硬降 / 所有动作统一 30ms 节拍");
 
 /* 10) 实验室两侧可分别选择不同 BOT：标签/表头/胜方显示都要跟着变 */
 const twoUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/");
@@ -250,8 +250,8 @@ let p9 = null;
 try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r9.out); if (m) p9 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
 if (r9.code !== 0 || !p9 || typeof p9 === "string") { console.error("FAIL 实验室两侧 BOT 探针失败：" + r9.out.slice(-800)); process.exit(1); }
 if (!p9.selExists) { console.error("FAIL 实验室缺少左侧/右侧 BOT 选择器: " + JSON.stringify(p9)); process.exit(1); }
-if (!p9.optsA || p9.optsA.join(",") !== "quad,classic,h2,zero") { console.error("FAIL 左侧 BOT 选项不对: " + JSON.stringify(p9.optsA)); process.exit(1); }
-if (!p9.optsB || p9.optsB.join(",") !== "classic,quad,h2,zero,cc") { console.error("FAIL 右侧 BOT 选项不对: " + JSON.stringify(p9.optsB)); process.exit(1); }
+if (!p9.optsA || p9.optsA.join(",") !== "quad,h2,pc,zero,classic,cc") { console.error("FAIL 左侧 BOT 选项不对: " + JSON.stringify(p9.optsA)); process.exit(1); }
+if (!p9.optsB || p9.optsB.join(",") !== "quad,h2,pc,zero,classic,cc") { console.error("FAIL 右侧 BOT 选项不对: " + JSON.stringify(p9.optsB)); process.exit(1); }
 const lab = (x) => (x && typeof x === "object" ? x : {});
 if (lab(p9.initial).tagA !== "DeepSeek-Quad" || lab(p9.initial).tagB !== "经典规划器") {
   console.error("FAIL 默认标签不对: " + JSON.stringify(p9.initial)); process.exit(1);
@@ -268,10 +268,68 @@ if (!(adv.pieces1 > adv.pieces0) || !(adv.bot1 > adv.bot0)) {
 if (p9.winTitleRight !== "DeepSeek-Zero 胜") { console.error("FAIL 右侧胜标题不对（应 DeepSeek-Zero 胜）: " + JSON.stringify(p9.winTitleRight)); process.exit(1); }
 if (p9.winTitleLeft !== "Hydrogen-TSpin 胜") { console.error("FAIL 左侧胜标题不对（应 Hydrogen-TSpin 胜）: " + JSON.stringify(p9.winTitleLeft)); process.exit(1); }
 const tm = lab(p9.tick);
-if (tm.soft !== 20 || tm.hard30 !== 30 || tm.hard60 !== 60 || tm.soft60 !== 20) {
-  console.error("FAIL 软降节拍不是 20ms: " + JSON.stringify(p9.tick)); process.exit(1);
+if (tm.soft !== 30 || tm.hard30 !== 30 || tm.hard60 !== 60 || tm.soft60 !== 60) {
+  console.error("FAIL 实验室 BOT 软降没有与其它动作统一节拍: " + JSON.stringify(p9.tick)); process.exit(1);
 }
-console.log("PASS 实验室两侧 BOT：左 h2 + 右 quad 同时运行；标签/表头/胜方（DeepSeek-Zero 胜 / Hydrogen-TSpin 胜）正确；软降 20ms");
+console.log("PASS 实验室两侧 BOT：左 h2 + 右 quad 同时运行；标签/表头/胜方（DeepSeek-Zero 胜 / Hydrogen-TSpin 胜）正确；软降与其它动作同为 30ms");
+
+/* 10b) 内置 BOT 列表：统一样式、全模式可选、Helium-PC 与六种 BOT 实际可用 */
+const catalogUrl = "file:///" + path.join(ROOT, "AI对打实验室.html").replace(/\\/g, "/");
+const env10 = {
+  DSH_URL: catalogUrl, DSH_WAIT: "2600", CDP_PORT: "9455",
+  DSH_POST_FILE: path.join(ROOT, "tests/fixtures/lab-bot-catalog-probe.js"),
+};
+const r10 = run(NODE, [path.join(ROOT, "_debug/cdp.js")], env10, 240000);
+let p10 = null;
+try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(r10.out); if (m) p10 = JSON.parse(JSON.parse('"' + m[1] + '"')); } catch (e) {}
+if (r10.code !== 0 || !p10 || typeof p10 === "string") {
+  console.error("FAIL 内置 BOT 列表探针失败：" + r10.out.slice(-1000)); process.exit(1);
+}
+const EXPECT_BOTS = "quad,h2,pc,zero,classic,cc";
+const failBot = (msg) => { console.error("FAIL 内置 BOT 列表：" + msg + " | " + JSON.stringify(p10).slice(0, 1800)); process.exit(1); };
+if ((p10.optionsA || []).join(",") !== EXPECT_BOTS) failBot("左侧选项 " + JSON.stringify(p10.optionsA));
+if ((p10.optionsB || []).join(",") !== EXPECT_BOTS) failBot("右侧选项 " + JSON.stringify(p10.optionsB));
+if (!p10.hasHelium || !p10.hasCCFactory) failBot("缺少 Helium-PC 规划器或 CC 工厂");
+if (!p10.menu || !p10.menu.open || (p10.menu.rows || []).join(",") !== EXPECT_BOTS || !p10.menu.hasNewBadge || !p10.menu.hasDescriptions) {
+  failBot("自定义列表没有正确展开 / 展示选项与 NEW 标记：" + JSON.stringify(p10.menu));
+}
+if (!p10.menu.stableAfterPaints || !p10.menu.stillOpenAfterPaints || p10.menu.mutationsDuringWait !== 0) {
+  failBot("列表打开期间被定时刷新重建，导致 hover 闪烁 / 点击落空：" + JSON.stringify(p10.menu));
+}
+const ui = p10.afterUiPick || {};
+if (!p10.menuClosedAfterPick || ui.valueA !== "pc" || ui.kindA !== "pc" || !/Helium-PC/.test(ui.labelA || "") ||
+    !/Helium-PC/.test(ui.textA || "") || !/最新/.test(ui.textA || "") || !/全消/.test(ui.statusA || "")) {
+  failBot("点击 Helium-PC 后 select / 触发器 / 标签 / 状态未同步：" + JSON.stringify(ui));
+}
+const normal = p10.normal || {};
+if (!normal.pcLeft || normal.pcLeftChoice !== "pc") failBot("Helium-PC 左侧没有实际落块：" + JSON.stringify(normal));
+if (!normal.pcRight || (normal.pcRightInfo || {}).kindB !== "pc" || (normal.pcRightInfo || {}).labelB !== "Helium-PC") {
+  failBot("Helium-PC 右侧没有实际落块：" + JSON.stringify(normal));
+}
+const ccBoth = (p10.ccBoth || {});
+if (!ccBoth.bothMoved || (ccBoth.info || {}).kindA !== "cc" || (ccBoth.info || {}).kindB !== "cc" ||
+    (ccBoth.info || {}).labelA !== "Cold Clear" || (ccBoth.info || {}).labelB !== "Cold Clear") {
+  failBot("左右两侧同时选择 Cold Clear 没有同时推进：" + JSON.stringify(ccBoth));
+}
+const solo = p10.solo || [];
+const SOLO_LABELS = { quad: "DeepSeek-Quad", h2: "Hydrogen-TSpin", pc: "Helium-PC", zero: "DeepSeek-Zero", classic: "经典规划器", cc: "Cold Clear" };
+if (solo.length !== 6) failBot("单人模式没有逐一测试六种 BOT：" + JSON.stringify(solo));
+for (const row of solo) {
+  if (row.kindA !== row.kind || row.labelA !== SOLO_LABELS[row.kind] || !row.moved || row.over) {
+    failBot("单人模式 BOT " + row.kind + " 被改写或没有推进：" + JSON.stringify(row));
+  }
+  if (row.kind === "cc" && /未启用/.test(row.statusA || "")) failBot("Cold Clear 重新启用后状态仍显示未启用：" + JSON.stringify(row));
+}
+if (!p10.garbage || !p10.garbage.moved || !p10.garbage.enabled || (p10.garbage.info || {}).kindA !== "pc") {
+  failBot("垃圾训练模式 Helium-PC 不可用：" + JSON.stringify(p10.garbage));
+}
+if (!p10.step || !p10.step.moved || (p10.step.info || {}).kindA !== "pc") failBot("单步模式 Helium-PC 不可用：" + JSON.stringify(p10.step));
+if (!p10.correction || !p10.correction.moved || !p10.correction.state || !p10.correction.state.botDone ||
+    (p10.correction.info || {}).kindA !== "pc") {
+  failBot("纠错模式 Helium-PC 不可用：" + JSON.stringify(p10.correction));
+}
+if ((p10.errors || []).length) failBot("探针异常：" + JSON.stringify(p10.errors));
+console.log("PASS 内置 BOT 列表：左右六种 BOT 一致；自定义列表含 Helium-PC NEW；常规/单人/垃圾训练/单步/纠错全部可用；两侧 CC 并行");
 /* 11) 3~8 人混战：所有玩家共用同一份场地渲染 + BOT 实例各自跑 + 名字在场地下方 */
 const meleeUrl = "file:///" + path.join(ROOT, "方块狂潮.html").replace(/\\/g, "/");
 const meleePost = `(async()=>{var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
@@ -388,7 +446,7 @@ out.playerMini = (function () {
 paused = false; await wait(120);
 out.endless=endlessRules(); out.gravity=gravityText(); out.speedMs=speedMs(); out.lock=lockDelayMs(); out.resets=resetLimit(); out.level=level; out.interval=fallInterval();
 out.botPpsTime=2600;
-/* BOT 动作节拍：软降 20ms / 其它 30ms（给一个活着的 BOT 一段强制 soft 计划，测实际间隔）
+/* BOT 动作节拍：所有动作（含软降）统一 30ms（给一个活着的 BOT 一段强制 soft 计划，测实际间隔）
    ⚠ 旧探针只塞一次 plan、等 700ms：Worker / 出块窗口 / PPS 锁都可能把它吃掉，导致
    softN=0 的偶发失败。现在每 80ms 重新塞一次（并清 actLockMs），直到采到 ≥3 个软降间隔。 */
 var __cadBot = null;
@@ -489,7 +547,7 @@ try { const m = /"post": "((?:[^"\\]|\\.)*)"/.exec(rM.out); if (m) pM = JSON.par
 if (rM.code !== 0 || !pM || typeof pM === "string") { console.error("FAIL 混战探针失败：" + rM.out.slice(-800)); process.exit(1); }
 if (!pM.on || pM.n !== 5 || pM.panels !== 4) { console.error("FAIL 混战没有按 5 人建 4 块对手场地: " + JSON.stringify(pM)); process.exit(1); }
 if (!pM.youName || pM.youName !== "你") { console.error("FAIL 你的场地名字没有显示在场地下方: " + JSON.stringify(pM.youName)); process.exit(1); }
-if (!pM.names || pM.names.length !== 4 || pM.names.some((s) => !/^BOT-\d · (Quad|H2|Zero)$/.test(s || ""))) { console.error("FAIL 对手名字没有显示在场地下方: " + JSON.stringify(pM.names)); process.exit(1); }
+if (!pM.names || pM.names.length !== 4 || pM.names.some((s) => !/^BOT-\d · (Quad|H2|PC|Zero)$/.test(s || ""))) { console.error("FAIL 对手名字没有显示在场地下方: " + JSON.stringify(pM.names)); process.exit(1); }
 if (!(pM.soloCell > 0) || pM.meleeCell !== pM.soloCell) { console.error("FAIL 混战里你自己的场地尺寸和单人模式不一致: solo=" + pM.soloCell + " melee=" + pM.meleeCell); process.exit(1); }
 if (!(pM.botPieces || []).every((n) => n > 0)) { console.error("FAIL 混战里有 BOT 没有正常落块: " + JSON.stringify(pM.botPieces)); process.exit(1); }
 if (!(pM.boardSizes || []).length || pM.boardSizes.some((s) => !/^\d+x\d+$/.test(s))) { console.error("FAIL 对手场地没有画出棋盘: " + JSON.stringify(pM.boardSizes)); process.exit(1); }
@@ -554,14 +612,14 @@ if (Math.abs(pM.playerMini.holdH - pM.playerMini.dev * 2) > 2 || Math.abs(pM.pla
 console.log("PASS 混战 BOT/留白：PPS=" + pM.pps + "，BOT=" + pM.kinds.join(",") + "；对手 HOLD=" + pM.miniBoxes[0].hold.h + "px/3 行、NEXT=" + pM.miniBoxes[0].next.h + "px/13 行（方块留 0.5 行），自己的预览不变");
 
 const cad = pM.cadence || {};
-if (!(cad.softN >= 3 && cad.softAvg != null && cad.softAvg >= 14 && cad.softAvg <= 28)) {
-  console.error("FAIL 混战 BOT 软降节拍不是 ~20ms: " + JSON.stringify(cad)); process.exit(1);
+if (!(cad.softN >= 3 && cad.softAvg != null && cad.softAvg >= 26 && cad.softAvg <= 40)) {
+  console.error("FAIL 混战 BOT 软降节拍不是 ~30ms: " + JSON.stringify(cad)); process.exit(1);
 }
 if (!(cad.otherN >= 2 && cad.otherAvg >= 26 && cad.otherAvg <= 40)) {
   console.error("FAIL 混战 BOT 其它动作节拍不是 ~30ms: " + JSON.stringify(cad)); process.exit(1);
 }
-if (!(cad.otherAvg > cad.softAvg + 4)) {
-  console.error("FAIL 软降与其它动作的节拍没有区分开: " + JSON.stringify(cad)); process.exit(1);
+if (Math.abs(cad.otherAvg - cad.softAvg) > 6) {
+  console.error("FAIL 混战 BOT 软降与其它动作的节拍未统一: " + JSON.stringify(cad)); process.exit(1);
 }
 console.log("PASS 混战 BOT 节拍：软降 " + cad.softAvg + "ms（" + cad.softN + " 个间隔）/ 其它 " + cad.otherAvg + "ms（" + cad.otherN + " 个）");
 
@@ -1121,6 +1179,3 @@ if (onlineFail) {
   console.error(onlineFail);
   process.exit(1);
 }
-
-
-

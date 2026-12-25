@@ -16,7 +16,7 @@ const ENG_PATH = path.join(ROOT, "src/shared/engine.js");
 export function loadFieldRules(enginePath = ENG_PATH) {
   const ENG = fs.readFileSync(enginePath, "utf8");
   const parts = [];
-  for (const d of ["COLS", "FIELD_ROWS", "BUF", "TOT", "SPAWN_UP", "TYPES", "BASE_MATRIX", "COLOR",
+  for (const d of ["COLS", "FIELD_ROWS", "BUF", "TOT", "SPAWN_UP", "TYPES", "BASE_MATRIX", "COLOR", "MAX_FALL",
     "KICK_JLSTZ", "KICK_I", "KICK_I_PLUS", "KICK_180", "CLEAR_WORD", "garbSeedState"]) {
     parts.push(grabDecl(ENG, d));
   }
@@ -29,8 +29,11 @@ export function loadFieldRules(enginePath = ENG_PATH) {
     "findSpawnSpotOn", "findSpawnClutchOn", "tSpinCornersOn", "isImmobileOn", "detectSpinOn",
     "spinDisplayText", "spinColorOf", "writePieceCellsOn",
     "riseGarbageRowsOn", "liftPieceOnRise", "attackLines", "sfxComboAttack", "atkTotal", "cancelAtk",
-    "stackHeight", "garbRand", "fieldStepFall", "makeBotField", "fieldTakePreRot",
-    "fieldFlushPreToPlan"]) {
+    "stackHeight", "garbRand", "fieldStepFall", "fieldStepSpawnWindow", "makeBotField", "fieldTakePreRot",
+    "fieldFlushPreToPlan",
+    /* 玩家/BOT 共用落块状态机：makeBotField 的 reset/spawn/move/rotate/drop/update 直接调用 */
+    "fieldLowestRow", "fieldResetLockState", "fieldAfterDescend", "fieldSoftDropAction", "fieldTouchLockReset",
+    "fieldExhaustLockResets", "fieldStepForcedFall", "fieldMoveHorizontal", "fieldTryRotate"]) {
     parts.push(grabFn(ENG, f));
   }
   const ctx = {
@@ -38,8 +41,10 @@ export function loadFieldRules(enginePath = ENG_PATH) {
     isFinite, parseInt, parseFloat,
     window: {},                              // F.lock 里的 __dig/__atkClear 等钩子都不存在
     document: { createElement: () => ({ textContent: "", appendChild() {} }), createTextNode: () => ({}) },
-    tune: { sound: false, spawnWait: 0, srsPlus: true, allMini: false },
+    tune: { sound: false, spawnWait: 0, srsPlus: true, allMini: false, resets: 15, lock: 500 },
     versusMode: () => true,
+    meleeMode: () => true,
+    resetLimit: () => ctx.tune.resets,
     vsStats: { P: { clear: [] }, B: { clear: [], pieces: 0, lines: 0, atk: 0, taken: 0, spin: 0, maxH: 0 } },
     playerAtk: [], botAtk: [],
     clearDelayMs: () => 220,                 // 和页面一致（tune.clearDelay 默认 220）

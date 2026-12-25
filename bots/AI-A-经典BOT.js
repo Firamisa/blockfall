@@ -2,7 +2,7 @@
    AI-A 经典规划器 · 完整导出（可直接导入游戏页）
    ------------------------------------------------------------
    由 tools/gen-bots.mjs 自动生成，请勿手改（改 src/shared/bot/ 下的模块后重新生成）。
-   来源：src/shared/bot/ 16 模块 · sha256 ef018fc094f6
+   来源：src/shared/bot/ 16 模块 · sha256 c870d5e3478a
    内容：规划器全部函数/常量 + 引擎依赖检查 + 基因默认值 + 状态驱动。
    依赖：只依赖游戏引擎本身的全局对象（TOT / COLS / BUF / TYPES / SHAPES /
          occupied / kickTable / attackLines / sfxComboAttack / stackHeight /
@@ -4345,6 +4345,19 @@ function botPreviewByActions(board, type, startRot, startX, plan, startY){
       if(!table) table = [[0,0]];
       for(const k of table){
         if(botFitsBoard(board, type, nr, x + k[0], y + k[1])){ x += k[0]; y += k[1]; rot = nr; break; }
+      }
+    } else if(a === "180" || a === "flip"){
+      /* 与 fieldTryRotate(f, 2) 同一口径：O 块原地成功但姿态不变；其余块按 KICK_180
+         六段踢墙把 (rot+2)%4 落下，成功时 lastKick 固定 0（不影响落点推演）。
+         Hydrogen 根层会产出 "180"，以前这里不认它 → 提示仍按未旋转姿态画，落点错误。 */
+      if(type !== "O"){
+        const nr180 = (rot + 2) & 3;
+        let table180 = null;
+        try{ table180 = (typeof KICK_180 !== "undefined" && KICK_180) ? KICK_180[String(rot) + String(nr180)] : null; }catch(e){ table180 = null; }
+        if(!table180) table180 = [[0, 0]];
+        for(const k of table180){
+          if(botFitsBoard(board, type, nr180, x + k[0], y + k[1])){ x += k[0]; y += k[1]; rot = nr180; break; }
+        }
       }
     } else if(a === "soft"){
       if(botFitsBoard(board, type, rot, x, y + 1)) y++;

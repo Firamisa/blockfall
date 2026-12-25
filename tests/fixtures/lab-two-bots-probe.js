@@ -1,10 +1,10 @@
 /* 实验室两侧 BOT 选择回归探针（browser-smoke 使用）
    ----------------------------------------------------------------------------
    验证：
-   1. 左侧「AI-A」与右侧「AI-B」都有选择器（quad/classic/h2/zero[/cc]）；
+   1. 左侧「AI-A」与右侧「AI-B」都有同一套选择器（quad/h2/pc/zero/classic/cc）；
    2. 切换成不同 BOT 后：两个场地标签/表格表头/导入名同步更新，且两侧都在正常落块；
    3. 结算标题显示正确的胜方名字（用 forced dead 触发一次 finishVersus）；
-   4. 软降节拍 20ms、其它动作维持原节拍。 */
+   4. 所有动作（含软降）统一跟随基础节拍，不再单独区分软降。 */
 (async function(){
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const out = {};

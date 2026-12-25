@@ -2,6 +2,11 @@
 
 > 给"压缩上下文 / 换会话"后恢复用。所有数值以 `src/shared/bot-planner.js` 为准。
 
+## 2026-12-22 · Mini Spin Triple 旋律更新
+
+- 试听页与游戏引擎 `sfxMiniTriple` 的 Mini Spin Triple 旋律同步为 **B4 → D5 → F5 → G5**（偏移 `0/2/4/5`），比 T-Spin Triple 的五音走句短一音，起手与落点都更低。仅改音高序列；音色、节奏、增益与 B2B 移调不变，规则 / 攻击 / 计分未动。
+- 试听页可见说明、合成注释与千星移植中引用 Web 音效的注释同步更新；`tests/all-mini.test.mjs` 的旋律与说明文案断言同步更新。
+
 ## 2026-12-19 · Mini Spin 攻击表更正（All-Mini）
 
 - `src/shared/engine.js` 的 `attackLines()` 将 Mini Spin（含 Mini T-Spin）基础攻击从 0/0/1/1 改为 **0/0/2/3**（0/1/2/3 行）；B2B / 全消 / Combo 照旧叠加。

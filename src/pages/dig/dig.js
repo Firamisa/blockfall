@@ -1178,11 +1178,10 @@
     followPlayer: false, followPending: 0
   };
   /* 实时试做的动作间隔（仅本页生效；通过 window.__digBotTickFor 交给引擎 tickBot）：
-     除「软降」保持 30ms 外，其余操作（左/右/顺逆时针/暂存/硬降）都是 60ms/动作。
+     所有操作（左/右/顺逆时针/暂存/软降/硬降）统一 60ms/动作。
      注意：玩家页内置 BOT 是 30ms/动作；这里是按本页要求单独放慢，关闭试做时还原引擎节拍。 */
   var DIG_BOT_LIVE_TICK_MS = 60;
-  var DIG_BOT_LIVE_SOFT_TICK_MS = 30;
-  function digBotLiveTickFor(act){ return act === "soft" ? DIG_BOT_LIVE_SOFT_TICK_MS : DIG_BOT_LIVE_TICK_MS; }
+  function digBotLiveTickFor(){ return DIG_BOT_LIVE_TICK_MS; }
   /* 给 engine 的 additive 标志（默认全关；只有实时试做期间打开） */
   window.__digBotLive = false;    // tickBot：不跟玩家 running/暂停走、不节流、顶出不结算
   window.__digBotPaused = false;  // tickBot：暂停播放（只更新消行动画/出块）
@@ -1383,7 +1382,7 @@
     digBotLiveRefresh();
   }
   /* ---------- 单步 ----------
-     单步 = 放一块（以硬降结束）。块内操作**按本页动作间隔逐个播放**（除软降 30ms 外其它 60ms），
+     单步 = 放一块（以硬降结束）。块内操作**按本页动作间隔逐个播放**（全部动作统一 60ms），
      不再一瞬间把整块放完；播放结束（done）后点单步 → 从题面重新开始再放一块。 */
   function digBotLiveStepCancel(){
     DIGLIVE.stepping = false;
@@ -1494,7 +1493,7 @@
     DIGLIVE.title = "BOT 实时试做";
     DIGLIVE.followPlayer = false; DIGLIVE.followPending = 0;
     digBotLiveStepCancel();
-    /* 还原引擎 BOT 节拍 / 动作间隔钩子（实时试做期间是本页专用的 60ms / 软降 30ms） */
+    /* 还原引擎 BOT 节拍 / 动作间隔钩子（实时试做期间本页所有动作统一为 60ms） */
     try{ if(typeof VS_BOT_TICK_MS !== "undefined") VS_BOT_TICK_MS = DIGLIVE.prevTick || 30; }catch(e){}
     window.__digBotTickFor = null;
     if(DIGLIVE.timer){ clearInterval(DIGLIVE.timer); DIGLIVE.timer = null; }
@@ -1537,7 +1536,7 @@
       DIGLIVE.botRes = botRes;                       /* 重播用：同一份解法记录重新演示 */
       DIGLIVE.title = (botRes && botRes.strategy && botRes.strategy.indexOf("理论解") >= 0) ? "理论解演示" : "BOT 实时试做";
       DIGLIVE.followPlayer = false; DIGLIVE.followPending = 0;
-      /* 本页动作间隔：除软降 30ms 外其它操作 60ms（见 DIG_BOT_LIVE_TICK_MS；关闭时还原） */
+      /* 本页动作间隔：所有操作统一 60ms（见 DIG_BOT_LIVE_TICK_MS；关闭时还原） */
       DIGLIVE.prevTick = (typeof VS_BOT_TICK_MS !== "undefined") ? VS_BOT_TICK_MS : DIG_BOT_LIVE_TICK_MS;
       try{ if(typeof VS_BOT_TICK_MS !== "undefined") VS_BOT_TICK_MS = DIG_BOT_LIVE_TICK_MS; }catch(e){}
       window.__digBotTickFor = digBotLiveTickFor;    /* 引擎 tickBot 每个动作查这个钩子 */
@@ -2205,12 +2204,12 @@
         chk("BOT_LIVE_ATTACK_OFF", window.__digNoAttack === true);
         chk("BOT_LIVE_QUEUE", !!window.__digBotQueue && window.__digBotQueue.list.length === DIG.puzzle.queue.length);
         chk("BOT_LIVE_SPEED", (typeof VS_BOT_TICK_MS !== "undefined") &&
-          VS_BOT_TICK_MS === 60 && DIG_BOT_LIVE_TICK_MS === 60 && DIG_BOT_LIVE_SOFT_TICK_MS === 30,
+          VS_BOT_TICK_MS === 60 && DIG_BOT_LIVE_TICK_MS === 60,
           String(typeof VS_BOT_TICK_MS !== "undefined" ? VS_BOT_TICK_MS : "?"));
         chk("BOT_LIVE_TICK_FOR", window.__digBotTickFor === digBotLiveTickFor &&
           digBotLiveTickFor("left") === 60 && digBotLiveTickFor("cw") === 60 &&
           digBotLiveTickFor("hold") === 60 && digBotLiveTickFor("hard") === 60 &&
-          digBotLiveTickFor("soft") === 30);
+          digBotLiveTickFor("soft") === 60);
         /* 布局：试做时「挑战操作」在 BOT NEXT 下方；视觉顺序 = 玩家场地 → 玩家 NEXT → BOT HOLD → BOT 场地 → BOT NEXT */
         chk("BOT_LIVE_ACTIONS_UNDER_BOT_NEXT", (function(){
           var card = $("digActionsCard"), bot = $("botSide");
